@@ -100,9 +100,11 @@ export function describeSelection(items) {
 //   lines:  [{kind, id, type, pts: [[x, y], …]}]  links
 //   areas:  [{kind, id, type, ring: [[x, y], …], cx, cy}]  subcatchments
 //   cellAt: (x, y) => index | undefined           2D cell under a point (click)
+//   cells:  [{i, x, y}]                            2D cell centroids (box and lasso, E3d-5)
 // }
-// Box and lasso select network objects only; 2D cells are picked one at a time (the desktop keeps
-// cell picking in a tool of its own).
+// Box and lasso select network objects, or 2D cells by their centroids when the scene carries cells
+// (the map hands those over while Edit object shows surface cells, as the desktop keeps cell picking
+// apart from network picking).
 
 /** Whether (x, y) lies inside a polygon (even-odd rule). */
 export function inside(ring, x, y) {
@@ -156,6 +158,7 @@ function pickWhere(scene, within) {
   for (const p of scene.points || []) if (within(p.x, p.y)) out.push(item(p));
   for (const l of scene.lines || []) if (l.pts.some(([x, y]) => within(x, y))) out.push(item(l));
   for (const a of scene.areas || []) if (within(a.cx, a.cy)) out.push(item(a));
+  for (const c of scene.cells || []) if (within(c.x, c.y)) out.push({ kind: "cell", id: String(c.i) });
   return out;
 }
 /** Objects in a screen rectangle [x0, y0, x1, y1]: points inside, links with a vertex inside, areas whose centroid is inside. */

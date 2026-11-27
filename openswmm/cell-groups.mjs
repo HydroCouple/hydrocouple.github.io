@@ -176,3 +176,34 @@ export function applyCellGroup(session, key, group, values) {
   } else throw new Error("No property group " + group + " for a cell.");
   return cellGroups(session, i).find((g) => g.key === group);
 }
+
+/**
+ * Give `cells` what cell `key` has in one group (E3d-5, the desktop's "Assign … to Selection"): its
+ * own infiltration row (or, when it has none, their own rows go and its default holds), or its own
+ * rows of the quality, bed quality or snow table. Returns what puts the tables back (`{restore}`, the
+ * group's undo).
+ */
+export function copyCellGroup(session, key, group, cells) {
+  const i = Math.trunc(Number(key)),
+    n = session.cells?.mannings?.length ?? 0;
+  const targets = [...new Set(cells.map((c) => Math.trunc(Number(c))))].filter((c) => c !== i);
+  if (!(i >= 0 && i < n) || targets.some((c) => !(c >= 0 && c < n))) throw new Error("No such surface cells.");
+  if (group === "infiltration") {
+    const inf = session.solver.surface2d.infiltration,
+      records = inf.authoredRows(),
+      own = records.find((r) => r.cell === i),
+      taken = new Set(targets);
+    const next = records.filter((r) => !(r.cell >= 0 && taken.has(r.cell)));
+    if (own) for (const c of targets) next.push({ ...own, cell: c, row: { ...own.row, params: [...own.row.params] } });
+    inf.replaceAuthoredRows(next);
+    return { restore: { infiltration: records } };
+  }
+  const name = { quality: "initQuality", bedQuality: "bedQuality", snow: "snow" }[group];
+  if (!name) throw new Error("No cell group " + group + " to copy.");
+  const rows = readScopedRows(session, name),
+    own = rows.filter(cellRow(i)),
+    taken = new Set(targets.map((c) => c + 1));
+  const next = [...rows.filter((r) => !(r.scope === "CELL" && taken.has(Number(r.target)))), ...targets.flatMap((c) => own.map((r) => ({ ...r, target: String(c + 1), values: { ...r.values } })))];
+  session.setScopedRows(name, next);
+  return { restore: { [name]: rows } };
+}

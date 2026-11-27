@@ -7,7 +7,7 @@ import { propertyGroups, applyGroup, replacedRows } from "./properties.mjs";
 import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sections.mjs";
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
-import { cellGroups, applyCellGroup } from "./cell-groups.mjs";
+import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
 /** The reaction system's component: its settings are saved only in its file (or embedded in the deck). */
 const RXN = "org.hydrocouple.openswmm.reactions";
@@ -2587,6 +2587,31 @@ export class ModelSession {
     this.setCell(path, 0, value); // a bad value stops here, before any other cell changes
     for (let i = 1; i < n; i++) this.setCell(path, i, value);
     return { count: n, before };
+  }
+  /** Apply one value to the given cells (a selection); returns them and their values before (undo: `restoreCells`). */
+  setCells(path, indices, value) {
+    const f = cellFields[path],
+      n = this.cells.mannings.length,
+      cells = [...new Set((indices || []).map((i) => Math.trunc(Number(i))))];
+    if (!f) throw new Error("No cell attribute " + path + ".");
+    if (!cells.length || cells.some((i) => !(i >= 0 && i < n))) throw new Error("No such surface cells.");
+    const before = cells.map((i) => cellValue(this, f, i));
+    for (const i of cells) this.setCell(path, i, value); // the first refuses a bad value before any change
+    return { count: cells.length, cells, before };
+  }
+  /** Put the given cells' values back (the `before` of `setCells`). */
+  restoreCells(path, cells, values) {
+    if (!cellFields[path] || cells?.length !== values?.length) throw new Error("The cell values do not match the cells.");
+    cells.forEach((i, k) => this.setCell(path, i, values[k]));
+  }
+  /** The cells (0-based) with a tag (as the engine matches tags: case aside). */
+  cellsTagged(tag) {
+    const t = String(tag).toUpperCase();
+    return t ? this.cells.tag.flatMap((x, i) => (String(x).toUpperCase() === t ? [i] : [])) : [];
+  }
+  /** Give the cells what cell `key` has in one group (cell-groups.mjs); returns its undo (`{restore}`). */
+  copyCellGroup(key, group, cells) {
+    return copyCellGroup(this, key, group, cells);
   }
   /** Put every cell's value back (the `before` of `setAll`). */
   restoreAll(path, values) {

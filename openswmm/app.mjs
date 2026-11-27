@@ -127,6 +127,7 @@ const editor = new Editor({
   onNetwork: (bytes, select) => showNetwork(deckNetwork(decoder.decode(bytes)), select),
   measure: { length: (points) => tracedLength(points) },
   selected: () => selection.items,
+  select: (items) => selection.set(items, "inspector"),
   // The editing session went with map edits not applied: the map shows the project's network again.
   onDiscard: () => project && showNetwork(deckNetwork(decoder.decode(project.inputs[project.entry])), null),
   onApply(files, count) {
@@ -141,6 +142,8 @@ const editor = new Editor({
 selection.addEventListener("change", ({ detail }) => {
   if (detail.source !== "inspector" && selection.primary) editor.reveal(selection.primary);
 });
+// Box and lasso take 2D cells while Edit object shows surface cells (E3d-5), network objects otherwise.
+view.cellsTarget = () => $("objkind").value === "cell";
 // Map editing: the Add palette arms the map's add tool; what it places, inserts or traces and what
 // Delete removes go through the editing session (editor.mjs), which hands the network back.
 addPalette({ root: $("addpalette"), button: $("tool-add"), symbols: symbolStyle, onPick: (spec) => view.setTool("add", spec) });

@@ -151,3 +151,57 @@ test("Bellinge: a cell card and Apply to all cells (with its undo) at 27,628 cel
   assert.deepEqual(lines(decoder.decode(files[names[1]]), "[2D_INITIAL_HGL]"), [], "undone: no HGL rows in the sidecar");
   s.close();
 });
+
+// E3d-5: several cells at once.
+test("a selection of cells: a value on them, undone; the cells with a tag; this cell's groups copied to them, undone", async () => {
+  const s = await open(await coupled());
+  const r = s.setCells("cell.init_hgl", [1, 3, "3"], 100);
+  assert.deepEqual([r.count, r.cells, r.before], [2, [1, 3], ["", ""]]);
+  assert.deepEqual([row(s, 1, "cell.init_hgl"), row(s, 2, "cell.init_hgl"), row(s, 3, "cell.init_hgl")], [100, "", 100]);
+  assert.throws(() => s.setCells("cell.init_u", [1, 99], 1), /No such surface cells/);
+  s.restoreCells("cell.init_hgl", r.cells, r.before);
+  assert.deepEqual([row(s, 1, "cell.init_hgl"), row(s, 3, "cell.init_hgl")], ["", ""]);
+  assert.deepEqual([s.cellsTagged("VAULT"), s.cellsTagged("")], [[6], []]);
+  // Infiltration: cell 0's own row to cells 1-3; then cell 4's default (no own row) takes theirs away.
+  set(s, 0, "infiltration", { use: "own", method: "CONSTANT", p1: 2, p2: "", p3: "", p4: "", p5: "" });
+  const undo = s.copyCellGroup("0", "infiltration", [0, 1, 2, 3]);
+  assert.deepEqual(s.solver.surface2d.infiltration.authoredRows().map((x) => x.cell), [0, 1, 2, 3]);
+  s.copyCellGroup("4", "infiltration", [2, 3]);
+  assert.deepEqual(s.solver.surface2d.infiltration.authoredRows().map((x) => x.cell), [0, 1]);
+  s.setGroup("cell", "0", "infiltration", undo); // the copy's undo: as before it
+  assert.deepEqual(s.solver.surface2d.infiltration.authoredRows().map((x) => x.cell), [0]);
+  // Quality and snow rows: cell 0's rows given to cells 5 and 6 (their own rows replaced).
+  set(s, 0, "quality", { "q:TSS": 7 });
+  set(s, 5, "quality", { "q:TSS": 1 });
+  set(s, 0, "snow", { pack: "SP1", FC: 0.3 });
+  const q = s.copyCellGroup("0", "quality", [5, 6]);
+  s.copyCellGroup("0", "snow", [5, 6]);
+  assert.deepEqual(s.scopedRows("initQuality").rows.map((x) => [x.target, x.values.value]), [["1", 7], ["6", 7], ["7", 7]]);
+  assert.deepEqual(s.scopedRows("snow").rows.map((x) => [x.target, x.values.pack, x.values.FC]), [["1", "SP1", 0.3], ["6", "SP1", 0.3], ["7", "SP1", 0.3]]);
+  const out = decoder.decode(s.writeAll()["m.inp"]);
+  assert.equal(lines(out, "[2D_SNOW]").length, 3);
+  s.setGroup("cell", "0", "quality", q);
+  assert.deepEqual(s.scopedRows("initQuality").rows.map((x) => [x.target, x.values.value]), [["1", 7], ["6", 1]]);
+});
+
+test("Bellinge: 5,000 selected cells take a value and an infiltration row, each undone, in well under a second", async () => {
+  const dir = new URL("../examples/bellinge/", import.meta.url),
+    names = ["BellingeSWMM_v021_nopervious.inp", "BellingeSWMM_v021_nopervious.2dm", "rg_bellinge_2012-06-28_30.dat"];
+  const inputs = Object.fromEntries(await Promise.all(names.map(async (n) => [n, new Uint8Array(await readFile(new URL(n, dir)))])));
+  const s = await open(inputs[names[0]], { [names[1]]: inputs[names[1]], [names[2]]: inputs[names[2]] }, names[0]);
+  const cells = Array.from({ length: 5000 }, (_, k) => 100 + k * 4);
+  let t0 = performance.now();
+  const r = s.setCells("cell.init_u", cells, 0.02);
+  s.restoreCells("cell.init_u", r.cells, r.before);
+  const value = performance.now() - t0;
+  set(s, 100, "infiltration", { use: "own", method: "GREEN_AMPT", p1: 3, p2: 0.5, p3: 0.25, p4: "", p5: "" });
+  t0 = performance.now();
+  const undo = s.copyCellGroup("100", "infiltration", cells);
+  const copied = s.solver.surface2d.infiltration.authoredRows().length;
+  s.setGroup("cell", "100", "infiltration", undo);
+  const infil = performance.now() - t0;
+  assert.equal(copied, 5000);
+  assert.equal(s.solver.surface2d.infiltration.authoredRows().length, 1, "undone");
+  assert.ok(value < 1000 && infil < 1000, "value " + value.toFixed(0) + " ms, infiltration " + infil.toFixed(0) + " ms");
+  s.close();
+});

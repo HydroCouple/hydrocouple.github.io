@@ -395,6 +395,7 @@ export class ModelView {
     );
     if (!points.length) this.bounds = [0, 0, 100, 100];
     this.polys = geo.cells.map((cell) => cell.map((v) => [geo.x[v], geo.y[v]]));
+    this.centroids = this.polys.map((poly) => [poly.reduce((a, p) => a + p[0], 0) / poly.length, poly.reduce((a, p) => a + p[1], 0) / poly.length]);
     this.tris = triangles(geo.cells);
     this.runPeak = 0;
     this.contours = null; // cached band and line geometry for one frame and style
@@ -1384,6 +1385,8 @@ export class ModelView {
       n = this.network || {},
       ids = n.ids || {};
     const P = (p) => this.project(p[0], p[1]);
+    // Box and lasso take 2D cells (by centroid) while Edit object shows surface cells (E3d-5).
+    if (purpose === "area" && this.polys?.length && this.cellsTarget?.()) return { cells: this.centroids.map((c, i) => ({ i, ...xy(P(c)) })) };
     const points = [],
       lines = [],
       areas = [];
@@ -1761,9 +1764,33 @@ export class ModelView {
     c.globalAlpha = 1;
     // The selection: a white halo under a magenta stroke reads on the basemap, the depth ramp and
     // both themes.
-    const items = this.selection?.items || [];
-    for (const [width, color] of [[6, "rgba(255,255,255,0.85)"], [2.5, SELECTED]])
+    const items = this.selection?.items || [],
+      others = items.filter((item) => item.kind !== "cell");
+    // Selected cells (a box can take thousands): one path, each ring closed by lines back to its first
+    // and second corners (Chrome's closePath over ~30k subpaths is quadratic).
+    let cells = null;
+    if (this.polys && others.length < items.length) {
+      cells = new Path2D();
       for (const item of items) {
+        const ring = item.kind === "cell" && this.polys[+item.id];
+        if (!ring) continue;
+        ring.forEach((p, j) => {
+          const [x, y] = this.project(...p);
+          if (j) cells.lineTo(x, y);
+          else cells.moveTo(x, y);
+        });
+        for (const p of ring.slice(0, 2)) cells.lineTo(...this.project(...p));
+      }
+    }
+    for (const [width, color] of [[6, "rgba(255,255,255,0.85)"], [2.5, SELECTED]]) {
+      if (cells) {
+        c.lineWidth = width;
+        c.strokeStyle = color;
+        c.lineJoin = "round"; // no miter spikes at the cells' sharp corners
+        c.stroke(cells);
+        c.lineJoin = "miter";
+      }
+      for (const item of others) {
         const shape = this.shapeOf(item);
         if (!shape) continue;
         c.lineWidth = width;
@@ -1778,6 +1805,7 @@ export class ModelView {
         }
         c.stroke();
       }
+    }
     // The shown profile's path or line, the line being drawn, and the chart's crosshair (SWMM amber
     // over a white halo, as the selection is magenta over white).
     const flag = getComputedStyle(this.canvas).getPropertyValue("--flag").trim() || "#f29f38";

@@ -65,6 +65,20 @@ test("a click picks the marker, then the link, then the area, then the cell unde
   assert.equal(pickAt(scene, 400, 400), null);
 });
 
+test("given cell centroids (Edit object on surface cells), box and lasso take the cells whose centroid is inside", () => {
+  const cells = { cells: [{ i: 0, x: 5, y: 5 }, { i: 1, x: 50, y: 5 }, { i: 7, x: 15, y: 50 }] };
+  assert.deepEqual(pickInRect(cells, [0, 0, 20, 60]), [{ kind: "cell", id: "0" }, { kind: "cell", id: "7" }]);
+  assert.deepEqual(pickInPolygon(cells, [[0, 0], [60, 0], [0, 60]]).map((i) => i.id), ["0", "1"]);
+  // Thousands at once stay linear in the model (Bellinge has 27,628 cells).
+  const many = Array.from({ length: 27628 }, (_, i) => ({ kind: "cell", id: String(i) }));
+  const m = new SelectionModel();
+  const t0 = performance.now();
+  m.apply(many);
+  m.apply(many.slice(0, 5000), "subtract");
+  assert.equal(m.count, 22628);
+  assert.ok(performance.now() - t0 < 500);
+});
+
 test("box and lasso take points inside, links with a vertex inside and areas by their centroid, never cells", () => {
   assert.deepEqual(pickInRect(scene, [0, 0, 70, 60]).map((i) => i.id), ["J1", "C1"]);
   assert.deepEqual(pickInRect(scene, [400, 400, 0, 0]).map((i) => i.id).sort(), ["C1", "J1", "J2", "RG", "S1"]);

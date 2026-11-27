@@ -84,9 +84,10 @@ export class Editor {
    * @param {{length: (points: number[][]) => number}} o.measure a polyline's length on the map in the
    *   model's units (a moved node's or reshaped link's conduits take it, as with the desktop's auto-length)
    */
-  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, measure, selected }) {
+  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, measure, selected, select }) {
     this.onApply = onApply;
     this.selected = selected; // the map's selection: "Convert to" acts on its objects of the shown kind
+    this.select = select; // make items the selection (a cell card's "Select the cells tagged …")
     this.measure = measure;
     this.onNetwork = onNetwork;
     this.onDiscard = onDiscard; // the session went with map edits not applied
@@ -257,8 +258,9 @@ export class Editor {
       const rows = await this.call("fields", kind, key);
       if (mine !== this.showSeq) return;
       props.replaceChildren(...rows.map((row) => this.row(kind, key, row)));
-      if (kind === "node" || kind === "link" || kind === "subcatchment" || kind === "gage" || kind === "cell" || sectionKinds.includes(kind)) await this.showGroups(kind, key, props, current);
+      const groups = kind === "node" || kind === "link" || kind === "subcatchment" || kind === "gage" || kind === "cell" || sectionKinds.includes(kind) ? await this.showGroups(kind, key, props, current) : [];
       if (kind === "cell") await this.showCellCouplings(key, props, current);
+      if (kind === "cell") await this.showCellSelection(key, rows, groups || [], props, current);
       if (kind === "node" || kind === "link") this.showConvert(kind, key, props);
       if (kind === "node" || kind === "link") await this.showReferences(kind, key, props, current);
       if (kind === "subcatchment") await this.showSubLinks(key, props, current);
@@ -652,6 +654,47 @@ export class Editor {
       }),
     );
   }
+  /** The selected surface cells (0-based), as the map holds them. */
+  selectedCells() {
+    return (this.selected?.() || []).filter((i) => i.kind === "cell").map((i) => Number(i.id));
+  }
+  /**
+   * A cell card's selection line (E3d-5): how many cells are selected, "Select the cells tagged …",
+   * and copying this cell's infiltration, quality or snow to the others (the desktop's "Assign … to
+   * Selection"); each copy is one edit, undone whole.
+   */
+  async showCellSelection(key, rows, groups, props, current) {
+    const cells = this.selectedCells(),
+      tag = rows.find((r) => r.path === "cell.tag")?.value || "",
+      tagged = tag ? await this.call("cellsTagged", tag) : [];
+    if (!current() || (cells.length < 2 && tagged.length < 2)) return;
+    const buttons = [];
+    if (tagged.length > 1) {
+      const b = node("button", { type: "button", className: "tb ghost", textContent: "Select the " + tagged.length + " cells tagged " + tag });
+      b.onclick = () => {
+        this.select?.([...tagged.filter((i) => i !== Number(key)), Number(key)].map((i) => ({ kind: "cell", id: String(i) }))); // this cell stays the one shown
+        this.show();
+      };
+      buttons.push(b);
+    }
+    if (cells.length > 1)
+      for (const g of groups.filter((g) => ["infiltration", "quality", "bedQuality", "snow"].includes(g.key))) {
+        const b = node("button", { type: "button", className: "tb ghost", textContent: "Copy this cell's " + g.title.toLowerCase() + " to them" });
+        b.onclick = async () => {
+          try {
+            const undo = await this.call("copyCellGroup", key, g.key, cells);
+            this.edits.push({ op: "group", kind: "cell", key, group: g.key, before: undo });
+            this.note();
+            this.show();
+          } catch (e) {
+            this.fail(e);
+          }
+        };
+        buttons.push(b);
+      }
+    const text = cells.length > 1 ? cells.length + " cells selected" + (cells.includes(Number(key)) ? ", this one among them." : ".") : "Only this cell is selected.";
+    props.prepend(node("div", { className: "record-card cell-selection" }, node("h4", { className: "group-title", textContent: "Selected cells" }), node("p", { className: "record-desc", textContent: text }), ...buttons));
+  }
   /** A cell's coupled 1D nodes ([2D_TRIANGLE_NODE_MAP]): a line and its table dialog. */
   async showCellCouplings(key, props, current) {
     const data = await this.call("cellCouplings", key);
@@ -963,7 +1006,28 @@ export class Editor {
           this.fail(e);
         }
       };
-      wrap.append(all);
+      const actions = document.createElement("div");
+      actions.className = "cell-actions"; // Apply to all cells, and to the selected ones, side by side
+      actions.append(all);
+      wrap.append(actions);
+      const cells = this.selectedCells();
+      if (cells.length > 1) {
+        const some = document.createElement("button");
+        some.type = "button";
+        some.className = "tb ghost all";
+        some.textContent = "Apply to " + cells.length + " selected";
+        some.onclick = async () => {
+          try {
+            const r = await this.call("setCells", row.path, cells, input.value);
+            this.edits.push({ op: "cellset", path: row.path, cells: r.cells, before: r.before });
+            row.value = input.value;
+            this.note(r.count + " cells set · " + this.edits.length + " edit(s) not yet applied to the input deck.");
+          } catch (e) {
+            this.fail(e);
+          }
+        };
+        actions.append(some);
+      }
     }
     return wrap;
   }
@@ -980,6 +1044,7 @@ export class Editor {
     if (!edit) return;
     try {
       if (edit.op === "cells") await this.call("restoreAll", edit.path, edit.before);
+      else if (edit.op === "cellset") await this.call("restoreCells", edit.path, edit.cells, edit.before);
       else if (edit.op === "record") await this.call("setRecord", edit.kind, edit.key, edit.before);
       else if (edit.op === "rules") await this.call("setRules", edit.before);
       else if (edit.op === "events") await this.call("setEvents", edit.before);
@@ -1444,6 +1509,7 @@ export class Editor {
       };
       props.append(groupCard(g, onApply));
     }
+    return groups;
   }
   /** Conduit lengths `{id: length}` measured on the map (none when no measure is given). */
   lengths(conduits) {
