@@ -7,6 +7,8 @@ import { propertyGroups, applyGroup, replacedRows } from "./properties.mjs";
 import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sections.mjs";
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
+import { cellGroups, applyCellGroup } from "./cell-groups.mjs";
+import { replaceOwn } from "./table-groups.mjs";
 /** The reaction system's component: its settings are saved only in its file (or embedded in the deck). */
 const RXN = "org.hydrocouple.openswmm.reactions";
 
@@ -188,6 +190,16 @@ const cellFields = {
   "cell.mannings": { label: "Manning n", type: "float", units: "manning_n", column: "mannings", set: "setTriangleMannings", doc: "Manning's roughness of the surface cell ([2D_TRIANGLES] / [2D_QUADS] column)." },
   "cell.init_depth": { label: "Initial depth", type: "float", units: "length", column: "initDepth", set: "setTriangleInitDepth", doc: "Initial water depth of the cell." },
   "cell.tag": { label: "Tag", type: "str", column: "tag", set: "setTriangleTag", doc: "Cell tag used by [2D_INFILTRATION_DEFAULTS], quality and coupling rows." },
+  // E3d-4: read from the engine (its getters work in the OPENED state), not from the deck parse.
+  "cell.init_hgl": { label: "Initial water surface", type: "float", units: "length", blank: true, get: (sf, i) => sf.getTriangleInitHgl(i), put: (sf, i, v) => sf.setTriangleInitHgl(i, v), doc: "The cell's initial water-surface elevation (HGL), in place of its initial depth; blank for none ([2D_INITIAL_HGL])." },
+  "cell.init_u": { label: "Initial velocity u", type: "float", unit: "m/s", get: (sf, i) => sf.getTriangleInitVelocity(i)[0], put: (sf, i, v) => sf.setTriangleInitVelocity(i, v, sf.getTriangleInitVelocity(i)[1]), doc: "The x component of the cell's initial velocity, in m/s whatever the project's units ([2D_INITIAL_VELOCITY])." },
+  "cell.init_v": { label: "Initial velocity v", type: "float", unit: "m/s", get: (sf, i) => sf.getTriangleInitVelocity(i)[1], put: (sf, i, v) => sf.setTriangleInitVelocity(i, sf.getTriangleInitVelocity(i)[0], v), doc: "The y component of the cell's initial velocity, in m/s whatever the project's units ([2D_INITIAL_VELOCITY])." },
+};
+/** A cell row's value: the engine's (blank for an unset HGL) or the deck parse's column. */
+const cellValue = (session, f, i) => {
+  if (!f.get) return session.cells[f.column][i];
+  const v = f.get(session.solver.surface2d, i);
+  return Number.isFinite(v) ? v : "";
 };
 function sections(text) {
   const rows = {};
@@ -206,15 +218,23 @@ function sections(text) {
 function parseCells(fs, entry) {
   const text = fs.readFile(entry, { encoding: "utf8" });
   let s = sections(text);
+  // The triangle map as authored (the engine reads back a blank Cd or area as its effective value).
+  const mapRows = [...(s["[2D_TRIANGLE_NODE_MAP]"] || [])];
   const external = s["[2D_MESH_FILE]"]?.find((row) => row[0].toUpperCase() === "FILE")?.[1];
-  if (external && !s["[2D_TRIANGLES]"] && fs.analyzePath(external).exists)
+  if (external && !s["[2D_TRIANGLES]"] && fs.analyzePath(external).exists) {
     s = sections(fs.readFile(external, { encoding: "utf8" }));
-  const cells = { mannings: [], initDepth: [], tag: [] };
+    mapRows.push(...(s["[2D_TRIANGLE_NODE_MAP]"] || []));
+  }
+  const opt = (v) => (v === undefined ? "" : Number(v));
+  const cells = { mannings: [], initDepth: [], tag: [], triMap: mapRows.map((r) => ({ triangle: r[0], node: r[1], cd: opt(r[2]), area: opt(r[3]) })) };
   for (const [key, n] of [["[2D_TRIANGLES]", 3], ["[2D_QUADS]", 4]])
     for (const row of s[key] || []) {
       cells.mannings.push(Number(row[n]));
-      cells.initDepth.push(row[n + 1] !== undefined && row[n + 1] !== "*" ? Number(row[n + 1]) : 0);
-      cells.tag.push(row[n + 2] ?? "");
+      // "N TAG" without an initial depth: the engine reads a word there as the tag (depth 0).
+      const depth = row[n + 1],
+        numeric = depth !== undefined && depth !== "*" && Number.isFinite(Number(depth));
+      cells.initDepth.push(numeric ? Number(depth) : 0);
+      cells.tag.push(numeric || depth === "*" ? row[n + 2] ?? "" : depth ?? "");
     }
   return cells;
 }
@@ -2281,11 +2301,92 @@ export class ModelSession {
    * a section kind (title, report, files) its one card (sections.mjs).
    */
   groups(kind, id) {
+    if (kind === "cell") return cellGroups(this, id);
     return sectionKinds.includes(kind) ? sectionGroups(this, kind) : propertyGroups(this, kind, id);
   }
   /** Write one property group (checked as legacy SWMM does); returns it as the engine now holds it. */
   setGroup(kind, id, key, values) {
+    if (kind === "cell") return applyCellGroup(this, id, key, values);
     return sectionKinds.includes(kind) ? applySection(this, kind, key, values) : applyGroup(this, kind, id, key, values);
+  }
+  /**
+   * The [2D_TRIANGLE_NODE_MAP] rows: cell (0-based), node, Cd, area — as authored (blank: the 2D options'
+   * Cd, the structure's area) when the deck's rows match the engine's one for one (`authored`); else
+   * the engine's effective values (a tag row, or a node the model lacks).
+   */
+  triangleMap() {
+    const sf = this.solver.surface2d,
+      nodes = this.solver.nodes,
+      map = this.cells.triMap ?? [];
+    const engine = Array.from({ length: sf.triangleCouplingRows }, (_, k) => {
+      const r = sf.getTriangleCouplingRow(k);
+      return { triangle: r.triangle, node: r.node >= 0 ? nodes.getId(r.node) : null, cd: r.cd, area: r.area };
+    });
+    const authored = map.length === engine.length && map.every((r, k) => String(r.triangle) === String(engine[k].triangle) && engine[k].node !== null && engine[k].node.toUpperCase() === String(r.node).toUpperCase());
+    return { authored, rows: authored ? engine.map((r, k) => ({ ...r, cd: map[k].cd, area: map[k].area })) : engine };
+  }
+  /** A cell's coupled 1D nodes as a table: node, Cd and area (blank: the 2D options' / the structure's). */
+  cellCouplings(key) {
+    const i = Math.trunc(Number(key));
+    if (!(i >= 0 && i < this.cells.mannings.length)) throw new Error("No surface cell " + key + ".");
+    const opt = (v) => (Number.isFinite(v) ? v : ""),
+      map = this.triangleMap();
+    return {
+      name: "cellCouplings",
+      editable: map.authored,
+      title: "Coupled 1D nodes of cell " + i, // numbered as the cell picker and the map's rows (from 0)
+      scopes: null,
+      columns: [
+        { key: "node", label: "Node", type: "choice", choices: this.solver.nodes.ids },
+        { key: "cd", label: "Cd (blank: 2D options)", type: "number", blank: true },
+        { key: "area", label: "Area (" + (this.unitSystem === 0 ? "ft²" : "m²") + "; blank: the structure's)", type: "number", blank: true },
+      ],
+      rows: map.rows
+        .filter((r) => r.triangle === i)
+        .map((r) => ({ values: { node: r.node ?? "", cd: opt(r.cd), area: opt(r.area) } })),
+      note: map.authored
+        ? "1D nodes that exchange water with this cell ([2D_TRIANGLE_NODE_MAP]); a node's coupling structure is on its card. The deck's columns are positional: a row with an area is saved with a Cd, the 2D options' when blank."
+        : "1D nodes that exchange water with this cell ([2D_TRIANGLE_NODE_MAP]). The deck's map has a row for a tag (or names a node this model does not have): rebuilding it here would turn that row into rows per cell, so edit it in the deck (Edit INP).",
+    };
+  }
+  /** Replace a cell's coupled nodes (checked first; the other cells' rows stay in place); returns the rows there were. */
+  setCellCouplings(key, rows) {
+    const i = Math.trunc(Number(key)),
+      sf = this.solver.surface2d,
+      ids = this.solver.nodes.ids;
+    const before = this.cellCouplings(key).rows,
+      { authored, rows: all } = this.triangleMap();
+    // Rebuilding from the engine's values would write every blank Cd and area, or lose an unknown node.
+    if (!authored) throw new Error("The deck's triangle map has a row for a tag (or a node this model does not have); edit it in the deck (Edit INP).");
+    const blank = (v) => v === "" || v === null || v === undefined;
+    const errors = [],
+      seen = new Set(),
+      next = [];
+    rows.forEach((row, k) => {
+      const label = "Row " + (k + 1),
+        v = row.values,
+        node = ids.find((n) => String(n).toUpperCase() === String(v.node).toUpperCase());
+      if (node === undefined) return errors.push(label + ": choose the node.");
+      if (seen.has(node.toUpperCase())) return errors.push(label + " repeats " + node + ".");
+      seen.add(node.toUpperCase());
+      // The engine's rule (swmm_2d_add_triangle_coupling): a given Cd or area is above 0.
+      for (const [k2, name] of [["cd", "Cd"], ["area", "the area"]]) if (!blank(v[k2]) && !(Number(v[k2]) > 0)) errors.push(label + ": " + name + " must be above 0, or blank.");
+      next.push({ triangle: i, node, cd: blank(v.cd) ? "" : Number(v.cd), area: blank(v.area) ? "" : Number(v.area) });
+    });
+    if (errors.length) throw new Error(errors.join(" "));
+    const put = (list) => {
+      sf.clearTriangleCouplings();
+      for (const r of list) sf.addTriangleCoupling(r.triangle, r.node, r.cd === "" ? NaN : r.cd, r.area === "" ? NaN : r.area); // NaN: not given
+      this.cells.triMap = list.map((r) => ({ ...r }));
+    };
+    const merged = replaceOwn(all, (r) => r.triangle === i, next);
+    try {
+      put(merged);
+    } catch (e) {
+      put(all); // as it was
+      throw e;
+    }
+    return before;
   }
   /** The map labels ([LABELS]): `{x, y, text, anchor, font, size, bold, italic}` in deck order. */
   labels() {
@@ -2414,9 +2515,9 @@ export class ModelSession {
       return Object.entries(cellFields).map(([path, f]) => ({
         path,
         label: f.label,
-        value: this.cells[f.column][i],
+        value: cellValue(this, f, i),
         type: f.type,
-        unit: catalog.unitLabel(f.units, this.unitSystem, this.flowUnits),
+        unit: f.unit ?? catalog.unitLabel(f.units, this.unitSystem, this.flowUnits),
         doc: f.doc,
       }));
     }
@@ -2460,17 +2561,37 @@ export class ModelSession {
     const i = Math.trunc(Number(index));
     if (!f || !(i >= 0 && i < this.cells.mannings.length))
       throw new Error("No surface cell " + index + ".");
+    if (f.blank && (value === "" || value === null || value === undefined)) {
+      f.put(this.solver.surface2d, i, NaN); // none
+      return "";
+    }
     const v = f.type === "str" ? String(value) : Number(value);
-    if (f.type !== "str" && !Number.isFinite(v)) throw new Error("Enter a number for " + f.label + ".");
+    if (f.type !== "str" && (!Number.isFinite(v) || (f.put && value === ""))) throw new Error("Enter a number for " + f.label + ".");
+    if (f.put) {
+      f.put(this.solver.surface2d, i, v);
+      return v;
+    }
     this.solver.surface2d[f.set](i, v);
     this.cells[f.column][i] = v;
     return v;
   }
-  /** Apply one value to every surface cell (bulk edit); returns the cell count. */
+  /**
+   * Apply one value to every surface cell (bulk edit); returns the cell count and every cell's value
+   * before (undo: `restoreAll`). Bellinge's 27,628 cells take a few milliseconds either way.
+   */
   setAll(path, value) {
-    const n = this.cells.mannings.length;
-    for (let i = 0; i < n; i++) this.setCell(path, i, value);
-    return n;
+    const f = cellFields[path];
+    if (!f) throw new Error("No cell attribute " + path + ".");
+    const n = this.cells.mannings.length,
+      before = Array.from({ length: n }, (_, i) => cellValue(this, f, i));
+    this.setCell(path, 0, value); // a bad value stops here, before any other cell changes
+    for (let i = 1; i < n; i++) this.setCell(path, i, value);
+    return { count: n, before };
+  }
+  /** Put every cell's value back (the `before` of `setAll`). */
+  restoreAll(path, values) {
+    if (!cellFields[path] || values?.length !== this.cells.mannings.length) throw new Error("The cell values do not match this mesh.");
+    values.forEach((v, i) => this.setCell(path, i, v));
   }
   /** Set one field; returns the value the engine now reports. */
   set(path, key, value) {

@@ -45,10 +45,12 @@ export function groupCard(group, onApply) {
   }
   const read = (input) => (input.type === "checkbox" ? (input.checked ? "YES" : "NO") : input.value);
   const value = (name) => (inputs.has(name) ? read(inputs.get(name)) : undefined);
+  /** A row shows while its `when` field holds one of `in` and that field shows too (chains). */
+  const shown = (field) => !field.when || (field.when.in.includes(value(field.when.name)) && (!rows.has(field.when.name) || shown(rows.get(field.when.name).field)));
   /** Show the rows the type selects call for, with the label of the chosen shape. */
   const sync = () => {
     for (const { row, caption, unit, field, input } of rows.values()) {
-      const on = !field.when || field.when.in.includes(value(field.when.name));
+      const on = shown(field);
       row.hidden = !on;
       const label = field.labels?.[value(field.when?.name)] ?? field.label;
       caption.firstChild.textContent = label;

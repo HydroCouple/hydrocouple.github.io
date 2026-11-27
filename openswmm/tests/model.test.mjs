@@ -204,7 +204,7 @@ test("the model session edits through the catalog and the engine-written deck ru
   assert.equal(cell.find((r) => r.path === "cell.mannings").value, 0.018);
   assert.equal(cell.find((r) => r.path === "cell.mannings").unit, "Manning's n");
   assert.equal(session.set("cell.mannings", 0, "0.05"), 0.05);
-  assert.equal(session.setAll("cell.init_depth", 0.1), 8);
+  assert.deepEqual(session.setAll("cell.init_depth", 0.1), { count: 8, before: [0, 0, 0, 0, 0, 0, 0, 0] }); // E3d-4: with the values for its undo
   assert.throws(() => session.fields("cell", 99), /No surface cell/);
   const written = session.write();
   session.close();

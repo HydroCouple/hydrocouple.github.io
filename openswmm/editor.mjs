@@ -257,7 +257,8 @@ export class Editor {
       const rows = await this.call("fields", kind, key);
       if (mine !== this.showSeq) return;
       props.replaceChildren(...rows.map((row) => this.row(kind, key, row)));
-      if (kind === "node" || kind === "link" || kind === "subcatchment" || kind === "gage" || sectionKinds.includes(kind)) await this.showGroups(kind, key, props, current);
+      if (kind === "node" || kind === "link" || kind === "subcatchment" || kind === "gage" || kind === "cell" || sectionKinds.includes(kind)) await this.showGroups(kind, key, props, current);
+      if (kind === "cell") await this.showCellCouplings(key, props, current);
       if (kind === "node" || kind === "link") this.showConvert(kind, key, props);
       if (kind === "node" || kind === "link") await this.showReferences(kind, key, props, current);
       if (kind === "subcatchment") await this.showSubLinks(key, props, current);
@@ -651,6 +652,28 @@ export class Editor {
       }),
     );
   }
+  /** A cell's coupled 1D nodes ([2D_TRIANGLE_NODE_MAP]): a line and its table dialog. */
+  async showCellCouplings(key, props, current) {
+    const data = await this.call("cellCouplings", key);
+    if (!current()) return;
+    const edit = node("button", { type: "button", className: "tb ghost", textContent: "Edit coupled nodes…", disabled: !data.editable });
+    edit.onclick = () =>
+      this.openDialog(
+        data.title,
+        scopedTable(data, {
+          onCancel: () => this.closeDialog(),
+          onSave: async (rows) => {
+            const before = await this.call("setCellCouplings", key, rows);
+            this.edits.push({ op: "cellcouplings", kind: "cell", key, before });
+            this.closeDialog();
+            this.note();
+            this.show();
+          },
+        }),
+      );
+    const text = data.rows.map((r) => r.values.node + (r.values.cd !== "" ? " (Cd " + r.values.cd + ")" : "")).join(", ");
+    props.append(node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "Coupled 1D nodes" }), node("p", { className: "record-desc", textContent: text || "None." }), node("p", { className: "hint", textContent: data.note }), edit));
+  }
   /** The reaction system ([REACTION_*]): a summary and its .rxn text editor. */
   async showReactions() {
     const props = $("props");
@@ -932,10 +955,10 @@ export class Editor {
       all.textContent = "Apply to all cells";
       all.onclick = async () => {
         try {
-          const n = await this.call("setAll", row.path, input.value);
-          this.edits.push({ path: row.path, key: "*", kind, before: null, after: input.value, bulk: n });
+          const { count, before } = await this.call("setAll", row.path, input.value);
+          this.edits.push({ op: "cells", path: row.path, before, after: input.value });
           row.value = input.value;
-          this.note(n + " cells set · " + this.edits.length + " edit(s) not yet applied to the input deck.");
+          this.note(count + " cells set · " + this.edits.length + " edit(s) not yet applied to the input deck.");
         } catch (e) {
           this.fail(e);
         }
@@ -956,12 +979,13 @@ export class Editor {
     const edit = this.edits.pop();
     if (!edit) return;
     try {
-      if (edit.bulk) throw new Error("A bulk cell edit cannot be undone; reload the project to discard it.");
-      if (edit.op === "record") await this.call("setRecord", edit.kind, edit.key, edit.before);
+      if (edit.op === "cells") await this.call("restoreAll", edit.path, edit.before);
+      else if (edit.op === "record") await this.call("setRecord", edit.kind, edit.key, edit.before);
       else if (edit.op === "rules") await this.call("setRules", edit.before);
       else if (edit.op === "events") await this.call("setEvents", edit.before);
       else if (edit.op === "userflags") await this.call("setUserFlags", edit.before.definitions, edit.before.values);
       else if (edit.op === "scoped") await this.call("setScopedRows", edit.name, edit.before);
+      else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);
       else if (edit.op === "co") await this.call("setCoPollutant", edit.key, edit.before);

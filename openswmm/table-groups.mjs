@@ -23,7 +23,7 @@ const sources = [
 export const tableGroupKeys = ["aquiferBed", "aquiferLink", "ardBoundary", "ard"];
 
 /** `rows` with the ones `mine` picks replaced by `next`, where the first of them was (else at the end). */
-function replaceOwn(rows, mine, next) {
+export function replaceOwn(rows, mine, next) {
   const out = [];
   let placed = false;
   for (const r of rows) {
