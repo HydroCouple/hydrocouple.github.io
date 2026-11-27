@@ -1,11 +1,12 @@
 import { markerOutline, basemapSource } from "./layers.mjs";
-import { pickAt, pickInRect, pickInPolygon, modeFor, describeSelection } from "./selection.mjs";
+import { pickAt, pickInRect, pickInPolygon, modeFor, describeSelection, segmentDistance } from "./selection.mjs";
 import { classBreaks, contourLevels, triangles, vertexValues, contourBands, isolines, rampColor } from "./depth-style.mjs";
 import { Scene3D } from "./scene3d.mjs";
 import { rgbOf, isLight } from "./streak-style.mjs";
 import { addHint, moveHint, vertexHint } from "./edit-tools.mjs";
 import { deckLabels } from "./labels.mjs";
 import { SymbolStyle, elevationColor, markerPoints } from "./symbol-style.mjs";
+import { meshEdges, edgeKey, boundaryPath, boundaryRows, boundaryStyles } from "./mesh-edges.mjs";
 /** Snap distances of the add tools (px): a node under the pointer, a conduit to insert on. */
 const SNAP_NODE = 10,
   SNAP_LINK = 6;
@@ -149,6 +150,7 @@ export function sketch(text, inputs = {}, dir = "") {
       ...(mesh["[2D_TRIANGLES]"] || []).map((v) => v.slice(0, 3).map(Number)),
       ...(mesh["[2D_QUADS]"] || []).map((v) => v.slice(0, 4).map(Number)),
     ],
+    boundaries: boundaryRows(mesh["[2D_BOUNDARY_CONDITIONS]"]), // the boundary edges' types (mesh-edges.mjs)
     links, // every link as a polyline (saved with a run's geometry)
     network, // per kind, as the layer tree (layers.mjs) lists them
     mapUnits,
@@ -396,6 +398,10 @@ export class ModelView {
     if (!points.length) this.bounds = [0, 0, 100, 100];
     this.polys = geo.cells.map((cell) => cell.map((v) => [geo.x[v], geo.y[v]]));
     this.centroids = this.polys.map((poly) => [poly.reduce((a, p) => a + p[0], 0) / poly.length, poly.reduce((a, p) => a + p[1], 0) / poly.length]);
+    // Edges (E3d-6): every cell's local edges; a run's geometry carries no boundary rows, so the deck's stay.
+    this.edges = meshEdges(geo.cells);
+    this.edgeIndex = new Map(this.edges.map((e) => [edgeKey(e), e]));
+    if (geo.boundaries) this.bcType = new Map(geo.boundaries.map((r) => [r.cell + ":" + r.edge, r.type]));
     this.tris = triangles(geo.cells);
     this.runPeak = 0;
     this.contours = null; // cached band and line geometry for one frame and style
@@ -1348,9 +1354,37 @@ export class ModelView {
   /** A click at screen (x, y): the object under it joins, leaves or replaces the selection by the event's modifiers. */
   click(x, y, e) {
     if (!this.selection) return;
+    if (this.edges?.length && this.edgesTarget?.()) return this.clickEdge(x, y, e);
     const hit = pickAt(this.scene("click"), x, y),
       mode = modeFor(e);
     if (hit) this.selection.apply([hit], mode, "map");
+    else if (mode === "replace") this.selection.clear("map");
+  }
+  /** The mesh edge nearest a screen point within `tol` px (a boundary edge before an interior one), or null. */
+  pickEdge(x, y, tol = 8) {
+    const V = this.projectVertices();
+    let best = null,
+      bestD = tol;
+    for (const e of this.edges) {
+      const d = segmentDistance([V[2 * e.a], V[2 * e.a + 1]], [V[2 * e.b], V[2 * e.b + 1]], x, y) - (e.exterior ? 0.5 : 0);
+      if (d < bestD) {
+        best = e;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+  /** A click while Edit object shows mesh edges: the edge under it; Ctrl or ⌘ adds the boundary up to it (as the desktop). */
+  clickEdge(x, y, e = {}) {
+    const hit = this.pickEdge(x, y),
+      mode = modeFor(e);
+    if (hit && (e.ctrlKey || e.metaKey)) {
+      const p = this.selection.primary,
+        from = p?.kind === "edge" && this.edgeIndex.get(p.id),
+        path = from && boundaryPath(this.edges, from, hit);
+      if (path) return this.selection.apply(path.map((x) => ({ kind: "edge", id: edgeKey(x) })), "add", "map");
+    }
+    if (hit) this.selection.apply([{ kind: "edge", id: edgeKey(hit) }], mode, "map");
     else if (mode === "replace") this.selection.clear("map");
   }
   finishBand(e) {
@@ -1387,6 +1421,11 @@ export class ModelView {
     const P = (p) => this.project(p[0], p[1]);
     // Box and lasso take 2D cells (by centroid) while Edit object shows surface cells (E3d-5).
     if (purpose === "area" && this.polys?.length && this.cellsTarget?.()) return { cells: this.centroids.map((c, i) => ({ i, ...xy(P(c)) })) };
+    // ... and boundary edges (by midpoint) while it shows mesh edges (E3d-6).
+    if (purpose === "area" && this.edges?.length && this.edgesTarget?.()) {
+      const g = this.geo;
+      return { edges: this.edges.filter((e) => e.exterior).map((e) => ({ id: edgeKey(e), ...xy(P([(g.x[e.a] + g.x[e.b]) / 2, (g.y[e.a] + g.y[e.b]) / 2])) })) };
+    }
     const points = [],
       lines = [],
       areas = [];
@@ -1413,6 +1452,11 @@ export class ModelView {
     const n = this.network || {},
       ids = n.ids || {};
     if (item.kind === "cell") return this.polys?.[+item.id] ? { ring: this.polys[+item.id] } : null;
+    if (item.kind === "edge") {
+      const e = this.edgeIndex?.get(item.id),
+        g = this.geo;
+      return e ? { line: [[g.x[e.a], g.y[e.a]], [g.x[e.b], g.y[e.b]]] } : null;
+    }
     const kinds = { node: nodeKinds, link: linkKinds, subcatchment: ["subcatchments"], gage: ["gages"] }[item.kind] || [];
     for (const k of kinds) {
       const i = ids[k]?.indexOf(item.id) ?? -1;
@@ -1761,17 +1805,49 @@ export class ModelView {
       if (L.visible("streaks")) this.drawStreaks(c);
     }
     copy();
+    // The boundary edges by type (E3d-6), over the water and under the selection: every exterior edge,
+    // a path per type, walls thin (not in 3D, where the mesh is Mapbox's).
+    if (!this.mode3d && L.visible("boundaries") && this.edges?.length) {
+      const V = vertices(),
+        byType = new Map();
+      for (const e of this.edges) {
+        if (!e.exterior) continue;
+        const t = this.bcType?.get(edgeKey(e)) || "WALL",
+          path = byType.get(t) || byType.set(t, new Path2D()).get(t);
+        path.moveTo(V[2 * e.a], V[2 * e.a + 1]);
+        path.lineTo(V[2 * e.b], V[2 * e.b + 1]);
+      }
+      c.globalAlpha = L.opacity("meshes");
+      for (const t of ["WALL", ...Object.keys(boundaryStyles).filter((k) => k !== "WALL")]) {
+        if (!byType.has(t)) continue;
+        const st = boundaryStyles[t];
+        c.strokeStyle = st.color;
+        c.lineWidth = st.width;
+        c.setLineDash(st.dash || []);
+        c.stroke(byType.get(t));
+      }
+      c.setLineDash([]);
+    }
     c.globalAlpha = 1;
     // The selection: a white halo under a magenta stroke reads on the basemap, the depth ramp and
     // both themes.
     const items = this.selection?.items || [],
-      others = items.filter((item) => item.kind !== "cell");
+      others = items.filter((item) => item.kind !== "cell" && item.kind !== "edge");
     // Selected cells (a box can take thousands): one path, each ring closed by lines back to its first
     // and second corners (Chrome's closePath over ~30k subpaths is quadratic).
     let cells = null;
     if (this.polys && others.length < items.length) {
       cells = new Path2D();
       for (const item of items) {
+        if (item.kind === "edge") {
+          // Selected edges join the same path, one segment each.
+          const ends = this.shapeOf(item)?.line;
+          if (ends) {
+            cells.moveTo(...this.project(...ends[0]));
+            cells.lineTo(...this.project(...ends[1]));
+          }
+          continue;
+        }
         const ring = item.kind === "cell" && this.polys[+item.id];
         if (!ring) continue;
         ring.forEach((p, j) => {

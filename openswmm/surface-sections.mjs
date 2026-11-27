@@ -18,7 +18,7 @@ const reactionSpecies = (session) => {
   }
 };
 /** 2D species: the pollutants, and water age and temperature when the model carries them (engine names). */
-function species(session) {
+export function species(session) {
   const o = session.solver.options,
     list = session.pollutantIds().map((p) => [p, p]);
   for (const sp of reactionSpecies(session)) if (!list.some(([v]) => same(v, sp))) list.push([sp, sp]);

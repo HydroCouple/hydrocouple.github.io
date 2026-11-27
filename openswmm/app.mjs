@@ -144,6 +144,8 @@ selection.addEventListener("change", ({ detail }) => {
 });
 // Box and lasso take 2D cells while Edit object shows surface cells (E3d-5), network objects otherwise.
 view.cellsTarget = () => $("objkind").value === "cell";
+// ... and mesh edges (a click the nearest, Ctrl or ⌘ the boundary path) while it shows mesh edges (E3d-6).
+view.edgesTarget = () => $("objkind").value === "edge";
 // Map editing: the Add palette arms the map's add tool; what it places, inserts or traces and what
 // Delete removes go through the editing session (editor.mjs), which hands the network back.
 addPalette({ root: $("addpalette"), button: $("tool-add"), symbols: symbolStyle, onPick: (spec) => view.setTool("add", spec) });

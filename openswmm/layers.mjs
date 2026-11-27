@@ -102,6 +102,7 @@ const leafLabels = {
   labels: "Map labels",
   meshfill: "Mesh fill",
   edges: "Mesh edges",
+  boundaries: "Boundary conditions",
   basemap: "Mapbox outdoors",
   buildings: "3D buildings",
 };
@@ -118,12 +119,12 @@ const tree = [
       { id: "other", label: "Other", rows: ["gages", "labels"] },
     ],
   },
-  { id: "meshes", label: "Meshes", groups: [{ id: null, label: null, rows: ["meshfill", "edges"] }] },
+  { id: "meshes", label: "Meshes", groups: [{ id: null, label: null, rows: ["meshfill", "edges", "boundaries"] }] },
   // The basemap is the Mapbox canvas under the drawing canvas, so it always paints at the bottom. Its
   // 3D buildings are extruded in the 3D view only (view.mjs set3D).
   { id: "basemaps", label: "Basemaps", fixed: true, groups: [{ id: null, label: null, rows: ["buildings", "basemap"] }] },
 ];
-const surfaceLeaves = new Set(["depth", "streaks", "meshfill", "edges"]);
+const surfaceLeaves = new Set(["depth", "streaks", "meshfill", "edges", "boundaries"]);
 
 /** The counts a layer tree shows for a displayed geometry (view.mjs sketch or a run's geometry). */
 export function contentOf(geo) {

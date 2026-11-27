@@ -79,12 +79,12 @@ export function describeSelection(items) {
   if (!items.length) return "";
   if (items.length === 1) {
     const i = items[0];
-    return i.kind === "cell" ? "Cell " + i.id : i.id + " · " + (i.type || i.kind);
+    return i.kind === "cell" ? "Cell " + i.id : i.kind === "edge" ? "Edge " + i.id : i.id + " · " + (i.type || i.kind);
   }
   const counts = {};
   for (const i of items) counts[i.kind] = (counts[i.kind] || 0) + 1;
-  const plural = { node: "nodes", link: "links", subcatchment: "subcatchments", gage: "rain gages", cell: "cells" };
-  const single = { node: "node", link: "link", subcatchment: "subcatchment", gage: "rain gage", cell: "cell" };
+  const plural = { node: "nodes", link: "links", subcatchment: "subcatchments", gage: "rain gages", cell: "cells", edge: "edges" };
+  const single = { node: "node", link: "link", subcatchment: "subcatchment", gage: "rain gage", cell: "cell", edge: "edge" };
   return (
     items.length +
     " selected · " +
@@ -101,6 +101,7 @@ export function describeSelection(items) {
 //   areas:  [{kind, id, type, ring: [[x, y], …], cx, cy}]  subcatchments
 //   cellAt: (x, y) => index | undefined           2D cell under a point (click)
 //   cells:  [{i, x, y}]                            2D cell centroids (box and lasso, E3d-5)
+//   edges:  [{id, x, y}]                           boundary edge midpoints, id "cell:edge" (E3d-6)
 // }
 // Box and lasso select network objects, or 2D cells by their centroids when the scene carries cells
 // (the map hands those over while Edit object shows surface cells, as the desktop keeps cell picking
@@ -116,7 +117,7 @@ export function inside(ring, x, y) {
   }
   return hit;
 }
-function segmentDistance([ax, ay], [bx, by], x, y) {
+export function segmentDistance([ax, ay], [bx, by], x, y) {
   const dx = bx - ax,
     dy = by - ay,
     len = dx * dx + dy * dy;
@@ -159,6 +160,7 @@ function pickWhere(scene, within) {
   for (const l of scene.lines || []) if (l.pts.some(([x, y]) => within(x, y))) out.push(item(l));
   for (const a of scene.areas || []) if (within(a.cx, a.cy)) out.push(item(a));
   for (const c of scene.cells || []) if (within(c.x, c.y)) out.push({ kind: "cell", id: String(c.i) });
+  for (const e of scene.edges || []) if (within(e.x, e.y)) out.push({ kind: "edge", id: e.id });
   return out;
 }
 /** Objects in a screen rectangle [x0, y0, x1, y1]: points inside, links with a vertex inside, areas whose centroid is inside. */

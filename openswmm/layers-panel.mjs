@@ -5,6 +5,7 @@
  */
 import { symbolDefaults, styledLeaves, markerPoints, elevationColor } from "./symbol-style.mjs";
 import { rgbOf } from "./streak-style.mjs";
+import { boundaryStyles } from "./mesh-edges.mjs";
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -18,7 +19,7 @@ const rgba = (hex, a) => "rgba(" + rgbOf(hex).join(",") + "," + a + ")";
  * default); CSS swatches for the surface rows, the mesh ones tinted by their symbol.
  */
 export function swatch(leaf, s = symbolDefaults[leaf]) {
-  const css = leaf.startsWith("bm-") ? "map" : { depth: "ramp", streaks: "streak", meshfill: "meshfill", edges: "mesh", basemap: "map", buildings: "buildings", labels: "label" }[leaf];
+  const css = leaf.startsWith("bm-") ? "map" : { depth: "ramp", streaks: "streak", meshfill: "meshfill", edges: "mesh", boundaries: "boundary", basemap: "map", buildings: "buildings", labels: "label" }[leaf];
   if (css) {
     const sw = el("span", { className: "sw " + css, ariaHidden: "true" }); // decoration: not part of a row's name
     if (leaf === "meshfill" && s)
@@ -70,7 +71,7 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
     checks.set(id, box);
     return box;
   };
-  let note, scale, legendRow, ramp, classes, bmRows, streakLegend, streakRamp, streakScale;
+  let note, scale, legendRow, ramp, classes, bmRows, streakLegend, streakRamp, streakScale, boundaryLegend;
   const swatches = new Map(); // styled leaf → its swatch
   const swatchOf = (leaf) => {
     const sw = swatch(leaf, styledLeaves.includes(leaf) && symbols ? symbols.of(leaf) : undefined);
@@ -106,6 +107,20 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
       streakScale = el("span", { className: "scale" });
       streakLegend = el("div", { className: "layer-legend" }, streakRamp, streakScale);
       host.append(streakLegend);
+    }
+    if (leaf === "boundaries") {
+      // The boundary types' colors (mesh-edges.mjs); a series-driven stage or flow is dashed.
+      boundaryLegend = el(
+        "ul",
+        { className: "boundary-key", ariaLabel: "Boundary condition types" }, // its own class: the depth classes are counted by theirs
+        ...["NORMAL_FLOW", "STAGE", "FLOW", "RATING_CURVE", "WALL"].map((t) => {
+          const sw = el("span", { className: "sw line" });
+          sw.style.background = boundaryStyles[t].color;
+          return el("li", {}, sw, el("span", { textContent: boundaryStyles[t].label }));
+        }),
+        el("li", { className: "hint" }, el("span", { textContent: "Dashed: from a time series" })),
+      );
+      host.append(el("div", { className: "layer-legend" }, boundaryLegend));
     }
     if (leaf === "depth") {
       scale = el("span", { id: "scale" });
@@ -213,6 +228,7 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
       }
     }
     note.textContent = layers.note("basemap");
+    if (boundaryLegend) boundaryLegend.parentElement.hidden = !layers.visible("boundaries");
     const sl = layers.legend("streaks");
     if (streakLegend) {
       streakLegend.hidden = !layers.visible("streaks") || !sl?.ramp;

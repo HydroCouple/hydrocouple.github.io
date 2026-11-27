@@ -41,6 +41,7 @@ const kindLabels = {
   subcatchment: "Subcatchments",
   gage: "Rain gages",
   cell: "Surface cells",
+  edge: "Mesh edges",
   pollutant: "Pollutants",
   landuse: "Land uses",
   timeseries: "Time series",
@@ -62,7 +63,7 @@ const linkTypeLabels = { CONDUIT: "Conduit", PUMP: "Pump", ORIFICE: "Orifice", W
 const recordNoun = { timeseries: "time series", curve: "curve", pattern: "time pattern", hydrograph: "unit hydrograph", pollutant: "pollutant", landuse: "land use", transect: "transect", lid: "LID control", aquifer: "aquifer", snowpack: "snowpack", street: "street", inlet: "inlet" };
 const recordTitle = { timeseries: "Time series", curve: "Curve", pattern: "Time pattern", hydrograph: "Unit hydrograph", pollutant: "Pollutant", landuse: "Land use", transect: "Transect", lid: "LID control", aquifer: "Aquifer", snowpack: "Snowpack", street: "Street", inlet: "Inlet" };
 /** Kinds the map can select (selection.mjs). */
-const pickKinds = ["node", "link", "subcatchment", "gage", "cell"];
+const pickKinds = ["node", "link", "subcatchment", "gage", "cell", "edge"];
 /** Kinds edited as one whole (no object list). */
 const globalKinds = ["model", "options", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "reactions", "ueb", "components", "userflags", "controls", "events"];
 /** Kinds that are one section card (sections.mjs). */
@@ -118,6 +119,10 @@ export class Editor {
       this.picked();
     };
     $("cellindex").onchange = () => {
+      this.show();
+      this.picked();
+    };
+    $("edgeindex").onchange = () => {
       this.show();
       this.picked();
     };
@@ -195,7 +200,8 @@ export class Editor {
       ),
     );
     if (pick !== undefined && objects.some((o) => o.id === pick)) select.value = pick;
-    select.hidden = globalKinds.includes(kind) || kind === "cell";
+    select.hidden = globalKinds.includes(kind) || kind === "cell" || kind === "edge";
+    $("edgeindex").hidden = kind !== "edge";
     const cells = this.summary?.cells || 0;
     $("cellindex").hidden = kind !== "cell";
     $("cellindex").max = Math.max(0, cells - 1);
@@ -213,6 +219,10 @@ export class Editor {
       if (!this.summary.cells) return;
       $("cellindex").value = item.id;
     }
+    if (item.kind === "edge") {
+      if (!this.summary.cells) return;
+      $("edgeindex").value = item.id;
+    }
     $("objkind").value = item.kind;
     this.list(item.id);
   }
@@ -226,7 +236,7 @@ export class Editor {
   }
   key() {
     const kind = $("objkind").value;
-    return globalKinds.includes(kind) ? null : kind === "cell" ? $("cellindex").value : $("objid").value;
+    return globalKinds.includes(kind) ? null : kind === "cell" ? $("cellindex").value : kind === "edge" ? $("edgeindex").value.trim() : $("objid").value;
   }
   async show() {
     const kind = $("objkind").value,
@@ -249,16 +259,19 @@ export class Editor {
     if (kind === "reactions") return this.showReactions();
     if (qualityKinds.includes(kind) && !key) return this.showQuality(kind, null, props, current);
     const global = kind === "model" || kind === "options" || sectionKinds.includes(kind);
-    if ((!global && !key) || (kind === "cell" && !this.summary?.cells)) {
+    if ((!global && !key) || ((kind === "cell" || kind === "edge") && !this.summary?.cells)) {
       props.replaceChildren();
       if (kind === "cell") this.note("This model has no 2D surface cells.");
+      if (kind === "edge")
+        props.append(node("div", { className: "record-card" }, node("p", { className: "hint", textContent: this.summary?.cells ? "Click an edge on the map, or name one above as cell:edge. While Mesh edges is shown, Box and Lasso take boundary edges, and Ctrl or ⌘ and click adds the boundary between two edges." : "This model has no 2D surface." })));
       return;
     }
     try {
       const rows = await this.call("fields", kind, key);
       if (mine !== this.showSeq) return;
       props.replaceChildren(...rows.map((row) => this.row(kind, key, row)));
-      const groups = kind === "node" || kind === "link" || kind === "subcatchment" || kind === "gage" || kind === "cell" || sectionKinds.includes(kind) ? await this.showGroups(kind, key, props, current) : [];
+      const groups = kind === "node" || kind === "link" || kind === "subcatchment" || kind === "gage" || kind === "cell" || kind === "edge" || sectionKinds.includes(kind) ? await this.showGroups(kind, key, props, current) : [];
+      if (kind === "edge") this.showEdgeSelection(key, groups || [], props);
       if (kind === "cell") await this.showCellCouplings(key, props, current);
       if (kind === "cell") await this.showCellSelection(key, rows, groups || [], props, current);
       if (kind === "node" || kind === "link") this.showConvert(kind, key, props);
@@ -654,6 +667,33 @@ export class Editor {
       }),
     );
   }
+  /**
+   * An edge card's selection line (E3d-6): how many edges are selected, and copying this edge's
+   * boundary condition, conveyance, inflow quality or groundwater boundary to the others (the boundary's
+   * groups go to boundary edges only); each copy is one edit, undone whole.
+   */
+  showEdgeSelection(key, groups, props) {
+    const edges = (this.selected?.() || []).filter((i) => i.kind === "edge").map((i) => i.id);
+    if (edges.length < 2) return;
+    const buttons = groups
+      .filter((g) => ["boundary", "conveyance", "quality", "groundwater"].includes(g.key))
+      .map((g) => {
+        const b = node("button", { type: "button", className: "tb ghost", textContent: "Copy this edge's " + g.title.toLowerCase() + " to them" });
+        b.onclick = async () => {
+          try {
+            const r = await this.call("copyEdgeGroup", key, g.key, edges);
+            this.edits.push({ op: "edgecopy", group: r.group, targets: r.targets, before: r.before });
+            this.note(r.targets.length + " edges set · " + this.edits.length + " edit(s) not yet applied to the input deck.");
+            this.show();
+          } catch (e) {
+            this.fail(e);
+          }
+        };
+        return b;
+      });
+    const text = edges.length + " edges selected" + (edges.includes(key) ? ", this one among them." : ".");
+    props.prepend(node("div", { className: "record-card cell-selection" }, node("h4", { className: "group-title", textContent: "Selected edges" }), node("p", { className: "record-desc", textContent: text }), node("p", { className: "hint", textContent: "Ctrl or ⌘ and click adds the boundary between this edge and the one clicked." }), ...buttons));
+  }
   /** The selected surface cells (0-based), as the map holds them. */
   selectedCells() {
     return (this.selected?.() || []).filter((i) => i.kind === "cell").map((i) => Number(i.id));
@@ -1045,6 +1085,7 @@ export class Editor {
     try {
       if (edit.op === "cells") await this.call("restoreAll", edit.path, edit.before);
       else if (edit.op === "cellset") await this.call("restoreCells", edit.path, edit.cells, edit.before);
+      else if (edit.op === "edgecopy") await this.call("restoreEdgeGroups", edit.group, edit.targets, edit.before);
       else if (edit.op === "record") await this.call("setRecord", edit.kind, edit.key, edit.before);
       else if (edit.op === "rules") await this.call("setRules", edit.before);
       else if (edit.op === "events") await this.call("setEvents", edit.before);

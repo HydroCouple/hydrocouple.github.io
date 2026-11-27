@@ -8,6 +8,7 @@ import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sect
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
+import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
 /** The reaction system's component: its settings are saved only in its file (or embedded in the deck). */
 const RXN = "org.hydrocouple.openswmm.reactions";
@@ -22,7 +23,7 @@ const subviews = {
   "link.orifice.": "ORIFICE",
   "link.outlet.": "OUTLET",
 };
-export const objectKinds = ["options", "model", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "reactions", "ueb", "components", "userflags", "node", "link", "subcatchment", "gage", "cell", "pollutant", "landuse", "timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet", "controls", "events"];
+export const objectKinds = ["options", "model", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "reactions", "ueb", "components", "userflags", "node", "link", "subcatchment", "gage", "cell", "edge", "pollutant", "landuse", "timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet", "controls", "events"];
 /** Record kinds: edited as whole tables in the record editor rather than as property rows. */
 export const recordKinds = ["timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet"];
 /** A new street cross-section (SWMM 5.2 [STREETS]); slopes in percent, gutter depression in in or mm. */
@@ -218,17 +219,35 @@ function sections(text) {
 function parseCells(fs, entry) {
   const text = fs.readFile(entry, { encoding: "utf8" });
   let s = sections(text);
-  // The triangle map as authored (the engine reads back a blank Cd or area as its effective value).
-  const mapRows = [...(s["[2D_TRIANGLE_NODE_MAP]"] || [])];
+  // As authored, the rows the engine reads back otherwise or not at all before a run: the triangle map
+  // (a blank Cd or area reads as its effective value), edge conveyance and boundary groups (E3d-6).
+  const authored = (key) => [...(s[key] || [])];
+  const mapRows = authored("[2D_TRIANGLE_NODE_MAP]"),
+    conveyRows = authored("[2D_EDGE_CONVEYANCE]"),
+    bcRows = authored("[2D_BOUNDARY_CONDITIONS]");
   const external = s["[2D_MESH_FILE]"]?.find((row) => row[0].toUpperCase() === "FILE")?.[1];
   if (external && !s["[2D_TRIANGLES]"] && fs.analyzePath(external).exists) {
     s = sections(fs.readFile(external, { encoding: "utf8" }));
-    mapRows.push(...(s["[2D_TRIANGLE_NODE_MAP]"] || []));
+    mapRows.push(...authored("[2D_TRIANGLE_NODE_MAP]"));
+    conveyRows.push(...authored("[2D_EDGE_CONVEYANCE]"));
+    bcRows.push(...authored("[2D_BOUNDARY_CONDITIONS]"));
   }
   const opt = (v) => (v === undefined ? "" : Number(v));
-  const cells = { mannings: [], initDepth: [], tag: [], triMap: mapRows.map((r) => ({ triangle: r[0], node: r[1], cd: opt(r[2]), area: opt(r[3]) })) };
+  const pair = (a, b) => (Number(a) < Number(b) ? a + "-" + b : b + "-" + a);
+  const cells = {
+    mannings: [],
+    initDepth: [],
+    tag: [],
+    verts: [], // each cell's vertex indices (mesh-edges.mjs)
+    vx: (s["[2D_VERTICES]"] || []).map((v) => Number(v[0])),
+    vy: (s["[2D_VERTICES]"] || []).map((v) => Number(v[1])),
+    triMap: mapRows.map((r) => ({ triangle: r[0], node: r[1], cd: opt(r[2]), area: opt(r[3]) })),
+    conveyance: new Map(conveyRows.map((r) => [pair(Number(r[0]), Number(r[1])), Number(r[2])])),
+    bcGroups: new Map(bcRows.filter((r) => r[5] && r[5] !== "*").map((r) => [Number(r[0]) + ":" + Number(r[1]), r[5]])),
+  };
   for (const [key, n] of [["[2D_TRIANGLES]", 3], ["[2D_QUADS]", 4]])
     for (const row of s[key] || []) {
+      cells.verts.push(row.slice(0, n).map(Number));
       cells.mannings.push(Number(row[n]));
       // "N TAG" without an initial depth: the engine reads a word there as the tag (depth 0).
       const depth = row[n + 1],
@@ -321,6 +340,7 @@ export class ModelSession {
     this.unitSystem = solver.unitSystem;
     this.flowUnits = solver.flowUnits;
     this.cells = parseCells(fs, this.entry);
+    this.drained = false; // boundary and conveyance rows go into the engine's arrays on the first edge read or edit (E3d-6)
     this.files = fileSeries(fs, this.entry);
     return this.summary();
   }
@@ -2302,11 +2322,13 @@ export class ModelSession {
    */
   groups(kind, id) {
     if (kind === "cell") return cellGroups(this, id);
+    if (kind === "edge") return edgeGroups(this, id);
     return sectionKinds.includes(kind) ? sectionGroups(this, kind) : propertyGroups(this, kind, id);
   }
   /** Write one property group (checked as legacy SWMM does); returns it as the engine now holds it. */
   setGroup(kind, id, key, values) {
     if (kind === "cell") return applyCellGroup(this, id, key, values);
+    if (kind === "edge") return applyEdgeGroup(this, id, key, values);
     return sectionKinds.includes(kind) ? applySection(this, kind, key, values) : applyGroup(this, kind, id, key, values);
   }
   /**
@@ -2490,7 +2512,7 @@ export class ModelSession {
   /** The settable catalog fields of one object (or of the model when kind is "model"). */
   fields(kind, key) {
     const s = this.solver;
-    if (sectionKinds.includes(kind)) return []; // one card each (sections.mjs)
+    if (sectionKinds.includes(kind) || kind === "edge") return []; // one card each (sections.mjs); an edge's are groups (edge-groups.mjs)
     if (kind === "options") {
       const rows = [];
       for (const name of s.options) {
@@ -2608,6 +2630,14 @@ export class ModelSession {
   cellsTagged(tag) {
     const t = String(tag).toUpperCase();
     return t ? this.cells.tag.flatMap((x, i) => (String(x).toUpperCase() === t ? [i] : [])) : [];
+  }
+  /** Give edges what edge `key` has in one group (edge-groups.mjs); returns their values before. */
+  copyEdgeGroup(key, group, edges) {
+    return copyEdgeGroup(this, key, group, edges);
+  }
+  /** Put edges' groups back (the result of `copyEdgeGroup`). */
+  restoreEdgeGroups(group, edges, before) {
+    restoreEdgeGroups(this, group, edges, before);
   }
   /** Give the cells what cell `key` has in one group (cell-groups.mjs); returns its undo (`{restore}`). */
   copyCellGroup(key, group, cells) {
