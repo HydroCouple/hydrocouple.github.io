@@ -312,10 +312,11 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       ink = getComputedStyle(sCanvas).getPropertyValue("--ink").trim() || "#0a1c2e",
       bar = getComputedStyle(sCanvas).getPropertyValue("--accent").trim() || "#2f6fb0";
     const L = 44,
+      T = 20, // the count label's band: the tallest bar stops below it
       B = h - 28,
       bw = (w - L - 10) / counts.length;
     c.fillStyle = bar;
-    counts.forEach((n, i) => c.fillRect(L + i * bw + 1, B - ((B - 10) * n) / peak, bw - 2, ((B - 10) * n) / peak));
+    counts.forEach((n, i) => c.fillRect(L + i * bw + 1, B - ((B - T) * n) / peak, bw - 2, ((B - T) * n) / peak));
     c.fillStyle = ink;
     c.font = "11px system-ui, sans-serif";
     c.fillText("Count (max " + peak + ")", 4, 12);
