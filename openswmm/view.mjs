@@ -1378,6 +1378,7 @@ export class ModelView {
   click(x, y, e) {
     if (!this.selection) return;
     if (this.edges?.length && this.edgesTarget?.()) return this.clickEdge(x, y, e);
+    if (this.geo?.x?.length && this.verticesTarget?.()) return this.clickVertex(x, y, e);
     const hit = pickAt(this.scene("click"), x, y),
       mode = modeFor(e);
     if (hit) this.selection.apply([hit], mode, "map");
@@ -1408,6 +1409,24 @@ export class ModelView {
       if (path) return this.selection.apply(path.map((x) => ({ kind: "edge", id: edgeKey(x) })), "add", "map");
     }
     if (hit) this.selection.apply([{ kind: "edge", id: edgeKey(hit) }], mode, "map");
+    else if (mode === "replace") this.selection.clear("map");
+  }
+  /** The mesh vertex nearest a screen point within `tol` px, or -1 (E3d-8). */
+  pickVertex(x, y, tol = 8) {
+    const V = this.projectVertices();
+    let best = -1,
+      bestD = tol;
+    for (let v = 0; v < V.length / 2; v++) {
+      const d = Math.hypot(V[2 * v] - x, V[2 * v + 1] - y);
+      if (d < bestD) [best, bestD] = [v, d];
+    }
+    return best;
+  }
+  /** A click while Edit object shows mesh vertices: the vertex under it. */
+  clickVertex(x, y, e = {}) {
+    const hit = this.pickVertex(x, y),
+      mode = modeFor(e);
+    if (hit >= 0) this.selection.apply([{ kind: "vertex", id: String(hit) }], mode, "map");
     else if (mode === "replace") this.selection.clear("map");
   }
   finishBand(e) {
@@ -1444,6 +1463,8 @@ export class ModelView {
     const P = (p) => this.project(p[0], p[1]);
     // Box and lasso take 2D cells (by centroid) while Edit object shows surface cells (E3d-5).
     if (purpose === "area" && this.polys?.length && this.cellsTarget?.()) return { cells: this.centroids.map((c, i) => ({ i, ...xy(P(c)) })) };
+    // ... and mesh vertices while it shows them (E3d-8).
+    if (purpose === "area" && this.geo?.x?.length && this.verticesTarget?.()) return { vertices: this.geo.x.map((vx, v) => ({ id: String(v), ...xy(P([vx, this.geo.y[v]])) })) };
     // ... and boundary edges (by midpoint) while it shows mesh edges (E3d-6).
     if (purpose === "area" && this.edges?.length && this.edgesTarget?.()) {
       const g = this.geo;
@@ -1475,6 +1496,7 @@ export class ModelView {
     const n = this.network || {},
       ids = n.ids || {};
     if (item.kind === "cell") return this.polys?.[+item.id] ? { ring: this.polys[+item.id] } : null;
+    if (item.kind === "vertex") return Number.isFinite(this.geo?.x?.[+item.id]) ? { point: [this.geo.x[+item.id], this.geo.y[+item.id]], r: 4 } : null;
     if (item.kind === "edge") {
       const e = this.edgeIndex?.get(item.id),
         g = this.geo;

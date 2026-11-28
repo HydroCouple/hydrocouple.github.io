@@ -79,12 +79,12 @@ export function describeSelection(items) {
   if (!items.length) return "";
   if (items.length === 1) {
     const i = items[0];
-    return i.kind === "cell" ? "Cell " + i.id : i.kind === "edge" ? "Edge " + i.id : i.id + " · " + (i.type || i.kind);
+    return i.kind === "cell" ? "Cell " + i.id : i.kind === "edge" ? "Edge " + i.id : i.kind === "vertex" ? "Vertex " + i.id : i.id + " · " + (i.type || i.kind);
   }
   const counts = {};
   for (const i of items) counts[i.kind] = (counts[i.kind] || 0) + 1;
-  const plural = { node: "nodes", link: "links", subcatchment: "subcatchments", gage: "rain gages", cell: "cells", edge: "edges" };
-  const single = { node: "node", link: "link", subcatchment: "subcatchment", gage: "rain gage", cell: "cell", edge: "edge" };
+  const plural = { node: "nodes", link: "links", subcatchment: "subcatchments", gage: "rain gages", cell: "cells", edge: "edges", vertex: "vertices" };
+  const single = { node: "node", link: "link", subcatchment: "subcatchment", gage: "rain gage", cell: "cell", edge: "edge", vertex: "vertex" };
   return (
     items.length +
     " selected · " +
@@ -161,6 +161,7 @@ function pickWhere(scene, within) {
   for (const a of scene.areas || []) if (within(a.cx, a.cy)) out.push(item(a));
   for (const c of scene.cells || []) if (within(c.x, c.y)) out.push({ kind: "cell", id: String(c.i) });
   for (const e of scene.edges || []) if (within(e.x, e.y)) out.push({ kind: "edge", id: e.id });
+  for (const v of scene.vertices || []) if (within(v.x, v.y)) out.push({ kind: "vertex", id: v.id });
   return out;
 }
 /** Objects in a screen rectangle [x0, y0, x1, y1]: points inside, links with a vertex inside, areas whose centroid is inside. */

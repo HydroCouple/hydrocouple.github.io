@@ -10,6 +10,7 @@ import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
+import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
 /** The reaction system's component: its settings are saved only in its file (or embedded in the deck). */
 const RXN = "org.hydrocouple.openswmm.reactions";
@@ -24,7 +25,7 @@ const subviews = {
   "link.orifice.": "ORIFICE",
   "link.outlet.": "OUTLET",
 };
-export const objectKinds = ["options", "model", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "reactions", "ueb", "components", "userflags", "node", "link", "subcatchment", "gage", "cell", "edge", "pollutant", "landuse", "timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet", "controls", "events"];
+export const objectKinds = ["options", "model", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "reactions", "ueb", "components", "userflags", "node", "link", "subcatchment", "gage", "cell", "edge", "vertex", "pollutant", "landuse", "timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet", "controls", "events"];
 /** Record kinds: edited as whole tables in the record editor rather than as property rows. */
 export const recordKinds = ["timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet"];
 /** A new street cross-section (SWMM 5.2 [STREETS]); slopes in percent, gutter depression in in or mm. */
@@ -381,6 +382,7 @@ export class ModelSession {
       flowUnitsName: FlowUnits[this.flowUnits], // CFS, GPM, MGD, CMS, LPS or MLD
       warnings: s.openWarnings,
       cells: this.cells.mannings.length,
+      vertices: this.cells.vx?.length || 0, // E3d-8: Mesh vertices
       objects: {
         node: typed(s.nodes.ids, (id) => s.nodes.get(id), NodeType),
         link: links,
@@ -2387,13 +2389,23 @@ export class ModelSession {
   groups(kind, id) {
     if (kind === "cell") return cellGroups(this, id);
     if (kind === "edge") return edgeGroups(this, id);
+    if (kind === "vertex") return vertexGroups(this, id);
     return sectionKinds.includes(kind) ? sectionGroups(this, kind) : propertyGroups(this, kind, id);
   }
   /** Write one property group (checked as legacy SWMM does); returns it as the engine now holds it. */
   setGroup(kind, id, key, values) {
     if (kind === "cell") return applyCellGroup(this, id, key, values);
     if (kind === "edge") return applyEdgeGroup(this, id, key, values);
+    if (kind === "vertex") return applyVertexGroup(this, id, key, values);
     return sectionKinds.includes(kind) ? applySection(this, kind, key, values) : applyGroup(this, kind, id, key, values);
+  }
+  /** Auto-couple nodes to the vertices they sit on (E3d-8, vertex-groups.mjs); `vertices` empty: all. */
+  autoCouple(vertices) {
+    return autoCouple(this, vertices);
+  }
+  /** Put vertices' couplings back (undo of autoCouple). */
+  restoreVertexCouplings(before) {
+    restoreVertexCouplings(this, before);
   }
   /**
    * The [2D_TRIANGLE_NODE_MAP] rows: cell (0-based), node, Cd, area — as authored (blank: the 2D options'
@@ -2584,7 +2596,7 @@ export class ModelSession {
   /** The settable catalog fields of one object (or of the model when kind is "model"). */
   fields(kind, key) {
     const s = this.solver;
-    if (sectionKinds.includes(kind) || kind === "edge") return []; // one card each (sections.mjs); an edge's are groups (edge-groups.mjs)
+    if (sectionKinds.includes(kind) || kind === "edge" || kind === "vertex") return []; // one card each (sections.mjs); an edge's or vertex's are groups
     if (kind === "options") {
       const rows = [];
       for (const name of s.options) {

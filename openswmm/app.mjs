@@ -186,6 +186,8 @@ selection.addEventListener("change", ({ detail }) => {
 view.cellsTarget = () => $("objkind").value === "cell";
 // ... and mesh edges (a click the nearest, Ctrl or ⌘ the boundary path) while it shows mesh edges (E3d-6).
 view.edgesTarget = () => $("objkind").value === "edge";
+// ... and mesh vertices (a click the nearest; box and lasso the vertices inside) while it shows them (E3d-8).
+view.verticesTarget = () => $("objkind").value === "vertex";
 // Map editing: the Add palette arms the map's add tool; what it places, inserts or traces and what
 // Delete removes go through the editing session (editor.mjs), which hands the network back.
 addPalette({ root: $("addpalette"), button: $("tool-add"), symbols: symbolStyle, onPick: (spec) => view.setTool("add", spec) });

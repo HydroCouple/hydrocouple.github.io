@@ -43,6 +43,7 @@ const kindLabels = {
   gage: "Rain gages",
   cell: "Surface cells",
   edge: "Mesh edges",
+  vertex: "Mesh vertices",
   pollutant: "Pollutants",
   landuse: "Land uses",
   timeseries: "Time series",
@@ -64,7 +65,7 @@ const linkTypeLabels = { CONDUIT: "Conduit", PUMP: "Pump", ORIFICE: "Orifice", W
 const recordNoun = { timeseries: "time series", curve: "curve", pattern: "time pattern", hydrograph: "unit hydrograph", pollutant: "pollutant", landuse: "land use", transect: "transect", lid: "LID control", aquifer: "aquifer", snowpack: "snowpack", street: "street", inlet: "inlet" };
 const recordTitle = { timeseries: "Time series", curve: "Curve", pattern: "Time pattern", hydrograph: "Unit hydrograph", pollutant: "Pollutant", landuse: "Land use", transect: "Transect", lid: "LID control", aquifer: "Aquifer", snowpack: "Snowpack", street: "Street", inlet: "Inlet" };
 /** Kinds the map can select (selection.mjs). */
-const pickKinds = ["node", "link", "subcatchment", "gage", "cell", "edge"];
+const pickKinds = ["node", "link", "subcatchment", "gage", "cell", "edge", "vertex"];
 /** Kinds edited as one whole (no object list). */
 const globalKinds = ["model", "options", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "reactions", "ueb", "components", "userflags", "controls", "events"];
 /** Kinds that are one section card (sections.mjs). */
@@ -125,6 +126,10 @@ export class Editor {
       this.picked();
     };
     $("edgeindex").onchange = () => {
+      this.show();
+      this.picked();
+    };
+    $("vertexindex").onchange = () => {
       this.show();
       this.picked();
     };
@@ -203,8 +208,10 @@ export class Editor {
       ),
     );
     if (pick !== undefined && objects.some((o) => o.id === pick)) select.value = pick;
-    select.hidden = globalKinds.includes(kind) || kind === "cell" || kind === "edge";
+    select.hidden = globalKinds.includes(kind) || kind === "cell" || kind === "edge" || kind === "vertex";
     $("edgeindex").hidden = kind !== "edge";
+    $("vertexindex").hidden = kind !== "vertex";
+    $("vertexindex").max = Math.max(0, (this.summary?.vertices || 0) - 1);
     const cells = this.summary?.cells || 0;
     $("cellindex").hidden = kind !== "cell";
     $("cellindex").max = Math.max(0, cells - 1);
@@ -226,6 +233,10 @@ export class Editor {
       if (!this.summary.cells) return;
       $("edgeindex").value = item.id;
     }
+    if (item.kind === "vertex") {
+      if (!this.summary.cells) return;
+      $("vertexindex").value = item.id;
+    }
     $("objkind").value = item.kind;
     this.list(item.id);
   }
@@ -239,7 +250,7 @@ export class Editor {
   }
   key() {
     const kind = $("objkind").value;
-    return globalKinds.includes(kind) ? null : kind === "cell" ? $("cellindex").value : kind === "edge" ? $("edgeindex").value.trim() : $("objid").value;
+    return globalKinds.includes(kind) ? null : kind === "cell" ? $("cellindex").value : kind === "edge" ? $("edgeindex").value.trim() : kind === "vertex" ? $("vertexindex").value.trim() : $("objid").value;
   }
   async show() {
     const kind = $("objkind").value,
@@ -262,9 +273,13 @@ export class Editor {
     if (kind === "reactions") return this.showReactions();
     if (qualityKinds.includes(kind) && !key) return this.showQuality(kind, null, props, current);
     const global = kind === "model" || kind === "options" || sectionKinds.includes(kind);
-    if ((!global && !key) || ((kind === "cell" || kind === "edge") && !this.summary?.cells)) {
+    if ((!global && !key) || ((kind === "cell" || kind === "edge" || kind === "vertex") && !this.summary?.cells)) {
       props.replaceChildren();
       if (kind === "cell") this.note("This model has no 2D surface cells.");
+      if (kind === "vertex") {
+        props.append(node("div", { className: "record-card" }, node("p", { className: "hint", textContent: this.summary?.cells ? "Click a vertex on the map, or name one above (from 0). While Mesh vertices is shown, Box and Lasso take vertices." : "This model has no 2D surface." })));
+        if (this.summary?.cells) this.showVertexSelection(null, props);
+      }
       if (kind === "edge")
         props.append(node("div", { className: "record-card" }, node("p", { className: "hint", textContent: this.summary?.cells ? "Click an edge on the map, or name one above as cell:edge. While Mesh edges is shown, Box and Lasso take boundary edges, and Ctrl or ⌘ and click adds the boundary between two edges." : "This model has no 2D surface." })));
       return;
@@ -273,8 +288,9 @@ export class Editor {
       const rows = await this.call("fields", kind, key);
       if (mine !== this.showSeq) return;
       props.replaceChildren(...rows.map((row) => this.row(kind, key, row)));
-      const groups = kind === "node" || kind === "link" || kind === "subcatchment" || kind === "gage" || kind === "cell" || kind === "edge" || sectionKinds.includes(kind) ? await this.showGroups(kind, key, props, current) : [];
+      const groups = kind === "node" || kind === "link" || kind === "subcatchment" || kind === "gage" || kind === "cell" || kind === "edge" || kind === "vertex" || sectionKinds.includes(kind) ? await this.showGroups(kind, key, props, current) : [];
       if (kind === "edge") this.showEdgeSelection(key, groups || [], props);
+      if (kind === "vertex") this.showVertexSelection(key, props);
       if (kind === "cell") await this.showCellCouplings(key, props, current);
       if (kind === "cell") await this.showCellSelection(key, rows, groups || [], props, current);
       if (kind === "node" || kind === "link") this.showConvert(kind, key, props);
@@ -729,6 +745,39 @@ export class Editor {
     const text = edges.length + " edges selected" + (edges.includes(key) ? ", this one among them." : ".");
     props.prepend(node("div", { className: "record-card cell-selection" }, node("h4", { className: "group-title", textContent: "Selected edges" }), node("p", { className: "record-desc", textContent: text }), node("p", { className: "hint", textContent: "Ctrl or ⌘ and click adds the boundary between this edge and the one clicked." }), ...buttons));
   }
+  /**
+   * The vertex card's Auto-couple (E3d-8; the desktop's mesh editing action): each node takes the vertex
+   * it sits on, among the selected vertices or every vertex; one edit, undone whole.
+   */
+  showVertexSelection(key, props) {
+    const vertices = (this.selected?.() || []).filter((i) => i.kind === "vertex").map((i) => i.id);
+    const run = async (list) => {
+      try {
+        const r = await this.call("autoCouple", list);
+        if (r.coupled.length) this.edits.push({ op: "autocouple", before: r.before });
+        const said = [
+          "Coupled " + r.coupled.length + (r.coupled.length === 1 ? " vertex" : " vertices") + " to the nodes on them" + (r.coupled.length ? " (" + r.coupled.map(([v, n]) => v + " → " + n).join(", ") + ")" : "") + ".",
+          r.alreadyCoupled ? r.alreadyCoupled + " already coupled, left as they were." : "",
+          r.unmatched ? r.unmatched + " node" + (r.unmatched === 1 ? " is" : "s are") + " on no " + (list.length ? "selected " : "") + "vertex." : "",
+        ];
+        this.note(said.filter(Boolean).join(" ") + (this.edits.length ? " · " + this.edits.length + " edit(s) not yet applied to the input deck." : ""));
+        if (r.coupled.length) this.show();
+      } catch (e) {
+        this.fail(e);
+      }
+    };
+    const buttons = [];
+    if (vertices.length) {
+      const b = node("button", { type: "button", className: "tb ghost", textContent: "Auto-couple the " + vertices.length + " selected vert" + (vertices.length === 1 ? "ex" : "ices") });
+      b.onclick = () => run(vertices);
+      buttons.push(b);
+    }
+    const all = node("button", { type: "button", className: "tb ghost", textContent: "Auto-couple every vertex" });
+    all.onclick = () => run([]);
+    buttons.push(all);
+    const text = vertices.length ? vertices.length + " vert" + (vertices.length === 1 ? "ex" : "ices") + " selected" + (key !== null && vertices.includes(key) ? ", this one among them." : ".") : "No vertex selected.";
+    props.append(node("div", { className: "record-card cell-selection" }, node("h4", { className: "group-title", textContent: "Auto-couple" }), node("p", { className: "record-desc", textContent: text }), node("p", { className: "hint", textContent: "Each node takes the vertex it sits on (within a millionth of the mesh's extent); a vertex already coupled is left as it is, with Cd 0.65 and area 1 for the new ones." }), ...buttons));
+  }
   /** The selected surface cells (0-based), as the map holds them. */
   selectedCells() {
     return (this.selected?.() || []).filter((i) => i.kind === "cell").map((i) => Number(i.id));
@@ -1128,6 +1177,7 @@ export class Editor {
       else if (edit.op === "userflags") await this.call("setUserFlags", edit.before.definitions, edit.before.values);
       else if (edit.op === "scoped") await this.call("setScopedRows", edit.name, edit.before);
       else if (edit.op === "gwsources") await this.call("setGwSources", edit.before);
+      else if (edit.op === "autocouple") await this.call("restoreVertexCouplings", edit.before);
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);
