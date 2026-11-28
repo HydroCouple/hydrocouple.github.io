@@ -1,4 +1,4 @@
-import { aggregate, regionStats, surfaceStatSets } from "./surface-results.mjs";
+import { aggregate, massFactor, regionStats, surfaceStatSets } from "./surface-results.mjs";
 import {
   OutputReader,
   Output2DReader,
@@ -121,6 +121,9 @@ export function readSlices(module, bytes, requests) {
 // The 2D results file's per-time cell datasets by short name, with the labels the Results dialog shows.
 const surfaceLabels = { depth: "Depth", head: "Water surface", speed: "Speed", vx: "Velocity X", vy: "Velocity Y", infil_rate: "Infiltration rate", infil_cum: "Cumulative infiltration", rainfall: "Rainfall intensity", rain_cum: "Cumulative rainfall" };
 const unitText = (u) => String(u || "").replace(/\bm3\b/g, "m³").replace(/\bm2\b/g, "m²").replace(/ s-1$/, "/s");
+// A surface concentration's units as the binary output's reader writes them (mg/L, ug/L, count/L).
+const concentrationText = (u) => ({ "MG/L": "mg/L", "UG/L": "ug/L", "#/L": "count/L" })[String(u || "").trim().toUpperCase()] ?? unitText(String(u || "").trim());
+const speciesLabels = { __WATER_AGE__: "Water age", __TEMPERATURE__: "Temperature" };
 
 /**
  * The run's 2D results file for the Results dialog (interaction phase V5c). `requests`:
@@ -128,8 +131,10 @@ const unitText = (u) => String(u || "").replace(/\bm3\b/g, "m³").replace(/\bm2\
  * regions: [cells[]], aggregate}` → periods × regions (surface-results.mjs aggregate); `{key, type:
  * "stats", regions}` → the engine's per-cell statistics combined over each region (regionStats). Returns
  * the start (the file's time origin, 1899-12-30), the report times as seconds after it, the cell count,
- * the variables `[[name, label, units]]` ("speed" is |(vx, vy)| at each report time) and, per request,
- * its values or rows, or why not.
+ * the variables `[[name, label, units, mass?]]` ("speed" is |(vx, vy)| at each report time; "conc:<k>"
+ * the k-th row of Mesh2_face_species_conc, V5e, with `mass` true when its units have a mass) and, per
+ * request, its values or rows, or why not. A region of a concentration is masked by the depth and can
+ * be aggregated as a mass (surface-results.mjs aggregate).
  */
 export function readSurface(module, bytes, requests) {
   module.FS.writeFile("/surface.h5", bytes);
@@ -151,8 +156,26 @@ export function readSurface(module, bytes, requests) {
       return [name, surfaceLabels[name] || a.long_name || name, unitText(a.units)];
     });
     if (sets.has("/Mesh2_face_vx") && sets.has("/Mesh2_face_vy")) variables.splice(Math.min(2, variables.length), 0, ["speed", "Speed", "m/s"]);
+    // Surface concentrations: [time, species, face], one variable per species row.
+    const conc = "/Mesh2_face_species_conc",
+      species = new Map();
+    if (sets.has(conc)) {
+      const [shape] = reader.shape(conc),
+        a = reader.attributes(conc),
+        names = String(a.species_names || "").split(","),
+        units = String(a.species_units || "").split(",");
+      if (shape.length === 3 && shape[0] === periods && shape[2] === count && names.length === shape[1])
+        names.forEach((name, k) => {
+          const n = name.trim(),
+            u = units.length === names.length ? concentrationText(units[k]) : "";
+          species.set("conc:" + k, { k, units: u });
+          variables.push(["conc:" + k, (speciesLabels[n] || n) + " concentration", u, !!massFactor(u)]);
+        });
+    }
     const known = new Set(variables.map(([v]) => v));
+    const depthAt = (p) => (sets.has("/Mesh2_face_depth") ? reader.read("/Mesh2_face_depth", [p]).data : null);
     const row = (variable, p) => {
+      if (species.has(variable)) return reader.read(conc, [p, species.get(variable).k]).data;
       if (variable !== "speed") return reader.read("/Mesh2_face_" + variable, [p]).data;
       const u = reader.read("/Mesh2_face_vx", [p]).data,
         v = reader.read("/Mesh2_face_vy", [p]).data;
@@ -180,10 +203,14 @@ export function readSurface(module, bytes, requests) {
         }
         const n = q.regions.length,
           a = area(),
-          values = new Float32Array(periods * n);
+          values = new Float32Array(periods * n),
+          sp = species.get(q.variable),
+          factor = q.aggregate === "mass" ? massFactor(sp?.units)?.factor : NaN;
+        if (q.aggregate === "mass" && !factor) throw new Error("Mass needs a surface concentration in mg/L, ug/L or count/L.");
         for (let p = 0; p < periods; p++) {
-          const r = row(q.variable, p);
-          q.regions.forEach((cells, k) => (values[p * n + k] = aggregate(r, cells, a, q.aggregate)));
+          const r = row(q.variable, p),
+            depth = sp ? depthAt(p) : null;
+          q.regions.forEach((cells, k) => (values[p * n + k] = aggregate(r, cells, a, q.aggregate, depth, factor)));
         }
         return { key: q.key, values };
       } catch (e) {

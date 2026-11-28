@@ -2,9 +2,9 @@
  * 2D cells and regions in the Results dialog (interaction phase V5c), as the desktop's tabular results
  * and statistics dashboard show them. The values come from the run's 2D results file (the deck's
  * [2D_OPTIONS] OUTPUT_FILE), read in a worker (series.mjs readSurface). A region is the map's
- * selection, the cells of one tag, or the whole domain. Statistics are the engine's own per-cell
- * statistics in that file, combined over a region's cells; they are never computed from the report
- * frames (owner rule, 2026-11-14).
+ * selection, the cells of one tag, or the whole domain; a surface concentration's region also has a
+ * mass (V5e). Statistics are the engine's own per-cell statistics in that file, combined over a
+ * region's cells; they are never computed from the report frames (owner rule, 2026-11-14).
  */
 
 /** The run's 2D results file: [2D_OPTIONS] OUTPUT_FILE of the entry deck, relative to it; null if the run has none. */
@@ -48,22 +48,59 @@ export function meshRegions(selected, tags, count, { eachCell = false } = {}) {
   return out;
 }
 
-/** How a region's cells combine at a report time (the desktop's Aggregate). */
+/** How a region's cells combine at a report time (the desktop's Aggregate); Mass only for a concentration (V5e). */
 export const aggregates = [
   ["area", "Area-weighted mean"],
   ["mean", "Mean"],
   ["sum", "Sum"],
+  ["mass", "Mass"],
 ];
+/**
+ * A surface concentration's mass per (concentration × m³) and the mass units, as the desktop's
+ * massFactorForUnits: mg/L or g/m³ → kg, µg/L or mg/m³ → kg, kg/m³ → kg, counts per liter → counts;
+ * null for any other units (no mass).
+ */
+export function massFactor(units) {
+  const u = String(units || "")
+    .trim()
+    .toUpperCase()
+    .replace("³", "3");
+  if (u === "MG/L" || u === "G/M3") return { factor: 1e-3, units: "kg" };
+  if (u === "UG/L" || u === "MG/M3") return { factor: 1e-6, units: "kg" };
+  if (u === "KG/M3") return { factor: 1, units: "kg" };
+  if (u === "COUNT/L" || u === "COUNTS/L" || u === "#/L") return { factor: 1000, units: "count" };
+  return null;
+}
 /**
  * One report time's values over a region's cells: missing values are left out, never counted as zero;
  * the area-weighted mean also leaves out cells without a positive area. NaN when nothing is left.
+ * For a surface concentration, `depth` (the same report time's depths) masks the cells as the desktop
+ * does: a missing or negative depth makes the cell missing; a depth of exactly 0 makes it waterless,
+ * left out of the sum and the means and a known zero in the mass. Mass (`how` "mass", needs `depth`
+ * and the units' `factor`): Σ concentration × depth × area × factor.
  */
-export function aggregate(values, cells, area, how) {
+export function aggregate(values, cells, area, how, depth = null, factor = NaN) {
+  const mass = how === "mass";
+  if (mass && (!depth || !(factor > 0))) return NaN;
   let sum = 0,
     weight = 0;
   for (const c of cells) {
     const v = values[c];
     if (!Number.isFinite(v)) continue;
+    if (depth) {
+      const h = depth[c];
+      if (!(h >= 0)) continue;
+      if (h === 0) {
+        if (mass) weight += 1;
+        continue;
+      }
+      if (mass) {
+        if (!Number.isFinite(area[c])) continue;
+        sum += v * h * area[c] * factor;
+        weight += 1;
+        continue;
+      }
+    }
     if (how === "area") {
       const a = area[c];
       if (!(a > 0)) continue;
@@ -74,7 +111,7 @@ export function aggregate(values, cells, area, how) {
       weight += 1;
     }
   }
-  return weight > 0 ? (how === "sum" ? sum : sum / weight) : NaN;
+  return weight > 0 ? (how === "sum" || mass ? sum : sum / weight) : NaN;
 }
 
 /**

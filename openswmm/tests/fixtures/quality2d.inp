@@ -1,0 +1,80 @@
+;; A 2D surface with a pollutant (interaction phase V5e tests): the engine's corpus deck
+;; tests/parity/corpus/decks/twod_coupled_quality.inp with 2D reporting on. A pan seeded at 4 mg/L Cu
+;; (1 mg/L on the FAR tag) drains through J1 to O1, so the 2D results file holds surface
+;; concentrations and J1's Cu column in the binary output carries a load.
+
+[TITLE]
+Overland transport: coupled pan with species and dispersion
+
+[OPTIONS]
+FLOW_UNITS           CMS
+FLOW_ROUTING         DYNWAVE
+START_DATE           01/01/2026
+START_TIME           00:00:00
+END_DATE             01/01/2026
+END_TIME             00:30:00
+REPORT_STEP          00:01:00
+WET_STEP             00:01:00
+DRY_STEP             00:01:00
+ROUTING_STEP         5
+ALLOW_PONDING        NO
+
+[POLLUTANTS]
+;;Name  Units  Crain  Cgw  Crdii  Kdecay
+Cu      MG/L   2.0    0    0      0
+
+[JUNCTIONS]
+;;Name  Elev  MaxDepth  InitDepth  SurDepth  Aponded
+J1      0.0   1.0       0          0         0
+
+[OUTFALLS]
+;;Name  Elev   Type  Gated
+O1      -0.5   FREE  NO
+
+[CONDUITS]
+;;Name  From  To  Length  N      Zin  Zout  Q0
+C1      J1    O1  30.0    0.013  0    0     0
+
+[XSECTIONS]
+;;Link  Shape     Geom1  Geom2  Geom3  Geom4  Barrels
+C1      CIRCULAR  0.3    0      0      0      1
+
+[2D_OPTIONS]
+INTEGRATOR       EXPLICIT
+LTS_TIERS        2
+MAX_TIMESTEP     5
+DRY_DEPTH        0.001
+COUPLING_CD      0.7
+DISPERSION       0.05
+REPORT_2D        YES
+OUTPUT_FILE      quality2d.h5
+
+[2D_VERTICES]
+;;X     Y     Z
+ 0.0    0.0   1.0
+10.0    0.0   1.0
+10.0   10.0   1.0
+ 0.0   10.0   1.0
+ 5.0    5.0   1.0
+
+[2D_TRIANGLES]
+;;V1  V2  V3  N     INIT_DEPTH  TAG
+0     1   4   0.03  0.5         PAN
+1     2   4   0.03  0.5         PAN
+2     3   4   0.03  0.5         FAR
+3     0   4   0.03  0.5         FAR
+
+[2D_VERTEX_NODE_MAP]
+;;Vertex  Node  Cd   Area
+0         J1    0.7  1.0
+
+[2D_INITIAL_QUALITY]
+;;'*' SPECIES CONC  |  TAG NAME SPECIES CONC  |  CELL N SPECIES CONC
+*     Cu   4.0
+TAG   FAR  Cu  1.0
+
+[REPORT]
+INPUT      NO
+CONTINUITY YES
+NODES ALL
+LINKS ALL

@@ -105,11 +105,27 @@ export function flowVolume(flowUnits) {
     }[flowUnits] || ["", NaN]
   );
 }
+/** Liters per second in one unit of each flow-units name (exact: 1 ft³ = 28.316846592 L, 1 gal = 3.785411784 L). */
+const litresPerSecond = { CFS: 28.316846592, GPM: 3.785411784 / 60, MGD: (1e6 * 3.785411784) / 86400, CMS: 1000, LPS: 1, MLD: 1e6 / 86400 };
+/**
+ * A pollutant load's units and its mass per (flow unit × concentration unit × second), as the desktop's
+ * pollutantload::loadUnits: kg for SI flow units, lb for US ones (1 lb = 453592.37 mg), counts for
+ * count/L; null when the flow or the concentration units have no load (water age, temperature).
+ */
+export function loadUnits(flowUnits, concentrationUnits) {
+  const lps = litresPerSecond[flowUnits],
+    mg = { "mg/L": 1, "ug/L": 1e-3 }[concentrationUnits];
+  if (!lps) return null;
+  if (concentrationUnits === "count/L") return { units: "count", factor: lps };
+  if (!mg) return null;
+  return /^(CMS|LPS|MLD)$/.test(flowUnits) ? { units: "kg", factor: lps * mg * 1e-6 } : { units: "lb", factor: (lps * mg) / 453592.37 };
+}
 /**
  * The desktop dashboard's columns for a network kind (statisticsdashboarddialog.cpp), in its order,
- * then the maximum of each pollutant: `{key, label, units, variable, stat: "max" | "sum" | "integral",
- * scale?, decimals | digits, tip?}`. Flow columns are in the run's flow units; the rounding is the
- * desktop's (3 decimals, 1 for a node's volume, 6 significant digits for pollutants).
+ * then per pollutant its maximum and, on nodes and links, its load (V5e): `{key, label, units,
+ * variable, by?, stat: "max" | "sum" | "integral", scale?, decimals | digits, tip?}`; `by` is the
+ * flow variable a load multiplies the concentration by. Flow columns are in the run's flow units; the
+ * rounding is the desktop's (3 decimals, 1 for a node's volume, 6 significant digits for pollutants).
  */
 export function networkStatColumns(kind, flowUnits, pollutants = [], pollutantUnits = []) {
   const u = (unit) => unitLabel(unit, /^(CMS|LPS|MLD)$/.test(flowUnits) ? "SI" : "US", flowUnits);
@@ -132,24 +148,37 @@ export function networkStatColumns(kind, flowUnits, pollutants = [], pollutantUn
     ],
   }[kind];
   const species = { __WATER_AGE__: ["Water age (hours)", "h"], __TEMPERATURE__: ["Temperature (°C)", "°C"] };
+  const link = kind === "link",
+    loadTip =
+      (link ? "Computed from the saved report-step values: signed link flow × concentration, so the load is net of reversing flow (the .rpt Link Pollutant Load Summary sums |flow|)." : "Computed from the saved report-step values: total inflow × concentration.") +
+      " The load integrates those samples, each held over the report interval ending at it. The .rpt load summaries integrate every routing step and can differ substantially when the report step is long.";
   pollutants.forEach((name, k) => {
     const [label, units] = species[name] || [name, pollutantUnits[k] || ""];
     columns.push({ key: "pollutant" + k, label: "Max " + label, units, variable: "POLLUT:" + k, stat: "max", digits: 6 });
+    const load = (kind === "node" || link) && !species[name] && loadUnits(flowUnits, pollutantUnits[k]);
+    if (load) columns.push({ key: "load" + k, label: name + (link ? " net load" : " load") + " (integrated from report-step samples)", units: load.units, variable: "POLLUT:" + k, by: link ? "FLOW" : "TOTAL_INFLOW", stat: "integral", scale: load.factor, digits: 6, tip: loadTip });
   });
   return columns;
 }
 /**
  * The rows of a network kind's statistics: per object, each column's value rounded as the desktop
  * shows it (the query and the histogram use the rounded value, as the desktop's do). `slices`: per
- * variable, readSlices' values for the kind.
+ * variable, readSlices' values for the kind; a column with `by` takes the statistic of the product of
+ * its two variables at each report time (a load: flow × concentration).
  */
 export function networkStatRows(ids, columns, slices, seconds, step) {
-  const per = new Map();
-  for (const c of columns) if (!per.has(c.variable) && slices[c.variable]) per.set(c.variable, objectStats(seconds, slices[c.variable], ids.length, step));
+  const per = new Map(),
+    keyOf = (c) => (c.by ? c.variable + "×" + c.by : c.variable);
+  for (const c of columns) {
+    const v = slices[c.variable],
+      b = c.by && slices[c.by];
+    if (per.has(keyOf(c)) || !v || (c.by && !b)) continue;
+    per.set(keyOf(c), objectStats(seconds, c.by ? Float64Array.from(v, (x, i) => x * b[i]) : v, ids.length, step));
+  }
   const round = (c, v) => (!Number.isFinite(v) ? NaN : c.digits ? +v.toPrecision(c.digits) : +v.toFixed(c.decimals));
   return ids.map((id, k) => {
     const row = { id };
-    for (const c of columns) row[c.key] = round(c, (per.get(c.variable)?.[k]?.[c.stat] ?? NaN) * (c.scale ?? 1));
+    for (const c of columns) row[c.key] = round(c, (per.get(keyOf(c))?.[k]?.[c.stat] ?? NaN) * (c.scale ?? 1));
     return row;
   });
 }

@@ -5,7 +5,7 @@
 // report times.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { timeLabel, tableByObject, tableByVariable, delimited, sampleIntervals, objectStats, flowVolume, networkStatColumns, networkStatRows, statQuery, histogram, fitLine, pairByTime } from "../result-tables.mjs";
+import { timeLabel, tableByObject, tableByVariable, delimited, sampleIntervals, objectStats, flowVolume, loadUnits, networkStatColumns, networkStatRows, statQuery, histogram, fitLine, pairByTime } from "../result-tables.mjs";
 
 const start = "2026-01-01T00:00:00.000Z",
   seconds = [0, 600, 1200];
@@ -57,7 +57,7 @@ test("statistics: maximum, sample sum, time integral; a query; a histogram", () 
 
 test("the desktop dashboard's columns per network kind, its units and rounding", () => {
   const label = (cols) => cols.map((c) => c.label + (c.units ? " (" + c.units + ")" : ""));
-  assert.deepEqual(label(networkStatColumns("node", "CFS", ["TSS", "__WATER_AGE__"], ["mg/L", "mg/L"])), ["Max depth (ft)", "Max head (ft)", "Max overflow (CFS)", "Volume (sample sum) (ft³)", "Max TSS (mg/L)", "Max Water age (hours) (h)"]);
+  assert.deepEqual(label(networkStatColumns("node", "CFS", ["TSS", "__WATER_AGE__"], ["mg/L", "mg/L"])), ["Max depth (ft)", "Max head (ft)", "Max overflow (CFS)", "Volume (sample sum) (ft³)", "Max TSS (mg/L)", "TSS load (integrated from report-step samples) (lb)", "Max Water age (hours) (h)"]);
   assert.deepEqual(label(networkStatColumns("link", "LPS")), ["Max flow (LPS)", "Max depth (m)", "Max velocity (m/s)", "Max capacity"]);
   assert.deepEqual(label(networkStatColumns("subcatchment", "MGD")), ["Peak runoff (MGD)", "Runoff (sample sum) (MGD)", "Infiltration (sample sum) (in/hr)", "Evaporation (sample sum) (in/day)", "Runoff volume (Mgal)", "Infiltration depth (in)", "Evaporation depth (in)"]);
   assert.deepEqual([flowVolume("GPM"), flowVolume("MLD"), flowVolume("CMS")], [["gal", 1 / 60], ["ML", 1 / 86400], ["m³", 1]]);
@@ -74,6 +74,39 @@ test("the desktop dashboard's columns per network kind, its units and rounding",
   assert.ok(Number.isNaN(n.maxOverflow), "a variable not read is missing");
   assert.equal(n.volumeSum, 20.1);
   assert.equal(n.pollutant0, 12.3457);
+  assert.ok(Number.isNaN(n.load0), "a load without its flow is missing");
+});
+
+test("pollutant loads on nodes and links: units and the time integral of flow × concentration (V5e)", () => {
+  // The desktop's hand values: 1 CMS × 1 mg/L for a day = 86 400 m³ × 1 g/m³ = 86.4 kg; µg/L a thousandth.
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(b)), a + " vs " + b);
+  close(loadUnits("CMS", "mg/L").factor * 86400, 86.4);
+  close(loadUnits("CMS", "ug/L").factor * 86400, 0.0864);
+  assert.equal(loadUnits("CMS", "mg/L").units, "kg");
+  // 1 cfs × 1 mg/L for a day, in lb (exact: 1 ft³ = 28.316846592 L, 1 lb = 453592.37 mg).
+  assert.equal(loadUnits("CFS", "mg/L").units, "lb");
+  close(loadUnits("CFS", "mg/L").factor * 86400, (28.316846592 * 86400) / 453592.37);
+  close(loadUnits("MGD", "mg/L").factor, (1e6 * 3.785411784) / 86400 / 453592.37);
+  // Counts stay counts: 1 L/s × 1 count/L for one second.
+  assert.deepEqual(loadUnits("LPS", "count/L"), { units: "count", factor: 1 });
+  assert.equal(loadUnits("CMS", "h"), null, "water age has no load");
+  assert.equal(loadUnits("CMS", "degC"), null, "nor temperature");
+  assert.equal(loadUnits("XYZ", "mg/L"), null);
+  // Columns: each pollutant's maximum, then its load, on nodes and links only.
+  const label = (cols) => cols.map((c) => c.label + (c.units ? " (" + c.units + ")" : ""));
+  const link = networkStatColumns("link", "CMS", ["Cu", "__TEMPERATURE__"], ["mg/L", "degC"]);
+  assert.deepEqual(label(link).slice(4), ["Max Cu (mg/L)", "Cu net load (integrated from report-step samples) (kg)", "Max Temperature (°C) (°C)"]);
+  assert.match(link[5].tip, /net of reversing flow/);
+  assert.deepEqual(label(networkStatColumns("subcatchment", "CMS", ["Cu"], ["mg/L"])).slice(7), ["Max Cu (mg/L)"], "subcatchments carry no load");
+  // A link whose flow reverses nets out; a node's load integrates its total inflow × concentration.
+  const seconds = [3600, 7200],
+    [l] = networkStatRows(["C1"], link, { FLOW: Float32Array.from([1, -1]), "POLLUT:0": Float32Array.from([2, 2]) }, seconds, 3600);
+  assert.equal(l.load0, 0);
+  const node = networkStatColumns("node", "CMS", ["Cu"], ["mg/L"]);
+  const [a, b] = networkStatRows(["J1", "J2"], node, { TOTAL_INFLOW: Float32Array.from([1, 0.5, 1, 0.5]), "POLLUT:0": Float32Array.from([2, 3, 4, NaN]) }, seconds, 3600);
+  assert.equal(a.load0, 21.6, "(1 × 2 + 1 × 4) m³/s · mg/L × 3600 s = 21 600 g = 21.6 kg");
+  assert.ok(Number.isNaN(b.load0), "a missing sample makes the load unknown, never a partial total");
+  assert.equal(a.pollutant0, 4, "the concentration's maximum is unchanged");
 });
 
 test("scatter: the least-squares line, R² and slope", () => {

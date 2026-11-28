@@ -10,8 +10,8 @@ import create from "../vendor/engine/openswmm_engine.js";
 import { Output2DReader } from "../vendor/engine/index.js";
 import { simulate } from "../simulation.mjs";
 import { readSurface, readSlices } from "../series.mjs";
-import { surfaceOutputPath, meshRegions, aggregate, regionStats } from "../surface-results.mjs";
-import { timeLabel } from "../result-tables.mjs";
+import { surfaceOutputPath, meshRegions, aggregate, massFactor, regionStats } from "../surface-results.mjs";
+import { timeLabel, networkStatColumns, networkStatRows, sampleIntervals } from "../result-tables.mjs";
 
 test("the run's 2D results file is the deck's [2D_OPTIONS] OUTPUT_FILE, relative to the deck", () => {
   const deck = "[OPTIONS]\nOUTPUT_FILE wrong.h5\n\n[2D_OPTIONS]\nMOMENTUM_EQUATION LI\nOUTPUT_FILE   surface.h5   ;; HDF5 output\n";
@@ -48,6 +48,34 @@ test("regions as the desktop labels them; a region's cells at a report time", ()
   assert.equal(aggregate(values, all, area, "mean"), 3);
   assert.equal(aggregate(values, all, area, "sum"), 9);
   assert.ok(Number.isNaN(aggregate(values, [1], area, "mean")));
+});
+
+test("a concentration's regions: the depth mask and the mass, as the desktop's hand sums (V5e)", () => {
+  // Cells 0..3: areas 1, 2, 3, 4 m²; cell 2's concentration is missing; cell 3 holds no water.
+  const area = [1, 2, 3, 4],
+    conc = [10, 20, NaN, 0],
+    depth = [0.5, 0.25, 0.4, 0],
+    all = [0, 1, 2, 3];
+  assert.equal(aggregate(conc, all, area, "sum", depth), 30, "the waterless cell is left out, not a zero");
+  assert.equal(aggregate(conc, all, area, "mean", depth), 15);
+  assert.ok(Math.abs(aggregate(conc, all, area, "area", depth) - 50 / 3) < 1e-12);
+  // mg/L = g/m³ → kg: 10 × 0.5 × 1 + 20 × 0.25 × 2 = 15 g = 0.015 kg; the waterless cell holds none.
+  const { factor, units } = massFactor("MG/L");
+  assert.equal(units, "kg");
+  assert.ok(Math.abs(aggregate(conc, all, area, "mass", depth, factor) - 0.015) < 1e-12);
+  assert.equal(aggregate(conc, [3], area, "mass", depth, factor), 0, "a dry region's mass is a known zero");
+  assert.ok(Number.isNaN(aggregate(conc, [3], area, "sum", depth)), "but it has no concentration");
+  assert.ok(Number.isNaN(aggregate(conc, all, area, "mass", null, factor)), "mass needs the depth");
+  assert.ok(Number.isNaN(aggregate(conc, [0], area, "sum", [-1])), "a negative depth is missing");
+  assert.ok(Number.isNaN(aggregate(conc, [2], area, "sum", depth)), "a region of only the missing cell is missing, not zero");
+  assert.deepEqual([massFactor("ug/L"), massFactor("g/m³"), massFactor("#/L"), massFactor("count/L")], [
+    { factor: 1e-6, units: "kg" },
+    { factor: 1e-3, units: "kg" },
+    { factor: 1000, units: "count" },
+    { factor: 1000, units: "count" },
+  ]);
+  assert.equal(massFactor("m"), null);
+  assert.equal(massFactor(""), null);
 });
 
 test("region statistics combine the engine's per-cell statistics over space", () => {
@@ -133,4 +161,62 @@ test("the coupled example's 2D results file: variables, cells, regions and the e
   for (let p = 0; p <= last; p++) framesMax = Math.max(framesMax, ...Array.from(at("depth", p)).filter(Number.isFinite));
   assert.ok(domain.maxDepth >= framesMax - 1e-9, domain.maxDepth + " vs frames " + framesMax);
   file.close();
+});
+
+test("the 2D quality fixture: surface concentrations, a region's mass and J1's load (V5e)", async () => {
+  const name = "quality2d.inp",
+    text = await readFile(new URL("./fixtures/" + name, import.meta.url));
+  const run = await simulate(await create(), { name, entry: name, inputs: { [name]: new Uint8Array(text) }, anchor: null, split: false });
+  const h5 = surfaceOutputPath(new TextDecoder().decode(text), name, run.files);
+  const module = await create();
+  const all = [0, 1, 2, 3];
+  const r = readSurface(module, run.files[h5], [
+    { key: "c", type: "cells", variable: "conc:0", cells: [1] },
+    { key: "m", type: "regions", variable: "conc:0", regions: [all, [1]], aggregate: "mass" },
+    { key: "a", type: "regions", variable: "conc:0", regions: [all], aggregate: "area" },
+    { key: "x", type: "regions", variable: "depth", regions: [all], aggregate: "mass" },
+  ]);
+  assert.deepEqual(r.variables.at(-1), ["conc:0", "Cu concentration", "mg/L", true]);
+  assert.match(r.results[3].error, /Mass needs a surface concentration/);
+  // The same values from the file: concentration × depth × area, g → kg.
+  module.FS.writeFile("/q.h5", run.files[h5]);
+  const file = new Output2DReader(module, "/q.h5");
+  const area = file.read("/Mesh2_face_area").data;
+  let wet = 0;
+  for (let p = 0; p < r.seconds.length; p++) {
+    const c = file.read("/Mesh2_face_species_conc", [p, 0]).data,
+      h = file.read("/Mesh2_face_depth", [p]).data;
+    let mass = 0,
+      num = 0,
+      den = 0;
+    for (const k of all) {
+      mass += h[k] > 0 ? c[k] * h[k] * area[k] * 1e-3 : 0;
+      if (h[k] > 0) (num += c[k] * area[k]), (den += area[k]);
+    }
+    if (mass > 0) wet++;
+    assert.equal(r.results[0].values[p], Math.fround(c[1]), "a cell shows the stored value");
+    assert.equal(r.results[1].values[p * 2], Math.fround(mass), "the domain's mass at report " + p);
+    assert.equal(r.results[1].values[p * 2 + 1], Math.fround(h[1] > 0 ? c[1] * h[1] * area[1] * 1e-3 : 0));
+    assert.equal(r.results[2].values[p], den > 0 ? Math.fround(num / den) : NaN);
+  }
+  file.close();
+  assert.ok(wet > 0 && r.results[1].values[0] > 0.01, "the pan holds Cu at the start: " + r.results[1].values[0] + " kg");
+
+  // J1's Cu load: the time integral of total inflow × concentration, m³/s · mg/L · s → kg.
+  const s = readSlices(module, run.files["run/model.out"], [
+    { key: "TOTAL_INFLOW", kind: "node", variable: "TOTAL_INFLOW" },
+    { key: "POLLUT:0", kind: "node", variable: "POLLUT:0" },
+  ]);
+  assert.equal(s.flowUnits, "CMS");
+  assert.deepEqual(s.pollutantUnits, ["mg/L"]);
+  const n = s.ids.node.length,
+    j = s.ids.node.indexOf("J1"),
+    dt = sampleIntervals(s.seconds, s.step);
+  let load = 0;
+  for (let p = 0; p < s.seconds.length; p++) load += s.slices[0].values[p * n + j] * s.slices[1].values[p * n + j] * dt[p] * 1000 * 1e-6;
+  const columns = networkStatColumns("node", s.flowUnits, s.pollutants, s.pollutantUnits),
+    rows = networkStatRows(s.ids.node, columns, { TOTAL_INFLOW: s.slices[0].values, "POLLUT:0": s.slices[1].values }, s.seconds, s.step);
+  assert.equal(columns.at(-1).label + " (" + columns.at(-1).units + ")", "Cu load (integrated from report-step samples) (kg)");
+  assert.ok(load > 0, "J1 carries Cu from the surface");
+  assert.equal(rows[j].load0, +load.toPrecision(6));
 });

@@ -9,7 +9,7 @@
  */
 import { plotVariables, kindNames, unitLabel, niceTicks } from "./plots.mjs";
 import { tableByObject, tableByVariable, delimited, networkStatColumns, networkStatRows, statQuery, histogram, fitLine, timeLabel, pairByTime } from "./result-tables.mjs";
-import { meshRegions, aggregates, surfaceStatNames } from "./surface-results.mjs";
+import { meshRegions, aggregates, massFactor, surfaceStatNames } from "./surface-results.mjs";
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -54,6 +54,8 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   let info = null;
   const surfaceInfo = () => (info ??= readSurface([]).catch((e) => ((info = null), Promise.reject(e))));
   const surfaceLabel = ([, l, u]) => l + (u ? " (" + u + ")" : "");
+  // A concentration's mass over a region (V5e): "<species> mass (kg)".
+  const massLabel = ([, l, u]) => l.replace(/ concentration$/, "") + " mass (" + massFactor(u).units + ")";
   const surfaceKinds = surface ? [["cell", "2D cells (map selection)"], ["region", "2D regions"]] : [];
   const names = { ...kindNames, cell: "Cell", region: "Region" };
   /** The rows of a 2D kind: the selected cells, or the regions (selection, tags, domain). */
@@ -129,19 +131,29 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     tObjectRow = field("Object", tObject),
     tRegionRow = field("Cell or region", tRegion),
     tAggregateRow = field("Aggregate", tAggregate);
-  let tShown = null; // the kind whose variables and objects are listed: a change of variable keeps them
+  // The kind whose variables and objects are listed (a change of variable keeps them); Mass lists the
+  // concentrations that have a mass only, as the desktop's.
+  let tShown = null;
+  const tMass = () => tKind.value === "region" && tAggregate.value === "mass";
+  /** A 2D kind's variables, [name, label, units, mass?]; with Mass, the concentrations that have one. */
+  const surfaceVariables = async () => (await surfaceInfo()).variables.filter((v) => !tMass() || v[3]);
   async function tableKinds() {
     const kind = tKind.value,
-      twoD = kind === "cell" || kind === "region";
+      twoD = kind === "cell" || kind === "region",
+      shown = kind + (tMass() ? " mass" : "");
     if (kind === "system") tMode.value = "variable";
-    if (kind !== tShown) {
+    if (shown !== tShown) {
       const keep = tVariable.value,
-        vars = twoD ? (await surfaceInfo()).variables.map((v) => [v[0], surfaceLabel(v)]) : (plotVariables[kind] || []).map(([v, l]) => [v, l]);
+        vars = twoD ? (await surfaceVariables()).map((v) => [v[0], tMass() ? massLabel(v) : surfaceLabel(v)]) : (plotVariables[kind] || []).map(([v, l]) => [v, l]);
       tVariable.replaceChildren(...vars.map(([v, l]) => new Option(l, v)));
       if (vars.some(([v]) => v === keep)) tVariable.value = keep;
-      tList.replaceChildren(...(ids[kind] || []).map((id) => new Option(id)));
-      tRegion.replaceChildren(...(twoD ? await surfaceRows(kind) : []).map((r, i) => new Option(r.label, String(i))));
-      tShown = kind;
+      if (kind !== tShown?.split(" ")[0]) {
+        tList.replaceChildren(...(ids[kind] || []).map((id) => new Option(id)));
+        tRegion.replaceChildren(...(twoD ? await surfaceRows(kind) : []).map((r, i) => new Option(r.label, String(i))));
+        // Mass only when the file has a concentration with a mass.
+        if (kind === "region" && !(await surfaceInfo()).variables.some((v) => v[3])) tAggregate.replaceChildren(...aggregates.filter(([a]) => a !== "mass").map(([a, l]) => new Option(l, a)));
+      }
+      tShown = shown;
     }
     tVariableRow.hidden = tMode.value !== "object";
     tObjectRow.hidden = tMode.value !== "variable" || kind === "system" || twoD;
@@ -152,22 +164,31 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   async function readSurfaceTable(kind, only) {
     const rows = await surfaceRows(kind);
     if (!rows.length) return busy("No 2D cells are selected: select cells on the map (Edit object shows surface cells), then open Results.");
-    const vars = (await surfaceInfo()).variables,
+    const mass = tMass(),
+      vars = await surfaceVariables(),
+      name = (v) => (mass ? massLabel(v) : surfaceLabel(v)),
       request = (variable, list) => (kind === "cell" ? { type: "cells", variable, cells: list.map((r) => r.cells[0]) } : { type: "regions", variable, regions: list.map((r) => r.cells), aggregate: tAggregate.value }),
-      how = kind === "region" ? " · " + aggregates.find(([a]) => a === tAggregate.value)[1] : "";
+      how = kind === "region" && !mass ? " · " + aggregates.find(([a]) => a === tAggregate.value)[1] : "";
     busy("Reading…");
     if (tMode.value === "object") {
       const r = await only(readSurface([{ key: "t", ...request(tVariable.value, rows) }])),
         s = r.results[0];
       if (s.error) throw new Error(s.error);
-      tTable.show(tableByObject({ start: r.start, seconds: r.seconds, ids: rows.map((x) => x.label), values: s.values }, names[kind] + " · " + surfaceLabel(vars.find(([v]) => v === tVariable.value)) + how));
+      tTable.show(tableByObject({ start: r.start, seconds: r.seconds, ids: rows.map((x) => x.label), values: s.values }, names[kind] + " · " + name(vars.find(([v]) => v === tVariable.value)) + how));
     } else {
       const at = rows[+tRegion.value] || rows[0],
         r = await only(readSurface(vars.map(([v]) => ({ key: v, ...request(v, [at]) }))));
-      const columns = r.results.filter((x) => !x.error).map((x) => [surfaceLabel(vars.find(([v]) => v === x.key)), x.values]);
+      const columns = r.results.filter((x) => !x.error).map((x) => [name(vars.find(([v]) => v === x.key)), x.values]);
       tTable.show(tableByVariable({ start: r.start, seconds: r.seconds }, columns));
     }
-    busy(kind === "region" ? "Each region's cells combined at each report time" + how.replace(" · ", ": ").toLowerCase() + "; missing values are left out, never counted as zero." : "");
+    const concentrations = vars.some(([v]) => v.startsWith("conc:"));
+    busy(
+      kind !== "region"
+        ? ""
+        : mass
+          ? "Each region's mass at each report time: concentration × depth × cell area over its cells; a cell without water holds none, missing values are left out."
+          : "Each region's cells combined at each report time" + how.replace(" · ", ": ").toLowerCase() + "; missing values are left out, never counted as zero" + (concentrations ? "; a concentration leaves out cells without water (depth 0)." : "."),
+    );
   }
   async function readTable() {
     tTable.show(null);
@@ -231,7 +252,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       } else {
         const info = await only(outputInfo()),
           columns = networkStatColumns(kind, info.flowUnits, info.pollutants, info.pollutantUnits),
-          variables = [...new Set(columns.map((c) => c.variable))],
+          variables = [...new Set(columns.flatMap((c) => (c.by ? [c.variable, c.by] : [c.variable])))],
           r = await only(read(variables.map((v) => ({ key: v, kind, variable: v }))));
         const slices = {};
         for (const x of r.slices) if (!x.error) slices[x.key] = x.values;
@@ -239,7 +260,12 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
           kind,
           rows: networkStatRows(r.ids[kind], columns, slices, r.seconds, r.step),
           columns,
-          title: "flows in " + r.flowUnits + "; a sample sum adds the stored report samples, not a time integral" + (kind === "subcatchment" ? "; the volume and depths hold each report value over the interval ending at it" : ""),
+          title:
+            "flows in " +
+            r.flowUnits +
+            "; a sample sum adds the stored report samples, not a time integral" +
+            (kind === "subcatchment" ? "; the volume and depths hold each report value over the interval ending at it" : "") +
+            (columns.some((c) => c.by) ? "; a load integrates flow × concentration over the report samples, each held over the interval ending at it (not the report's totals)" : ""),
         };
       }
       const keep = sColumn.value;
