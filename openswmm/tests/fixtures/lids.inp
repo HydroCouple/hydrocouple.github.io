@@ -42,7 +42,7 @@ B                3.0        0.5        4          7          0
 D                3.0        0.5        4          7          0
 
 [POLLUTANTS]
-TSS              MG/L       0.0        0.0        0.0        0.0        0.0
+TSS              MG/L       0.0        0.0        0.0        0.0        NO
 
 [LANDUSES]
 Urban            0          0          0
