@@ -185,6 +185,7 @@ export class ModelView {
     this.ctx = this.canvas.getContext("2d");
     this.geo = { x: [], y: [], cells: [], links: [] };
     this.symbolStyle = new SymbolStyle({ storage: null }); // the desktop's symbols until useSymbolStyle
+    this.resultTheme = {}; // V4b: per kind, {colors, sizes?} aligned with the network's objects
     this.particles = [];
     this.zoom = 1;
     this.pan = [0, 0];
@@ -1346,6 +1347,11 @@ export class ModelView {
     this.profileMarker = null;
     this.draw();
   }
+  /** Results on the map (V4b): per kind, `{colors, sizes?}` for its objects (kinds left out keep their symbol); one redraw. */
+  setResultThemes(themes) {
+    this.resultTheme = themes || {};
+    this.draw();
+  }
   /** The profile chart's crosshair as a point on the map (model coordinates), or null. */
   setProfileMarker(point) {
     this.profileMarker = point;
@@ -1561,10 +1567,12 @@ export class ModelView {
         if (L.visible("subcatchments")) {
           const s = this.sym("subcatchments"),
             base = c.globalAlpha;
+          const th = this.resultTheme.subcatchments; // V4b: each area's fill by a result
           c.fillStyle = s.fill;
           c.strokeStyle = s.outline;
           c.lineWidth = s.outlineWidth;
-          for (const ring of n.subcatchments || []) {
+          for (const [i, ring] of (n.subcatchments || []).entries()) {
+            if (th) c.fillStyle = th.colors[i] ?? s.fill;
             line(ring);
             c.closePath();
             c.globalAlpha = base * s.fillOpacity;
@@ -1576,10 +1584,29 @@ export class ModelView {
         c.lineCap = c.lineJoin = "round";
         for (const kind of linkKinds) {
           if (!L.visible(kind)) continue;
-          const s = this.sym(kind);
+          const s = this.sym(kind),
+            th = this.resultTheme[kind]; // V4b: each link's color (and width) by a result
+          if (th) {
+            // A thin casing in the ink color keeps a ramp's darkest (dark theme) or lightest (light
+            // theme) class visible on the map.
+            const ink = getComputedStyle(this.canvas).getPropertyValue("--ink").trim() || "#0a1c2e",
+              base = c.globalAlpha;
+            c.strokeStyle = ink;
+            c.globalAlpha = base * 0.5;
+            for (const [i, points] of (n[kind] || []).entries()) {
+              c.lineWidth = (th.sizes?.[i] ?? s.width) + 2;
+              line(points);
+              c.stroke();
+            }
+            c.globalAlpha = base;
+          }
           c.strokeStyle = s.color;
           c.lineWidth = s.width;
-          for (const points of n[kind] || []) {
+          for (const [i, points] of (n[kind] || []).entries()) {
+            if (th) {
+              c.strokeStyle = th.colors[i] ?? s.color;
+              c.lineWidth = th.sizes?.[i] ?? s.width;
+            }
             line(points);
             c.stroke();
           }
@@ -1601,10 +1628,11 @@ export class ModelView {
         }
         for (const kind of ["junctions", "dividers", "storage", "outfalls", "gages"]) {
           if (!L.visible(kind)) continue;
-          const s = this.sym(kind);
+          const s = this.sym(kind),
+            th = this.resultTheme[kind]; // V4b: each node's fill (and size) by a result
           c.strokeStyle = s.outline;
           c.lineWidth = s.outlineWidth;
-          for (const p of n[kind] || []) marker(s, p);
+          for (const [i, p] of (n[kind] || []).entries()) marker(th ? { ...s, fill: th.colors[i] ?? s.fill, size: th.sizes?.[i] ?? s.size } : s, p);
         }
         this.drawIdLabels(c, n);
         c.strokeStyle = markerOutline.stroke;

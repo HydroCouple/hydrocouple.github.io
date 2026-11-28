@@ -17,10 +17,11 @@ const part = (legend, ...children) => el("fieldset", { className: "quality-part"
 /**
  * @param {import("./symbol-style.mjs").SymbolStyle} style
  * @param {string} leaf the layer row (junctions, conduits, subcatchments, meshfill, edges, …)
- * @param {{label: string, onClose: () => void, elevations?: [number, number] | null}} o `label` names
- *   the layer in the controls' accessible names; `elevations` is the mesh's bed range, when known
+ * @param {{label: string, onClose: () => void, elevations?: [number, number] | null, more?: HTMLElement[]}} o
+ *   `label` names the layer in the controls' accessible names; `elevations` is the mesh's bed range,
+ *   when known; `more`, further parts of the form (Color by result)
  */
-export function symbolStyleForm(style, leaf, { label, onClose, elevations = null }) {
+export function symbolStyleForm(style, leaf, { label, onClose, elevations = null, more = [] }) {
   const st = () => style.state[leaf];
   const set = (changes) => {
     style.set(leaf, changes);
@@ -137,7 +138,7 @@ export function symbolStyleForm(style, leaf, { label, onClose, elevations = null
   return el(
     "div",
     { className: "record-editor quality-editor symbol-style" },
-    el("div", { className: "quality-forms" }, ...parts),
+    el("div", { className: "quality-forms" }, ...parts, ...more), // `more`: e.g. Color by result (V4b)
     el("p", { className: "hint", textContent: hint + " Reset brings back the " + (leaf in symbolDefaults && leaf !== "meshfill" && leaf !== "edges" ? "desktop's" : "default") + " symbol. Remembered in this browser." }),
     el("div", { className: "actions end" }, reset, done),
   );

@@ -1,6 +1,6 @@
 /**
- * Result playback. `Timeline` is the model: a run's surface frames, the one shown, the playback state
- * and the run clock. `timelineBar` is the view: the time bar under the map, shown only when there are
+ * Result playback. `Timeline` is the model: a run's surface frames (or, for a run without them, its
+ * report times — V4b plays 1D results on the map), the one shown, the playback state and the run clock. `timelineBar` is the view: the time bar under the map, shown only when there are
  * results to play (two or more frames of a finished or reopened run), with its controls sending
  * changes to the model. Events: `change` with `detail.kind` = frame | clock | state.
  */
@@ -14,6 +14,7 @@ export class Timeline extends EventTarget {
     super();
     this.interval = interval;
     this.frames = [];
+    this.times = []; // a run without surface frames: its report times (seconds), to play its 1D results
     this.index = -1;
     this.seconds = 0;
     this.live = false;
@@ -26,9 +27,17 @@ export class Timeline extends EventTarget {
   get current() {
     return this.frames[this.index] ?? null;
   }
-  /** Results to play: a finished or reopened run with at least two frames. */
+  /** The steps to play: the surface frames, else the report times. */
+  get count() {
+    return this.frames.length || this.times.length;
+  }
+  /** Step `i`'s time (seconds). */
+  timeAt(i) {
+    return this.frames[i]?.seconds ?? this.times[i] ?? 0;
+  }
+  /** Results to play: a finished or reopened run with at least two frames (or report times). */
   get ready() {
-    return !this.live && this.frames.length >= 2;
+    return !this.live && this.count >= 2;
   }
   get playing() {
     return this.timer !== null;
@@ -38,8 +47,18 @@ export class Timeline extends EventTarget {
     this.halt();
     this.live = false;
     this.frames = frames;
+    this.times = [];
     this.index = frames.length - 1;
     this.seconds = this.current?.seconds ?? seconds;
+    this.emit("frame");
+  }
+  /** A run without surface frames: its report times, so its 1D results play; shows the last. */
+  loadTimes(times) {
+    if (this.live || this.frames.length) return;
+    this.halt();
+    this.times = times;
+    this.index = times.length - 1;
+    this.seconds = this.timeAt(this.index);
     this.emit("frame");
   }
   /** A run that takes over the map has started: its frames arrive with push(). */
@@ -47,6 +66,7 @@ export class Timeline extends EventTarget {
     this.halt();
     this.live = true;
     this.frames = [];
+    this.times = [];
     this.index = -1;
     this.seconds = 0;
     this.emit("frame");
@@ -68,17 +88,17 @@ export class Timeline extends EventTarget {
     this.show(i);
   }
   show(i) {
-    if (!this.frames.length) return;
-    this.index = Math.min(this.frames.length - 1, Math.max(0, Math.round(i)));
-    this.seconds = this.current.seconds;
+    if (!this.count) return;
+    this.index = Math.min(this.count - 1, Math.max(0, Math.round(i)));
+    this.seconds = this.timeAt(this.index);
     this.emit("frame");
   }
   /** Play from the shown frame (from the first when at the end) to the last, then stop. */
   play() {
     if (!this.ready || this.playing) return;
-    if (this.index >= this.frames.length - 1) this.show(0);
+    if (this.index >= this.count - 1) this.show(0);
     this.timer = setInterval(() => {
-      if (this.index + 1 >= this.frames.length) this.pause();
+      if (this.index + 1 >= this.count) this.pause();
       else this.show(this.index + 1);
     }, this.interval);
     this.emit("state");
@@ -106,11 +126,11 @@ export function timelineBar(timeline) {
     play = $("play");
   play.onclick = () => timeline.toggle();
   $("first").onclick = () => timeline.seek(0);
-  $("last").onclick = () => timeline.seek(timeline.frames.length - 1);
+  $("last").onclick = () => timeline.seek(timeline.count - 1);
   slider.oninput = () => timeline.seek(+slider.value);
   function update() {
     const ready = timeline.ready,
-      n = timeline.frames.length;
+      n = timeline.count;
     bar.hidden = !ready;
     slider.max = String(Math.max(0, n - 1));
     slider.value = String(Math.max(0, timeline.index));

@@ -18,6 +18,9 @@ import { StreakStyle } from "./streak-style.mjs";
 import { streakStyleForm } from "./streak-style-view.mjs";
 import { SymbolStyle, styledLeaves } from "./symbol-style.mjs";
 import { symbolStyleForm } from "./symbol-style-view.mjs";
+import { ResultStyle, resultLeaves, resultVariables, classify } from "./result-style.mjs";
+import { resultStyleParts } from "./result-style-view.mjs";
+import { catalog } from "./vendor/engine/index.js";
 import { basemapPicker } from "./basemaps-view.mjs";
 import { ProfileSet, networkOf, route, pipeProfile, peakIndex, lineSamples, atSamples } from "./profiles.mjs";
 import { profilePanel } from "./profile-view.mjs";
@@ -51,7 +54,15 @@ layersPanel($("layertree"), layers, {
   symbols: symbolStyle,
   onStyle: (leaf) =>
     styledLeaves.includes(leaf)
-      ? dialog(layers.label(leaf) + " style", symbolStyleForm(symbolStyle, leaf, { label: layers.label(leaf), elevations: view.meshElevations(), onClose: () => $("dialog").close() }))
+      ? dialog(
+          layers.label(leaf) + " style",
+          symbolStyleForm(symbolStyle, leaf, {
+            label: layers.label(leaf),
+            elevations: view.meshElevations(),
+            onClose: () => $("dialog").close(),
+            more: resultStyleParts(resultStyle, leaf, { label: layers.label(leaf), pollutants: themePollutants, note: themeNote() }), // V4b
+          }),
+        )
       : leaf === "streaks"
         ? dialog("Flow streaks style", streakStyleForm(streakStyle, { onClose: () => $("dialog").close() }))
         : dialog("Water depth style", depthStyleForm(depthStyle, { dry: view.modelDry(), onClose: () => $("dialog").close() })),
@@ -86,6 +97,19 @@ const plots = new PlotModel();
 const profiles = new ProfileSet();
 const panelLayout = new PanelLayout();
 let plotRead = null; // the worker reading series now
+// ---- Results on the map (V4b): network kinds colored (and sized) by a result at the time bar's time.
+const resultStyle = new ResultStyle();
+const themeData = new Map(); // "kind:variable" → {seconds, ids, values (periods × objects), flowUnits} or {error}
+const themeRange = new Map(); // "leaf|kind:variable" → the whole run's [lo, hi] over that kind's objects
+let themeRead = null, // the worker reading result slices now
+  themePollutants = []; // the run's pollutants, offered as variables
+const themeLegends = new Map(); // leaf → the legend last shown (the layer tree redraws only on a change)
+function setThemeLegend(leaf, legend) {
+  const text = JSON.stringify(legend);
+  if (themeLegends.get(leaf) === text) return;
+  themeLegends.set(leaf, text);
+  layers.setLegend(leaf, legend);
+}
 let plotFlowUnits = "CFS"; // the current deck's FLOW_UNITS (SWMM's default when it has none)
 view.onMapError = (message) => layers.setNote("basemap", message);
 /** Whether a run's mesh has the deck's vertices in the deck's order (so the deck's elevations fit it). */
@@ -106,7 +130,10 @@ function showGeometry(geo, place) {
 const timeline = new Timeline();
 timelineBar(timeline);
 timeline.addEventListener("change", ({ detail }) => {
-  if (detail.kind === "frame") view.setFrame(timeline.current);
+  if (detail.kind === "frame") {
+    view.setFrame(timeline.current);
+    applyThemes(); // V4b: results on the map follow the time bar
+  }
 });
 // The map shows while any basemap row is on; a failure switches them back off and says why.
 let basemapJob = Promise.resolve();
@@ -344,6 +371,9 @@ function finishUI() {
     !run || !Object.keys(run.files).some((p) => p.endsWith("/model.out"));
   plots.invalidate(); // a new run or model: the plotted series are read again
   readPlots();
+  themeData.clear(); // and the map's result styling (V4b)
+  themeRange.clear();
+  readThemes();
   $("profile").disabled = !(preview.nodes?.length || preview.cells?.length);
   // Open profiles follow the new run: heads read again, terrain sampled again.
   for (const pr of profiles.profiles) profiles.setData(pr.id, null);
@@ -1310,6 +1340,7 @@ function readProfiles() {
     if (!job) editor.load(project);
     readPlots();
     readProfiles(); // profiles opened meanwhile
+    readThemes();
   };
   profileRead.onerror = (e) => {
     for (const pr of pipes) profiles.setError(pr.id, e.message || "The heads could not be read.");
@@ -1517,6 +1548,96 @@ plots.addEventListener("change", ({ detail }) => detail.kind === "series" && rea
  * system series from the run's binary output in a worker. The editing engine is suspended while the
  * worker reads (one engine at a time) and reopened after.
  */
+/** What the result styling can show now (in a style form). */
+function themeNote() {
+  if (!run || !Object.keys(run.files).some((p) => p.endsWith("/model.out"))) return "Run the model to color by a result.";
+  return "";
+}
+const themeKey = (leaf) => resultLeaves[leaf] + ":" + resultStyle.of(leaf).variable;
+/** Read the slices the themed kinds need (one reader at a time, as the plots and profiles do). */
+function readThemes() {
+  applyThemes();
+  const wanted = [...new Set(resultStyle.themed.map(themeKey))].filter((k) => !themeData.has(k));
+  if (!wanted.length || themeRead || plotRead || profileRead || job) return;
+  const output = run && Object.keys(run.files).find((p) => p.endsWith("/model.out"));
+  if (!output) return;
+  editor.suspend("Editing resumes when the map has read its results.");
+  themeRead = new Worker("./worker.mjs", { type: "module" });
+  const fail = (message) => wanted.forEach((k) => themeData.set(k, { error: message }));
+  const done = () => {
+    themeRead?.terminate();
+    themeRead = null;
+    if (!job) editor.load(project);
+    readThemes(); // styles changed meanwhile
+    readPlots();
+    readProfiles();
+  };
+  themeRead.onerror = (e) => {
+    fail(e.message || "the results could not be read");
+    done();
+  };
+  themeRead.onmessage = ({ data }) => {
+    if (data.type === "error") fail(data.message);
+    else {
+      const r = data.result;
+      themePollutants = r.pollutants || [];
+      for (const sl of r.slices) themeData.set(sl.key, sl.error ? { error: sl.error } : { seconds: r.seconds, ids: r.ids[sl.kind], values: sl.values, flowUnits: r.flowUnits });
+      timeline.loadTimes(r.seconds); // a run without surface frames plays its report times
+    }
+    done();
+  };
+  themeRead.postMessage({ type: "result-slices", bytes: run.files[output], requests: wanted.map((key) => ({ key, kind: key.slice(0, key.indexOf(":")), variable: key.slice(key.indexOf(":") + 1) })) });
+}
+/** The themed kinds' colors (and sizes) and legends at the time bar's time. */
+function applyThemes() {
+  const themes = {};
+  for (const leaf of Object.keys(resultLeaves)) {
+    const st = resultStyle.of(leaf),
+      key = themeKey(leaf),
+      data = st.mode === "graduated" && run && !timeline.live ? themeData.get(key) : null,
+      ids = view.network?.ids?.[leaf] || [];
+    if (!data || data.error || !ids.length) {
+      setThemeLegend(leaf, data?.error ? { error: data.error } : null);
+      continue;
+    }
+    const count = data.ids.length,
+      at = new Map(data.ids.map((id, k) => [id, k])),
+      t = timeline.seconds;
+    // The report period at the time bar's time: the last one not after it.
+    let lo = 0,
+      hi = data.seconds.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (data.seconds[mid] <= t) lo = mid;
+      else hi = mid - 1;
+    }
+    const period = lo,
+      slots = ids.map((id) => at.get(id) ?? -1),
+      values = slots.map((k) => (k < 0 ? NaN : data.values[period * count + k]));
+    const rangeKey = leaf + "|" + key;
+    if (!themeRange.has(rangeKey)) {
+      let a = Infinity,
+        b = -Infinity;
+      for (let p = 0; p < data.seconds.length; p++)
+        for (const k of slots)
+          if (k >= 0) {
+            const v = data.values[p * count + k];
+            if (v < a) a = v;
+            if (v > b) b = v;
+          }
+      themeRange.set(rangeKey, a <= b ? [a, b] : [0, 1]);
+    }
+    const c = classify(st, values, themeRange.get(rangeKey));
+    themes[leaf] = { colors: values.map(c.color), sizes: st.size && resultLeaves[leaf] !== "subcatchment" ? values.map(c.size) : null };
+    const kind = resultLeaves[leaf],
+      def = resultVariables[kind].find(([v]) => v === st.variable),
+      si = /^(CMS|LPS|MLD)$/.test(data.flowUnits) ? "SI" : "US";
+    const unit = def?.[2] ? catalog.unitLabel(def[2], si, data.flowUnits) || "" : "";
+    setThemeLegend(leaf, { title: def ? def[1] : themePollutants[Number(st.variable.split(":")[1])] || st.variable, unit, classes: c.colors.map((color, i) => ({ color, from: c.breaks[i], to: c.breaks[i + 1] })) });
+  }
+  view.setResultThemes(themes);
+}
+resultStyle.addEventListener("change", () => readThemes());
 function readPlots() {
   const missing = plots.series.filter((s) => !plots.data.has(s.key));
   if (!missing.length) return;
@@ -1547,6 +1668,7 @@ function readPlots() {
     plotRead = null;
     if (!job) editor.load(project);
     readPlots(); // series added meanwhile
+    readThemes();
     readProfiles();
   };
   plotRead.onerror = (e) => {

@@ -80,3 +80,16 @@ test("clock formats elapsed seconds", () => {
   assert.equal(clock(3725.9), "01:02:05");
   assert.equal(clock(21600), "06:00:00");
 });
+
+test("a run without surface frames plays its report times (V4b: 1D results on the map)", () => {
+  const t = new Timeline();
+  t.loadTimes([0, 300, 600]);
+  assert.deepEqual([t.ready, t.count, t.index, t.seconds, t.current], [true, 3, 2, 600, null]);
+  t.seek(1);
+  assert.deepEqual([t.index, t.seconds, t.timeAt(0)], [1, 300, 0]);
+  t.load([{ seconds: 0 }, { seconds: 60 }]); // surface frames take over and the times go
+  assert.deepEqual([t.count, t.times.length, t.seconds], [2, 0, 60]);
+  t.loadTimes([0, 300]); // frames stay
+  assert.equal(t.count, 2);
+  assert.equal(t.timeAt(1), 60);
+});

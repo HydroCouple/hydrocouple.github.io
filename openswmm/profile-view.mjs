@@ -88,7 +88,7 @@ export function profilePanel({ root, series, set, timeline, onClose, onHover }) 
 
   // ---- time ------------------------------------------------------------------------------------------
   const active = () => set.get(set.active);
-  const frameTimes = () => (timeline.frames || []).map((f) => f.seconds);
+  const frameTimes = () => Array.from({ length: timeline.count || 0 }, (_, i) => timeline.timeAt(i)); // surface frames or 1D report times
   const times = (p) => (p.kind === "pipe" ? p.data?.seconds || [] : frameTimes());
   function indexOf(p) {
     const t = times(p);

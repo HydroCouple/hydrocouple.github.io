@@ -6,6 +6,7 @@
 import { symbolDefaults, styledLeaves, markerPoints, elevationColor } from "./symbol-style.mjs";
 import { rgbOf } from "./streak-style.mjs";
 import { boundaryStyles } from "./mesh-edges.mjs";
+import { resultLeaves } from "./result-style.mjs";
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -72,6 +73,7 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
     return box;
   };
   let note, scale, legendRow, ramp, classes, bmRows, streakLegend, streakRamp, streakScale, boundaryLegend;
+  const resultLegends = new Map(); // V4b: a network kind's classes when it is colored by a result
   const swatches = new Map(); // styled leaf → its swatch
   const swatchOf = (leaf) => {
     const sw = swatch(leaf, styledLeaves.includes(leaf) && symbols ? symbols.of(leaf) : undefined);
@@ -107,6 +109,11 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
       streakScale = el("span", { className: "scale" });
       streakLegend = el("div", { className: "layer-legend" }, streakRamp, streakScale);
       host.append(streakLegend);
+    }
+    if (leaf in resultLeaves) {
+      const box = el("div", { className: "layer-legend result-legend", hidden: true });
+      resultLegends.set(leaf, box);
+      host.append(box);
     }
     if (leaf === "boundaries") {
       // The boundary types' colors (mesh-edges.mjs); a series-driven stage or flow is dashed.
@@ -229,6 +236,26 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
     }
     note.textContent = layers.note("basemap");
     if (boundaryLegend) boundaryLegend.parentElement.hidden = !layers.visible("boundaries");
+    for (const [leaf, box] of resultLegends) {
+      const legend = layers.legend(leaf);
+      box.hidden = !legend || !layers.visible(leaf);
+      if (!legend) continue;
+      const v = (x) => String(+x.toPrecision(3));
+      box.replaceChildren(
+        legend.error
+          ? el("p", { className: "hint", textContent: "Results not read: " + legend.error })
+          : el(
+              "ul",
+              { className: "result-classes", ariaLabel: layers.label(leaf) + " " + legend.title + " classes" },
+              el("li", { className: "hint" }, el("span", { textContent: legend.title + (legend.unit ? " (" + legend.unit + ")" : "") })),
+              ...legend.classes.map((k) => {
+                const sw = el("span", { className: "sw" });
+                sw.style.background = k.color;
+                return el("li", {}, sw, el("span", { textContent: v(k.from) + " – " + v(k.to) }));
+              }),
+            ),
+      );
+    }
     const sl = layers.legend("streaks");
     if (streakLegend) {
       streakLegend.hidden = !layers.visible("streaks") || !sl?.ramp;

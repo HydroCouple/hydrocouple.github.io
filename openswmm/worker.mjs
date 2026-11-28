@@ -1,4 +1,4 @@
-import { readHydrograph, readSeries } from "./series.mjs";
+import { readHydrograph, readSeries, readSlices } from "./series.mjs";
 import { simulate, runScenarios } from "./simulation.mjs";
 import { buildSurface } from "./surface.mjs";
 import { getTerrain } from "./terrain.mjs";
@@ -28,6 +28,13 @@ self.onmessage = async ({ data }) => {
       const { default: create } =
         await import("./vendor/engine/openswmm_engine.js");
       postMessage({ type: "plot-series", result: readSeries(await create(), data.bytes, data.requests) });
+      return;
+    }
+    if (data.type === "result-slices") {
+      // V4b: every object's value of a variable at each period, for the map's result styling.
+      const { default: create } = await import("./vendor/engine/openswmm_engine.js");
+      const result = readSlices(await create(), data.bytes, data.requests);
+      postMessage({ type: "result-slices", result }, result.slices.filter((s) => s.values).map((s) => s.values.buffer));
       return;
     }
     if (data.type === "series-many") {

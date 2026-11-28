@@ -73,3 +73,44 @@ export function readSeries(module, bytes, requests) {
     module.FS.unlink("/plot.out");
   }
 }
+
+/** An output variable's code: an Out*Var name, or `POLLUT:<k>` for the k-th pollutant. */
+function variableCode(kind, variable) {
+  const base = { node: OutNodeVar, link: OutLinkVar, subcatchment: OutSubcatchVar }[kind];
+  const m = /^POLLUT:(\d+)$/.exec(variable);
+  const code = m ? base.POLLUT_BASE + Number(m[1]) : base[variable];
+  if (code === undefined) throw new Error("No " + kind + " result " + variable + ".");
+  return code;
+}
+
+/**
+ * Every object's value of a variable at every reporting period (interaction phase V4b: results on the
+ * map). `requests`: `[{key, kind: "node" | "link" | "subcatchment", variable}]`. Returns the start
+ * (ISO), the periods as seconds after it, the flow units' name, the objects' ids per kind, the
+ * pollutants, and per request its values — periods × objects, one period after another — or why not.
+ */
+export function readSlices(module, bytes, requests) {
+  module.FS.writeFile("/slices.out", bytes);
+  const reader = new OutputReader(module, "/slices.out");
+  try {
+    const start = reader.startDatetime;
+    const seconds = reader.periodTimes.map((t) => Math.round((t.getTime() - start.getTime()) / 1000));
+    const ids = { node: reader.nodeIds, link: reader.linkIds, subcatchment: reader.subcatchmentIds };
+    const periods = reader.periodCount;
+    const slices = requests.map(({ key, kind, variable }) => {
+      try {
+        const code = variableCode(kind, variable),
+          count = ids[kind].length,
+          values = new Float32Array(periods * count);
+        for (let p = 0; p < periods; p++) values.set(kind === "node" ? reader.nodeResult(p, code) : kind === "link" ? reader.linkResult(p, code) : reader.subcatchmentResult(p, code), p * count);
+        return { key, kind, variable, values };
+      } catch (e) {
+        return { key, kind, variable, error: e.message || String(e) };
+      }
+    });
+    return { start: start.toISOString(), seconds, flowUnits: FlowUnits[reader.flowUnits], ids, pollutants: reader.pollutantIds, slices };
+  } finally {
+    reader.close();
+    module.FS.unlink("/slices.out");
+  }
+}

@@ -2378,7 +2378,8 @@ dialog:has(.lid-usage-editor) {
 }
 /* Water depth legend classes and the Style button (interaction phase V4a). */
 .layer-classes,
-.boundary-key {
+.boundary-key,
+.result-classes {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -2389,7 +2390,8 @@ dialog:has(.lid-usage-editor) {
   font-variant-numeric: tabular-nums;
 }
 .layer-classes li,
-.boundary-key li {
+.boundary-key li,
+.result-classes li {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2401,7 +2403,8 @@ dialog:has(.lid-usage-editor) {
   border-radius: 2px;
   flex: none;
 }
-.layer-classes .sw {
+.layer-classes .sw,
+.result-classes .sw {
   width: 14px;
   height: 10px;
   border-radius: 2px;

@@ -262,7 +262,7 @@ export function plotPanel({ root, model, layout, timeline, units, onAdd, selecte
       c.fillText(elapsed(t).replace(/:00$/, ""), x, axisY);
     }
     // The time bar's current time.
-    if (timeline.frames.length > 1 && timeline.seconds >= t0 && timeline.seconds <= t1) {
+    if (timeline.count > 1 && timeline.seconds >= t0 && timeline.seconds <= t1) {
       const x = Math.round(X(timeline.seconds)) + 0.5;
       c.strokeStyle = ink;
       c.lineWidth = 1;
@@ -360,10 +360,10 @@ export function plotPanel({ root, model, layout, timeline, units, onAdd, selecte
   };
   // A click moves the time bar to the frame nearest that time.
   canvas.onclick = (e) => {
-    if (!geometry || timeline.frames.length < 2) return;
+    if (!geometry || timeline.count < 2) return;
     const t = geometry.t0 + ((e.offsetX - geometry.left) / (geometry.right - geometry.left)) * (geometry.t1 - geometry.t0);
     let best = 0;
-    timeline.frames.forEach((f, i) => Math.abs(f.seconds - t) < Math.abs(timeline.frames[best].seconds - t) && (best = i));
+    for (let i = 0; i < timeline.count; i++) if (Math.abs(timeline.timeAt(i) - t) < Math.abs(timeline.timeAt(best) - t)) best = i;
     timeline.seek(best);
   };
   timeline.addEventListener("change", ({ detail }) => detail.kind === "frame" && draw());
