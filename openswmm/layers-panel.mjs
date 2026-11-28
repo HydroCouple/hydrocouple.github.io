@@ -20,7 +20,7 @@ const rgba = (hex, a) => "rgba(" + rgbOf(hex).join(",") + "," + a + ")";
  * default); CSS swatches for the surface rows, the mesh ones tinted by their symbol.
  */
 export function swatch(leaf, s = symbolDefaults[leaf]) {
-  const css = leaf.startsWith("bm-") ? "map" : { depth: "ramp", streaks: "streak", meshfill: "meshfill", edges: "mesh", boundaries: "boundary", basemap: "map", buildings: "buildings", labels: "label" }[leaf];
+  const css = leaf.startsWith("bm-") ? "map" : { depth: "ramp", streaks: "streak", meshfill: "meshfill", edges: "mesh", boundaries: "boundary", gwsources: "gwsource", basemap: "map", buildings: "buildings", labels: "label" }[leaf];
   if (css) {
     const sw = el("span", { className: "sw " + css, ariaHidden: "true" }); // decoration: not part of a row's name
     if (leaf === "meshfill" && s)

@@ -129,6 +129,21 @@ function networkOf(s) {
   return { network, links, mapUnits };
 }
 /**
+ * A deck's [GW_SOURCES] rows as map markers (E3d-8, as the desktop's): a point source at its x, y; a cell
+ * source at its cell (0-based); all-cells and tag sources are not drawn.
+ */
+/** The groundwater source markers' color (a teal that reads over water, terrain and both themes). */
+export const gwSourceColor = "#0e7490";
+export function gwSourceMarkers(rows = []) {
+  const out = [];
+  for (const r of rows) {
+    const where = String(r[1] ?? "").toUpperCase();
+    if (where === "XY" && Number.isFinite(Number(r[2])) && Number.isFinite(Number(r[3]))) out.push({ name: r[0], x: Number(r[2]), y: Number(r[3]) });
+    else if (where === "CELL" && Number.isInteger(Number(r[2])) && Number(r[2]) >= 1) out.push({ name: r[0], cell: Number(r[2]) - 1 });
+  }
+  return out;
+}
+/**
  * What a deck's text says about its geometry and the objects the forcings can address. A deck that
  * keeps its mesh in a `[2D_MESH_FILE]` sidecar gets it from `inputs` (the project's files by name,
  * the sidecar's path relative to the deck's folder `dir`).
@@ -151,6 +166,7 @@ export function sketch(text, inputs = {}, dir = "") {
       ...(mesh["[2D_QUADS]"] || []).map((v) => v.slice(0, 4).map(Number)),
     ],
     boundaries: boundaryRows(mesh["[2D_BOUNDARY_CONDITIONS]"]), // the boundary edges' types (mesh-edges.mjs)
+    gwSources: gwSourceMarkers(s["[GW_SOURCES]"]), // groundwater sources on the map (E3d-8)
     links, // every link as a polyline (saved with a run's geometry)
     network, // per kind, as the layer tree (layers.mjs) lists them
     mapUnits,
@@ -403,6 +419,7 @@ export class ModelView {
     this.edges = meshEdges(geo.cells);
     this.edgeIndex = new Map(this.edges.map((e) => [edgeKey(e), e]));
     if (geo.boundaries) this.bcType = new Map(geo.boundaries.map((r) => [r.cell + ":" + r.edge, r.type]));
+    if (geo.gwSources) this.gwSources = geo.gwSources; // a run's geometry carries none: the deck's stay
     this.tris = triangles(geo.cells);
     this.runPeak = 0;
     this.contours = null; // cached band and line geometry for one frame and style
@@ -1855,6 +1872,30 @@ export class ModelView {
         c.stroke(byType.get(t));
       }
       c.setLineDash([]);
+    }
+    // Groundwater sources (E3d-8): a ring and a dot at a point source, or at its cell's centre; all-cells
+    // and tag sources are not drawn (as the desktop's markers). Not in 3D.
+    if (!this.mode3d && L.visible("gwsources") && this.gwSources?.length && this.centroids) {
+      c.globalAlpha = L.opacity("meshes");
+      for (const src of this.gwSources) {
+        const [x, y] = src.cell !== undefined ? this.centroids[src.cell] || [NaN, NaN] : [src.x, src.y];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        const [px, py] = this.project(x, y);
+        for (const [color, width] of [
+          ["#ffffff", 4],
+          [gwSourceColor, 2],
+        ]) {
+          c.beginPath();
+          c.arc(px, py, 6, 0, 2 * Math.PI);
+          c.strokeStyle = color;
+          c.lineWidth = width;
+          c.stroke();
+        }
+        c.beginPath();
+        c.arc(px, py, 2, 0, 2 * Math.PI);
+        c.fillStyle = gwSourceColor;
+        c.fill();
+      }
     }
     c.globalAlpha = 1;
     // The selection: a white halo under a magenta stroke reads on the basemap, the depth ramp and

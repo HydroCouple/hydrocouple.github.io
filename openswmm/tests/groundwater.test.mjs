@@ -1,13 +1,16 @@
 // 2D groundwater (interaction phase E3d-2c): [2D_AQUIFER_OPTIONS] and [GW_TRANSPORT_OPTIONS] cards with
 // the desktop's ranges; aquifer rows (extra properties ride along), node beds (replaced atomically),
 // links; transport parameters, sorption (an unknown species would make the deck unopenable) and
-// initial quality — written, reopened, undo.
+// initial quality — written, reopened, undo. E3d-8: groundwater sources ([GW_SOURCES]) checked by the
+// desktop's rules (the engine takes nearly anything, then the deck cannot be opened), written, reopened
+// (a point lands in its nearest cell), undo; their map markers.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import create from "../vendor/engine/openswmm_engine.js";
 import { ModelSession } from "../model.mjs";
 import { groupValues } from "../properties.mjs";
+import { sketch } from "../view.mjs";
 
 const decoder = new TextDecoder();
 async function open(text) {
@@ -98,4 +101,45 @@ test("groundwater transport tables: parameters, sorption (species checked), init
   assert.equal(t.scopedRows("gwParams").rows.length, 1);
   s.setScopedRows("gwSorption", before); // undo
   assert.deepEqual(s.scopedRows("gwSorption").rows, []);
+});
+
+test("groundwater sources: the desktop's checks, written, reopened (a point in its nearest cell), undo, map markers (E3d-8)", async () => {
+  const s = await open((await deck()) + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
+  const data = s.gwSources();
+  assert.deepEqual([data.rows, data.series, data.tags, data.cells], [[], ["RAIN_TS", "TIDAL_TS"], ["vault"], 8]);
+  assert.deepEqual(data.species.map(([v]) => v), ["TSS"]);
+  const ok = { name: "Well1", scope: "CELL", target: "3", x: "", y: "", flow: 0.01, series: "", scale: 2, terms: [{ species: "tss", kind: "CONC", value: 10, series: "" }] };
+  const refuse = (rows, re) => assert.throws(() => s.setGwSources(rows), re);
+  refuse([{ ...ok, name: "a b" }], /a name has no spaces, quotes/);
+  refuse([ok, { ...ok, name: "WELL1" }], /Source WELL1 is named twice/);
+  refuse([{ ...ok, target: "9" }], /a cell is a number from 1 to 8/);
+  refuse([{ ...ok, scope: "TAG", target: "nope" }], /no cell has the tag nope \(tags: vault\)/);
+  refuse([{ ...ok, scope: "XY", x: "", y: 3 }], /enter the point's x and y/);
+  refuse([{ ...ok, series: "NOPE" }], /no time series NOPE/);
+  refuse([{ ...ok, flow: "" }], /enter the flow \(m³\/s\) or choose a time series/);
+  refuse([{ ...ok, scale: -1 }], /the scale is 0 or more/);
+  refuse([{ ...ok, terms: [{ species: "Cu", kind: "CONC", value: 1, series: "" }] }], /term 1: choose a species \(TSS\)/);
+  refuse([{ ...ok, terms: [{ ...ok.terms[0], value: -1 }] }], /term 1: the value is 0 or more/);
+  refuse([{ ...ok, terms: [ok.terms[0], { ...ok.terms[0], kind: "MASS" }] }], /term 2: TSS has a term already/);
+  assert.deepEqual(s.gwSources().rows, [], "a refusal writes nothing");
+  const rows = [
+    ok,
+    { name: "Bank", scope: "TAG", target: "VAULT", x: "", y: "", flow: -0.002, series: "", scale: "", terms: [{ species: "TSS", kind: "MASS", value: "", series: "rain_ts" }] },
+    { name: "Spread", scope: "GLOBAL", target: "", x: "", y: "", flow: "", series: "RAIN_TS", scale: 1, terms: [] },
+    { name: "Pt", scope: "XY", target: "", x: 15, y: 12, flow: 0.005, series: "", scale: 1, terms: [] },
+  ];
+  const before = s.setGwSources(rows);
+  assert.deepEqual(before, []);
+  const out = decoder.decode(s.writeAll()["m.inp"]);
+  assert.deepEqual(lines(out, "[GW_SOURCES]").map((l) => l.replace(/0\.0050000000000000001/, "0.005")), ["Well1 CELL 3 FLOW 0.01 SCALE 2 TSS CONC 10", "Bank TAG vault FLOW -0.002 TSS MASS RAIN_TS", "Spread * FLOW RAIN_TS", "Pt XY 15 12 FLOW 0.005"], "names, tags and series as the model spells them");
+  const t = await open(out);
+  const back = t.gwSources().rows;
+  assert.deepEqual(back.map((r) => [r.name, r.scope, r.target, r.scale, r.series]), [["Well1", "CELL", "3", 2, ""], ["Bank", "TAG", "vault", 1, ""], ["Spread", "GLOBAL", "", 1, "RAIN_TS"], ["Pt", "XY", "", 1, ""]]);
+  assert.deepEqual(back[1].terms, [{ species: "TSS", kind: "MASS", value: "", series: "RAIN_TS" }]);
+  assert.deepEqual([back[3].x, back[3].y, back[3].cell], [15, 12, 7], "the point lands in its nearest cell (7, numbered from 1)");
+  // Undo puts the sources there were back.
+  s.setGwSources(before);
+  assert.deepEqual(s.gwSources().rows, []);
+  // The map draws a point source at its point and a cell source at its cell; all-cells and tag sources not.
+  assert.deepEqual(sketch(out).gwSources, [{ name: "Well1", cell: 2 }, { name: "Pt", x: 15, y: 12 }]);
 });

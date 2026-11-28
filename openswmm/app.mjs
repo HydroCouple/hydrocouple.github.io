@@ -131,7 +131,8 @@ function sameVertices(run, deck) {
 }
 /** Show a geometry on the map and list what it holds in the layer tree. */
 function showGeometry(geo, place) {
-  layers.setContent(contentOf(geo));
+  // A run's geometry carries no groundwater sources: the deck's stay on the map, and in the count (E3d-8).
+  layers.setContent(contentOf(geo.gwSources ? geo : { ...geo, gwSources: view.gwSources }));
   view.geometry(geo, place);
   attributesChanged(); // V4c
   // Keep what the new geometry still has (the same model after Apply); drop the rest.

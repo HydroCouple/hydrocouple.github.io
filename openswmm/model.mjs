@@ -5,6 +5,7 @@ import { localPath } from "./simulation.mjs";
 import { parseLabels, labelsText } from "./labels.mjs";
 import { propertyGroups, applyGroup, replacedRows } from "./properties.mjs";
 import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sections.mjs";
+import { gwSourcesData, setGwSources } from "./gw-sources.mjs";
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
@@ -2472,6 +2473,14 @@ export class ModelSession {
       throw e;
     }
     return before;
+  }
+  /** The groundwater sources ([GW_SOURCES], E3d-8) and what their dialog offers (gw-sources.mjs). */
+  gwSources() {
+    return gwSourcesData(this);
+  }
+  /** Replace the groundwater sources, all checked first; returns the ones there were. */
+  setGwSources(rows) {
+    return setGwSources(this, rows);
   }
   /** The map labels ([LABELS]): `{x, y, text, anchor, font, size, bold, italic}` in deck order. */
   labels() {

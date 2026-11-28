@@ -571,6 +571,12 @@ main {
   border-color: #10b981 #3b82f6 #f97316 #a855f7;
   background: transparent;
 }
+/* Groundwater sources (E3d-8): the map's marker, a teal ring with a dot (view.mjs gwSourceColor). */
+.sw.gwsource {
+  border: 2px solid #0e7490;
+  border-radius: 50%;
+  background: radial-gradient(circle, #0e7490 0 2px, transparent 2.5px);
+}
 .sw.streak {
   background: #fff;
   border: 1.5px solid #143347;
@@ -1885,6 +1891,10 @@ dialog:has(.inflows-editor) {
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-mute);
+}
+/* E3d-8: the groundwater source whose species terms are shown. */
+.gw-sources tr.picked td {
+  background: var(--accent-soft, rgba(47, 111, 176, 0.12));
 }
 /* V4c: the categories and rules of a kind's "Color by": a category on one line (color, value, label, ✕);
    a rule on two (color and expression; label, ↑, ↓, ✕), its note under them. */

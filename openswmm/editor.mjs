@@ -17,6 +17,7 @@ import { snowpackEditor, describeSnowpack } from "./snowpacks.mjs";
 import { streetEditor, describeStreet, inletEditor, describeInlet, inletNames } from "./streets.mjs";
 import { groupCard } from "./groups-view.mjs";
 import { scopedTable } from "./scoped-table.mjs";
+import { gwSourcesView } from "./gw-sources-view.mjs";
 import { groupValues, undoValues } from "./properties.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
@@ -256,7 +257,7 @@ export class Editor {
     if (kind === "infil2d") return this.showScoped(kind, ["infilDefaults"], current);
     if (kind === "snow2d") return this.showScoped(kind, ["snow"], current, { groups: true });
     if (kind === "transport") return this.showScoped(kind, ["ardDispersion", "ardBoundaries", "ardSources"], current, { groups: true });
-    if (kind === "gw2d") return this.showScoped(kind, ["aquifer", "nodeBeds", "aquiferLinks"], current, { groups: true });
+    if (kind === "gw2d") return this.showScoped(kind, ["aquifer", "nodeBeds", "aquiferLinks"], current, { groups: true, more: () => this.gwSourcesCard() });
     if (kind === "gwtransport2d") return this.showScoped(kind, ["gwParams", "gwSorption", "gwInitialQuality"], current, { groups: true });
     if (kind === "reactions") return this.showReactions();
     if (qualityKinds.includes(kind) && !key) return this.showQuality(kind, null, props, current);
@@ -626,7 +627,7 @@ export class Editor {
     );
   }
   /** Scoped 2D section tables (surface-sections.mjs): a line per section and its table dialog. */
-  async showScoped(kind, names, current, { groups = false } = {}) {
+  async showScoped(kind, names, current, { groups = false, more = null } = {}) {
     const props = $("props");
     let sections;
     try {
@@ -652,7 +653,39 @@ export class Editor {
         );
       }),
     );
+    if (more) {
+      const card = await more().catch((e) => node("div", { className: "record-card" }, node("p", { className: "hint", textContent: e.message || String(e) })));
+      if (!current()) return;
+      props.append(card);
+    }
     if (groups) await this.showGroups(kind, null, props, current); // option cards of the same kind
+  }
+  /** The groundwater sources card (E3d-8): how many, their names, and the dialog. */
+  async gwSourcesCard() {
+    const data = await this.call("gwSources");
+    const edit = node("button", { type: "button", className: "tb ghost", textContent: "Edit groundwater sources…" });
+    edit.onclick = () =>
+      this.openDialog(
+        "Groundwater sources",
+        gwSourcesView(data, {
+          onCancel: () => this.closeDialog(),
+          onSave: async (rows) => {
+            const before = await this.call("setGwSources", rows);
+            this.edits.push({ op: "gwsources", kind: "gw2d", before });
+            this.closeDialog();
+            this.note();
+            this.show();
+          },
+        }),
+      );
+    const n = data.rows.length;
+    return node(
+      "div",
+      { className: "record-card" },
+      node("h4", { className: "group-title", textContent: "Groundwater sources" }),
+      node("p", { className: "record-desc", textContent: n ? n + " source" + (n > 1 ? "s" : "") + ": " + data.rows.slice(0, 4).map((r) => r.name).join(", ") + (n > 4 ? " …" : "") : "None." }),
+      edit,
+    );
   }
   openScoped(data) {
     this.openDialog(
@@ -1094,6 +1127,7 @@ export class Editor {
       else if (edit.op === "events") await this.call("setEvents", edit.before);
       else if (edit.op === "userflags") await this.call("setUserFlags", edit.before.definitions, edit.before.values);
       else if (edit.op === "scoped") await this.call("setScopedRows", edit.name, edit.before);
+      else if (edit.op === "gwsources") await this.call("setGwSources", edit.before);
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);
