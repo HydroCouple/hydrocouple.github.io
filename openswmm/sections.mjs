@@ -12,6 +12,7 @@ import { TransportDispersionMode, catalog } from "./vendor/engine/index.js";
 import { options2dGroups, applyOptions2d } from "./options2d.mjs";
 import { frostFields, frostDefaults, frostValues } from "./properties.mjs";
 import { groundwaterGroups, applyGroundwater } from "./groundwater-options.mjs";
+import { restartGroups, applyRestart } from "./restart.mjs";
 
 /** Edit object kinds that are one section of the deck (E3c) or one settings card (E3d-1). */
 export const sectionKinds = ["options2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "ueb", "components"];
@@ -169,7 +170,7 @@ export function sectionGroups(session, kind) {
       saves ? "The deck also schedules " + saves + " hot-start save" + (saves > 1 ? "s" : "") + " (edited in the deck)." : "",
       rows.length ? "Plugins ([PLUGINS]): " + rows.map(([p, a]) => p + (a ? " " + a : "")).join("; ") + " — native libraries the browser's engine cannot load." : "",
     ];
-    return [{ key: "files", title: "Files", fields, note: note.filter(Boolean).join(" ") }];
+    return [{ key: "files", title: "Files", fields, note: note.filter(Boolean).join(" ") }, ...restartGroups(session)]; // [RESTART] (E3d-7)
   }
   if (kind === "transport") {
     const t = x.transport,
@@ -230,6 +231,10 @@ export function applySection(session, kind, key, values) {
   const x = session.solver;
   if (kind === "options2d") return applyOptions2d(session, key, values);
   if (kind === "gw2d" || kind === "gwtransport2d") return applyGroundwater(session, kind, key, values);
+  if (kind === "files" && (key === "restart" || key === "restartRecord")) {
+    applyRestart(session, key, values);
+    return sectionGroups(session, kind).find((g) => g.key === key);
+  }
   if (kind === "snow2d" && key === "snowOptions") {
     const need = (cond, message) => {
       if (!cond) throw new Error(message);

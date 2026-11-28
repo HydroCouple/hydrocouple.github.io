@@ -611,6 +611,12 @@ function launch(data) {
           frames,
           engine: config.engineVersion,
         };
+        // The restart states the run recorded ([RESTART] RECORD_FILE) join the project, as a file
+        // beside the deck would on disk, so a later run can start from them (E3d-7).
+        if (run.recorded) {
+          project = { ...project, inputs: { ...project.inputs, [run.recorded]: run.files[run.recorded] } };
+          $("inspinputs").textContent = Object.keys(project.inputs).length;
+        }
         finishUI();
         persist();
         status(
@@ -628,6 +634,7 @@ function launch(data) {
                     ? " · this model cannot continue from a stop: " + run.resumeRefusal
                     : " · a model with a 2D surface cannot yet continue from a stop"
                   : "") +
+            (run.recorded ? " · restart states recorded in " + run.recorded + " (kept in the project)" : "") +
             // A model without a 2D surface has no frames, so no time bar: say where its results are.
             (geometry?.cells?.length ? "" : " · network results in Plot and View report"),
         );

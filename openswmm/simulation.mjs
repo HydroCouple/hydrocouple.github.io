@@ -9,6 +9,14 @@ export function localPath(path) {
     throw new Error("Invalid project path: " + path);
   return path;
 }
+/** The project file a run recorded its restart states into (a path inside the project), or null. */
+function recordedIn(path, files) {
+  try {
+    return path && files[localPath(path)] ? localPath(path) : null;
+  } catch {
+    return null; // an absolute or odd path stays the run's own output
+  }
+}
 function walk(fs, dir = ".") {
   return fs
     .readdir(dir)
@@ -94,6 +102,16 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
     // A checkpoint session refuses external callbacks; its warnings are read from the report.
     if (!session) network.setWarningCallback(runtimeWarning);
     network.open(entry, report, output);
+    const recordFile = network.restart.recordFile; // [RESTART] RECORD_FILE: kept in the project after the run (E3d-7)
+    // A restart that records or continues from the engine checkpoint refuses external callbacks, as a
+    // checkpoint session does: its warnings are read from the report.
+    const checkpointed = !project.split && (network.restart.recordContinuation || (network.restart.sourceFile !== "" && network.restart.mode === "CONTINUE"));
+    if (checkpointed) network.setWarningCallback(null);
+    // The engine checkpoint is the restart's then: no stop-and-resume session alongside it.
+    if (checkpointed && session && !control.resume) {
+      session = false;
+      resumeRefusal = "it records or continues a saved state with the engine checkpoint ([RESTART])";
+    }
     // [OPTIONS] THREADS: the deck's own count stays unless the page offers a thread team.
     if (threads > 1) network.options.set("THREADS", String(threads));
     if (project.split) {
@@ -128,7 +146,7 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
         } else if (network.state !== EngineState.OPENED) throw error;
         session = false;
         resumeRefusal = error.message || String(error);
-        network.setWarningCallback(runtimeWarning);
+        if (!checkpointed) network.setWarningCallback(runtimeWarning);
         webgpu = gpu && useWebGpu(network);
         network.initialize();
       }
@@ -249,7 +267,7 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
     if (active) balance = field.getMassBalance();
     network.end();
     network.report();
-    if (session)
+    if (session || checkpointed)
       for (const line of fs.readFile(report, { encoding: "utf8" }).split("\n"))
         if (/^\s*WARNING\b/.test(line)) warn(line.trim());
     network.close();
@@ -278,6 +296,7 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
       warnings,
       resumable: session,
       resumeRefusal, // the engine's reason when a model without a 2D surface still cannot resume
+      recorded: recordedIn(recordFile, files), // the restart states this run recorded
       saved,
       forced,
       peakDepth: active ? peakDepth : null, // the deepest cell over the preview samples, m
