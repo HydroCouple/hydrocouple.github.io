@@ -2,8 +2,8 @@
  * Tables, statistics and scatter of a run's results (interaction phase V5), as the desktop's Tabular
  * Results (by object: one variable, a row per object and a column per report time; by variable: one
  * object, a row per report time and a column per variable), Statistics Dashboard (its columns per
- * kind, V5d; a query; a frequency histogram) and the comparison plot's 1-v-1 scatter (least-squares
- * line, R², slope). Pure functions over what the reader worker returns (series.mjs readSlices /
+ * kind, V5d; the report's summary tables, V5f; a query; a frequency histogram) and the comparison
+ * plot's 1-v-1 scatter (least-squares line, R², slope). Pure functions over what the reader worker returns (series.mjs readSlices /
  * readSeries); dates are SWMM's UTC wall clock.
  */
 import { unitLabel } from "./plots.mjs";
@@ -181,6 +181,59 @@ export function networkStatRows(ids, columns, slices, seconds, step) {
     for (const c of columns) row[c.key] = round(c, (per.get(keyOf(c))?.[k]?.[c.stat] ?? NaN) * (c.scale ?? 1));
     return row;
   });
+}
+
+/**
+ * A run's summary-tables file (`<output>.summary.json`, V5f) read as the desktop reads it: the tables in
+ * report order, each `{id, title, columns: [{name, units}], rows: [{type, index, name, label, values}]}`
+ * (row type −1 system, 0 node, 1 link, 2 subcatchment), a missing value NaN. Throws with why the text is
+ * not such a file.
+ */
+export function parseSummaryTables(text) {
+  let root;
+  try {
+    root = JSON.parse(text);
+  } catch (e) {
+    throw new Error("Not a summary-table file: " + e.message);
+  }
+  if (root?.format !== "openswmm-summary-tables" || root.version !== 1) throw new Error("Not a summary-table file of version 1.");
+  return (root.tables || []).map((t) => {
+    const title = String(t.title ?? ""),
+      columns = (t.columns || []).map((c) => ({ name: String(c.name ?? ""), units: String(c.units ?? "") }));
+    const rows = (t.rows || []).map((r) => {
+      const values = (r.values || []).map((v) => (typeof v === "number" ? v : NaN));
+      if (values.length !== columns.length) throw new Error("Table " + title + " has a row with " + values.length + " values for " + columns.length + " columns.");
+      return { type: r.type ?? -1, index: r.index ?? -1, name: String(r.name ?? ""), label: String(r.label ?? ""), values };
+    });
+    return { id: t.id ?? -1, title, columns, rows };
+  });
+}
+/** A time the report gives in elapsed days, as the desktop shows it: "d hh:mm". */
+export function elapsedDays(days) {
+  const m = Math.round(days * 1440);
+  return Math.floor(m / 1440) + " d " + pad(Math.floor((m % 1440) / 60)) + ":" + pad(m % 60);
+}
+/**
+ * One summary table as the dashboard shows it: its name (the title without " Summary"), the id
+ * column's heading (Subcatchment, Link or Node, by its rows), a text column "Type" ("LID control" on
+ * subcatchments) when a row has a label, then each of the report's columns; rows keep the full values
+ * (the query and the histogram use them), shown with six significant digits, a time in days as
+ * "d hh:mm" (`days`).
+ */
+export function reportTable(table) {
+  const sub = table.rows.some((r) => r.type === 2),
+    link = table.rows.some((r) => r.type === 1);
+  const columns = [
+    ...(table.rows.some((r) => r.label) ? [{ key: "label", label: sub ? "LID control" : "Type", units: "", text: true }] : []),
+    ...table.columns.map((c, i) => ({ key: "c" + i, label: c.name, units: c.units, days: c.units === "days" })),
+  ];
+  return {
+    name: table.title.replace(/ Summary$/, ""),
+    title: table.title,
+    head: sub ? "Subcatchment" : link ? "Link" : "Node",
+    columns,
+    rows: table.rows.map((r) => Object.fromEntries([["id", r.name], ["label", r.label], ...r.values.map((v, i) => ["c" + i, v])])),
+  };
 }
 
 /**

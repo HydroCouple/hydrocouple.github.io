@@ -2,10 +2,13 @@
 // layouts and their CSV/TSV, the dashboard's columns per network kind (V5d: maxima, sample sums, time
 // integrals with each report value held over the interval ending at it, the desktop's rounding), its
 // query, a frequency histogram, the 1-v-1 least-squares line and pairing two series at their shared
-// report times.
+// report times; the report's summary tables saved with a run (V5f, one engine run).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { timeLabel, tableByObject, tableByVariable, delimited, sampleIntervals, objectStats, flowVolume, loadUnits, networkStatColumns, networkStatRows, statQuery, histogram, fitLine, pairByTime } from "../result-tables.mjs";
+import { readFile } from "node:fs/promises";
+import create from "../vendor/engine/openswmm_engine.js";
+import { simulate } from "../simulation.mjs";
+import { timeLabel, tableByObject, tableByVariable, delimited, sampleIntervals, objectStats, flowVolume, loadUnits, networkStatColumns, networkStatRows, parseSummaryTables, elapsedDays, reportTable, statQuery, histogram, fitLine, pairByTime } from "../result-tables.mjs";
 
 const start = "2026-01-01T00:00:00.000Z",
   seconds = [0, 600, 1200];
@@ -125,4 +128,66 @@ test("pairing: two series at the report times they share, matched to the whole s
   const cell = { start: "1899-12-30T00:00:00.000Z", seconds: [at("2024-01-01T00:10:00Z"), at("2024-01-01T00:20:00Z")], values: [20, 40] };
   assert.deepEqual(pairByTime(net, cell), { xs: [2], ys: [20], start: net.start, seconds: [600] });
   assert.deepEqual(pairByTime(cell, net).xs, [20]);
+});
+
+test("the report's summary tables: the saved file, read as the desktop reads it (V5f)", () => {
+  const file = (tables) => JSON.stringify({ format: "openswmm-summary-tables", version: 1, tables });
+  const lid = {
+    id: 10,
+    title: "LID Performance Summary",
+    columns: [{ name: "Total Inflow", units: "in" }],
+    rows: [{ type: 2, index: 0, name: "S1", label: "GreenRoof", values: [1.25] }],
+  };
+  const [t] = parseSummaryTables(file([lid]));
+  assert.deepEqual(t, { id: 10, title: "LID Performance Summary", columns: [{ name: "Total Inflow", units: "in" }], rows: [{ type: 2, index: 0, name: "S1", label: "GreenRoof", values: [1.25] }] });
+  const shown = reportTable(t);
+  assert.deepEqual([shown.name, shown.head, shown.columns.map((c) => c.label)], ["LID Performance", "Subcatchment", ["LID control", "Total Inflow"]]);
+  assert.deepEqual(shown.rows, [{ id: "S1", label: "GreenRoof", c0: 1.25 }]);
+  // An outfall table without labels, its System row, a time in days and a value the report leaves blank.
+  const outfalls = reportTable(
+    parseSummaryTables(
+      file([
+        {
+          id: 5,
+          title: "Outfall Loading Summary",
+          columns: [
+            { name: "Max Flow", units: "CMS" },
+            { name: "Time of Max Occurrence", units: "days" },
+          ],
+          rows: [
+            { type: 0, index: 3, name: "O1", label: "", values: [2.5, 0.50357] },
+            { type: -1, index: -1, name: "System", label: "", values: [2.5, null] },
+          ],
+        },
+      ]),
+    )[0],
+  );
+  assert.deepEqual([outfalls.head, outfalls.columns.map((c) => [c.label, c.units, !!c.days])], ["Node", [["Max Flow", "CMS", false], ["Time of Max Occurrence", "days", true]]]);
+  assert.ok(Number.isNaN(outfalls.rows[1].c1), "a blank is missing, never zero");
+  assert.equal(elapsedDays(0.50357), "0 d 12:05");
+  assert.equal(elapsedDays(1.5), "1 d 12:00");
+  assert.equal(elapsedDays(2 / 1440), "0 d 00:02");
+  assert.throws(() => parseSummaryTables("{"), /Not a summary-table file: /);
+  assert.throws(() => parseSummaryTables(JSON.stringify({ format: "openswmm-summary-tables", version: 2, tables: [] })), /of version 1/);
+  assert.throws(() => parseSummaryTables(file([{ ...lid, rows: [{ ...lid.rows[0], values: [] }] }])), /Table LID Performance Summary has a row with 0 values for 1 columns/);
+});
+
+test("a run saves the report's summary tables beside its output; they agree with the report", async () => {
+  const deck = await readFile(new URL("./fixtures/example1.inp", import.meta.url));
+  const run = await simulate(await create(), { name: "e.inp", entry: "e.inp", inputs: { "e.inp": new Uint8Array(deck) }, anchor: null, split: false });
+  const tables = parseSummaryTables(new TextDecoder().decode(run.files["run/model.out.summary.json"]));
+  assert.deepEqual(tables.map((t) => t.title).slice(0, 2), ["Node Depth Summary", "Node Inflow Summary"]);
+  // J1 in the report's Node Depth Summary: average and maximum depth (ft, 2 decimals) and the time of the maximum.
+  const rpt = new TextDecoder().decode(run.files["run/model.rpt"]);
+  const depthTable = rpt.slice(rpt.indexOf("Node Depth Summary")),
+    [, avg, max, hgl, d, hh, mm] = /^\s+J1\s+JUNCTION\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+(\d+)\s+(\d+):(\d+)/m.exec(depthTable);
+  const depth = reportTable(tables[0]),
+    j1 = depth.rows.find((r) => r.id === "J1");
+  assert.deepEqual(depth.columns.map((c) => c.label + (c.units ? " (" + c.units + ")" : "")), ["Type", "Average Depth (Feet)", "Maximum Depth (Feet)", "Maximum HGL (Feet)", "Time of Max Occurrence (days)", "Reported Max Depth (Feet)"]);
+  assert.deepEqual([j1.label, j1.c0.toFixed(2), j1.c1.toFixed(2), j1.c2.toFixed(2), elapsedDays(j1.c3)], ["JUNCTION", avg, max, hgl, d + " d " + hh.padStart(2, "0") + ":" + mm]);
+  // The outfall's TSS load (lbs) in the report's Outfall Loading Summary, and its System row.
+  const outfall = reportTable(tables.find((t) => t.title === "Outfall Loading Summary")),
+    tss = /^\s+O1\s+(?:[\d.]+\s+){4}([\d.]+)/m.exec(rpt.slice(rpt.indexOf("Outfall Loading Summary")))[1];
+  assert.equal(outfall.rows.find((r) => r.id === "O1").c4.toFixed(3), tss);
+  assert.equal(outfall.rows.at(-1).id, "System");
 });

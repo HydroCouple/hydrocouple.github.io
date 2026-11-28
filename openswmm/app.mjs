@@ -22,6 +22,7 @@ import { ResultStyle, resultLeaves, resultVariables, classify } from "./result-s
 import { resultStyleParts } from "./result-style-view.mjs";
 import { resultsView } from "./results-view.mjs";
 import { surfaceOutputPath } from "./surface-results.mjs";
+import { parseSummaryTables } from "./result-tables.mjs";
 import { catalog } from "./vendor/engine/index.js";
 import { basemapPicker } from "./basemaps-view.mjs";
 import { ProfileSet, networkOf, route, pipeProfile, peakIndex, lineSamples, atSamples } from "./profiles.mjs";
@@ -1276,6 +1277,9 @@ $("results").onclick = async () => {
   // V5c: the run's 2D results file (the deck's [2D_OPTIONS] OUTPUT_FILE), the map's selected cells and the cells' tags.
   const h5 = run && surfaceOutputPath(decoder.decode(project.inputs[project.entry]), project.entry, run.files),
     tags = h5 ? await editor.call("cellTags").catch(() => []) : [];
+  // V5f: the report's summary tables, saved beside the binary output when the run ended.
+  const out = run && Object.keys(run.files).find((p) => p.endsWith("/model.out")),
+    summary = out && run.files[out + ".summary.json"];
   dialog(
     "Results",
     resultsView({
@@ -1284,6 +1288,7 @@ $("results").onclick = async () => {
       readSeries: (requests) => readOutput("plot-series", { requests }),
       surface: h5 ? { cells: selection.items.filter((i) => i.kind === "cell").map((i) => Number(i.id)), tags } : null,
       readSurface: (requests) => readOutput("surface-results", { requests }, h5),
+      summary: summary ? () => parseSummaryTables(decoder.decode(summary)) : null,
       download,
       onClose: () => $("dialog").close(),
     }),

@@ -267,6 +267,12 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
     if (active) balance = field.getMassBalance();
     network.end();
     network.report();
+    // The report's summary tables, saved beside the output as the desktop saves them (V5f).
+    try {
+      fs.writeFile(output + ".summary.json", summaryTablesJson(network));
+    } catch (e) {
+      warn("The report's summary tables were not saved: " + (e.message || String(e)));
+    }
     if (session || checkpointed)
       for (const line of fs.readFile(report, { encoding: "utf8" }).split("\n"))
         if (/^\s*WARNING\b/.test(line)) warn(line.trim());
@@ -313,6 +319,29 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
     surface?.destroy();
     network.destroy();
   }
+}
+/**
+ * The report's summary tables of an ended run (Node Depth, Outfall Loading, Flow Classification, …) as
+ * the desktop saves them beside the output (`<output>.summary.json`, format "openswmm-summary-tables",
+ * version 1): tables in report order, each row's object kind, index, name ("System" for a total row)
+ * and label (node or link type, LID control), values in the model's units, null where the report
+ * prints none.
+ */
+export function summaryTablesJson(network) {
+  const names = [network.nodes.ids, network.links.ids, network.subcatchments.ids];
+  const tables = network.statistics.summaryTables().map((t) => ({
+    id: t.table,
+    title: t.title,
+    columns: t.columns,
+    rows: t.rows.map((r, i) => ({
+      type: r.objectType,
+      index: r.objectIndex,
+      name: r.objectType >= 0 && r.objectType <= 2 ? (names[r.objectType][r.objectIndex] ?? "") : "System",
+      label: r.label,
+      values: Array.from(t.values.subarray(i * t.columns.length, (i + 1) * t.columns.length), (v) => (Number.isFinite(v) ? v : null)),
+    })),
+  }));
+  return JSON.stringify({ format: "openswmm-summary-tables", version: 1, tables });
 }
 function removeTree(fs, path) {
   for (const name of fs.readdir(path)) {

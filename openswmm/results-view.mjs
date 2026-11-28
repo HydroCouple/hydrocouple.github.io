@@ -4,11 +4,12 @@
  * come from the run's binary output through `read` (every object of a kind for one variable) and
  * `readSeries` (named series), and from its 2D results file through `readSurface` (V5c: the selected
  * cells, regions, the engine's per-cell statistics), all answered by a reader worker; the arithmetic is
- * result-tables.mjs and surface-results.mjs. Large tables show their first rows and columns; Export
- * writes them whole.
+ * result-tables.mjs and surface-results.mjs. Statistics also shows the report's summary tables saved
+ * with the run (V5f, `summary`). Large tables show their first rows and columns; Export writes them
+ * whole.
  */
 import { plotVariables, kindNames, unitLabel, niceTicks } from "./plots.mjs";
-import { tableByObject, tableByVariable, delimited, networkStatColumns, networkStatRows, statQuery, histogram, fitLine, timeLabel, pairByTime } from "./result-tables.mjs";
+import { tableByObject, tableByVariable, delimited, networkStatColumns, networkStatRows, reportTable, elapsedDays, statQuery, histogram, fitLine, timeLabel, pairByTime } from "./result-tables.mjs";
 import { meshRegions, aggregates, massFactor, surfaceStatNames } from "./surface-results.mjs";
 
 const el = (tag, props = {}, ...children) => {
@@ -39,11 +40,14 @@ const networkKinds = [
  *   readSeries: (requests: {key: string, kind: string, id: string, variable: string}[]) => Promise<any>,
  *   surface?: {cells: number[], tags: string[]} | null,
  *   readSurface?: (requests: object[]) => Promise<any>,
+ *   summary?: (() => object[]) | null,
  *   download: (blob: Blob, name: string) => void,
  *   onClose: () => void,
- * }} o  `surface`: the map's selected cells and the cells' tags when the run has a 2D results file.
+ * }} o  `surface`: the map's selected cells and the cells' tags when the run has a 2D results file;
+ *   `summary`: the report's summary tables saved with the run (result-tables.mjs parseSummaryTables;
+ *   throws when they cannot be read), null when the run has none.
  */
-export function resultsView({ ids, read, readSeries, surface = null, readSurface, download, onClose }) {
+export function resultsView({ ids, read, readSeries, surface = null, readSurface, summary = null, download, onClose }) {
   const unitOf = (unit, flowUnits) => unitLabel(unit, /^(CMS|LPS|MLD)$/.test(flowUnits) ? "SI" : "US", flowUnits);
   const label = (kind, variable, flowUnits) => {
     const v = (plotVariables[kind] || []).find((x) => x[0] === variable);
@@ -222,18 +226,32 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   const tablePane = el("div", { className: "results-pane" }, el("div", { className: "results-controls" }, field("Layout", tMode), field("Kind", tKind), tVariableRow, tObjectRow, tRegionRow, tAggregateRow, tList), tTable.node);
 
   // ---- Statistics: the desktop dashboard's columns per network kind (V5d); per 2D region, the engine's statistics.
-  const sKind = select("Statistics kind", [...networkKinds, ...(surface ? [["region", "2D regions"]] : [])]),
-    sQuery = el("input", { type: "text", ariaLabel: "Statistics query", placeholder: "e.g. max depth > 1 and max head < 100" }),
+  // The report's summary tables (V5f): one kind each, those with rows; or a note why there are none.
+  let report = [],
+    reportNote = "The report's summary tables (times of maxima, outfall loads, flooding and surcharge, flow classes, pumps, LID performance) are saved with each run made in the workbench. Run the model to see them here.";
+  try {
+    if (summary) {
+      report = summary()
+        .filter((t) => t.rows.length)
+        .map(reportTable);
+      reportNote = "The run's report has no summary table with rows.";
+    }
+  } catch (e) {
+    reportNote = "The report tables saved with this run could not be read: " + (e.message || String(e));
+  }
+  const sKind = select("Statistics kind", [...networkKinds, ...(surface ? [["region", "2D regions"]] : [])]);
+  sKind.append(el("optgroup", { label: "Report tables" }, ...(report.length ? report.map((t, i) => new Option(t.name, "report:" + i)) : [new Option("Report tables", "report")])));
+  const sQuery = el("input", { type: "text", ariaLabel: "Statistics query", placeholder: "e.g. max depth > 1 and max head < 100" }),
     sApply = el("button", { type: "button", className: "tb ghost", textContent: "Apply" }),
     sClear = el("button", { type: "button", className: "tb ghost", textContent: "Clear" }),
     sColumn = select("Histogram of", []),
     sBins = el("input", { type: "number", min: 2, max: 50, step: 1, value: 10, ariaLabel: "Histogram bins" }),
     sCanvas = el("canvas", { className: "results-chart", width: 640, height: 220, ariaLabel: "Frequency distribution" });
-  const sTable = tableBox(() => "statistics-" + names[sKind.value]);
+  const sTable = tableBox(() => "statistics-" + (stats?.name || names[sKind.value]));
   // The binary output's pollutants and flow units, read once: the network kinds' columns follow them.
   let output = null;
   const outputInfo = () => (output ??= read([]).catch((e) => ((output = null), Promise.reject(e))));
-  let stats = null; // {kind, rows: [{id, …}], columns: [{key, label, units, decimals?, digits?, tip?}], title}
+  let stats = null; // {kind, head?, name?, rows: [{id, …}], columns: [{key, label, units, decimals?, digits?, days?, text?, tip?}], title}
   async function readStats() {
     sTable.show(null);
     stats = null;
@@ -242,7 +260,15 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     try {
       busy("Reading…");
       const kind = sKind.value;
-      if (kind === "region") {
+      if (kind === "report") {
+        sColumn.replaceChildren();
+        return busy(reportNote);
+      }
+      if (kind.startsWith("report:")) {
+        // The report's summary table as the engine computed it (V5f).
+        const t = report[+kind.slice(7)];
+        stats = { kind, head: t.head, name: t.name, rows: t.rows, columns: t.columns, title: "the report's " + t.title + " as the engine computed it, in the model's units" };
+      } else if (kind === "region") {
         // The engine's per-cell statistics in the 2D results file, over each region: never a scan of the frames.
         const regions = await surfaceRows("region", true),
           r = await only(readSurface([{ key: "s", type: "stats", regions: regions.map((g) => g.cells) }])),
@@ -268,10 +294,11 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
             (columns.some((c) => c.by) ? "; a load integrates flow × concentration over the report samples, each held over the interval ending at it (not the report's totals)" : ""),
         };
       }
-      const keep = sColumn.value;
-      sColumn.replaceChildren(...stats.columns.map((c) => new Option(c.label, c.key)));
-      if (stats.columns.some((c) => c.key === keep)) sColumn.value = keep;
-      sQuery.placeholder = kind === "region" ? "e.g. max depth > 0.1 and time of max depth < 2" : "e.g. " + stats.columns[0].label.toLowerCase() + " > 1";
+      const keep = sColumn.value,
+        numeric = stats.columns.filter((c) => !c.text);
+      sColumn.replaceChildren(...numeric.map((c) => new Option(c.label, c.key)));
+      if (numeric.some((c) => c.key === keep)) sColumn.value = keep;
+      sQuery.placeholder = kind === "region" ? "e.g. max depth > 0.1 and time of max depth < 2" : "e.g. " + numeric[0].label.toLowerCase() + " > 1";
       showStats();
     } catch (e) {
       if (e !== stale) fail(e);
@@ -283,19 +310,20 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     try {
       test = statQuery(
         sQuery.value,
-        stats.columns.map((c) => [c.key, c.label]),
+        stats.columns.filter((c) => !c.text).map((c) => [c.key, c.label]),
       );
     } catch (e) {
       return busy(e.message);
     }
+    // The desktop's rounding; a report time in days as "d hh:mm"; a text column as it is.
     const rows = stats.rows.filter(test),
-      shown = (c, v) => (!Number.isFinite(v) ? "" : c.decimals !== undefined ? v.toFixed(c.decimals) : v); // the desktop's rounding
+      shown = (c, v) => (c.text ? v : !Number.isFinite(v) ? "" : c.days ? elapsedDays(v) : c.decimals !== undefined ? v.toFixed(c.decimals) : v);
     sTable.show({
-      head: [names[stats.kind], ...stats.columns.map((c) => c.label + (c.units ? " (" + c.units + ")" : ""))],
+      head: [stats.head || names[stats.kind], ...stats.columns.map((c) => c.label + (c.units ? " (" + c.units + ")" : ""))],
       tips: ["", ...stats.columns.map((c) => c.tip || "")],
       rows: rows.map((r) => [r.id, ...stats.columns.map((c) => shown(c, r[c.key]))]),
     });
-    busy(rows.length + " of " + stats.rows.length + " " + names[stats.kind].toLowerCase() + "s · " + stats.title + ".");
+    busy(rows.length + " of " + stats.rows.length + " " + (stats.head ? "rows" : names[stats.kind].toLowerCase() + "s") + " · " + stats.title + ".");
     drawHistogram(rows);
   }
   function drawHistogram(rows = []) {
