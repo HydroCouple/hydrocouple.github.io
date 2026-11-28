@@ -21,6 +21,7 @@ import { symbolStyleForm } from "./symbol-style-view.mjs";
 import { ResultStyle, resultLeaves, resultVariables, classify } from "./result-style.mjs";
 import { resultStyleParts } from "./result-style-view.mjs";
 import { resultsView } from "./results-view.mjs";
+import { surfaceOutputPath } from "./surface-results.mjs";
 import { catalog } from "./vendor/engine/index.js";
 import { basemapPicker } from "./basemaps-view.mjs";
 import { ProfileSet, networkOf, route, pipeProfile, peakIndex, lineSamples, atSamples } from "./profiles.mjs";
@@ -1248,11 +1249,11 @@ const readersFree = () =>
     const wait = () => (plotRead || profileRead || themeRead || job ? setTimeout(wait, 150) : resolve());
     wait();
   });
-function readOutput(type, payload) {
+function readOutput(type, payload, file) {
   const next = resultsReads.then(async () => {
     await readersFree();
-    const output = run && Object.keys(run.files).find((p) => p.endsWith("/model.out"));
-    if (!output) throw new Error("run the model first");
+    const output = file || (run && Object.keys(run.files).find((p) => p.endsWith("/model.out")));
+    if (!output || !run?.files[output]) throw new Error("run the model first");
     editor.suspend("Editing resumes when the results have been read.");
     const worker = new Worker("./worker.mjs", { type: "module" });
     try {
@@ -1269,15 +1270,20 @@ function readOutput(type, payload) {
   resultsReads = next.catch(() => {});
   return next;
 }
-$("results").onclick = () => {
+$("results").onclick = async () => {
   const n = view.network?.ids || {},
     all = (kinds) => kinds.flatMap((k) => n[k] || []);
+  // V5c: the run's 2D results file (the deck's [2D_OPTIONS] OUTPUT_FILE), the map's selected cells and the cells' tags.
+  const h5 = run && surfaceOutputPath(decoder.decode(project.inputs[project.entry]), project.entry, run.files),
+    tags = h5 ? await editor.call("cellTags").catch(() => []) : [];
   dialog(
     "Results",
     resultsView({
       ids: { node: all(["junctions", "outfalls", "storage", "dividers"]), link: all(["conduits", "pumps", "orifices", "weirs", "outlets"]), subcatchment: all(["subcatchments"]) },
       read: (requests) => readOutput("result-slices", { requests }),
       readSeries: (requests) => readOutput("plot-series", { requests }),
+      surface: h5 ? { cells: selection.items.filter((i) => i.kind === "cell").map((i) => Number(i.id)), tags } : null,
+      readSurface: (requests) => readOutput("surface-results", { requests }, h5),
       download,
       onClose: () => $("dialog").close(),
     }),

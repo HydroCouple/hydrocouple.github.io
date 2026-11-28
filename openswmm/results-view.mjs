@@ -2,11 +2,14 @@
  * The Results dialog (interaction phase V5): Table, Statistics and Scatter of a run's results, as the
  * desktop's Tabular Results, Statistics Dashboard and the comparison plot's 1-v-1 scatter. The values
  * come from the run's binary output through `read` (every object of a kind for one variable) and
- * `readSeries` (named series), both answered by a reader worker; the arithmetic is result-tables.mjs.
- * Large tables show their first rows and columns; Export writes them whole.
+ * `readSeries` (named series), and from its 2D results file through `readSurface` (V5c: the selected
+ * cells, regions, the engine's per-cell statistics), all answered by a reader worker; the arithmetic is
+ * result-tables.mjs and surface-results.mjs. Large tables show their first rows and columns; Export
+ * writes them whole.
  */
 import { plotVariables, kindNames, unitLabel, niceTicks } from "./plots.mjs";
-import { tableByObject, tableByVariable, delimited, objectStats, statNames, statQuery, histogram, fitLine, timeLabel } from "./result-tables.mjs";
+import { tableByObject, tableByVariable, delimited, objectStats, statNames, statQuery, histogram, fitLine, timeLabel, pairByTime } from "./result-tables.mjs";
+import { meshRegions, aggregates, surfaceStatNames } from "./surface-results.mjs";
 
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -34,18 +37,48 @@ const networkKinds = [
  *   ids: {node: string[], link: string[], subcatchment: string[]},
  *   read: (requests: {key: string, kind: string, variable: string}[]) => Promise<any>,
  *   readSeries: (requests: {key: string, kind: string, id: string, variable: string}[]) => Promise<any>,
+ *   surface?: {cells: number[], tags: string[]} | null,
+ *   readSurface?: (requests: object[]) => Promise<any>,
  *   download: (blob: Blob, name: string) => void,
  *   onClose: () => void,
- * }} o
+ * }} o  `surface`: the map's selected cells and the cells' tags when the run has a 2D results file.
  */
-export function resultsView({ ids, read, readSeries, download, onClose }) {
+export function resultsView({ ids, read, readSeries, surface = null, readSurface, download, onClose }) {
   const unitOf = (unit, flowUnits) => unitLabel(unit, /^(CMS|LPS|MLD)$/.test(flowUnits) ? "SI" : "US", flowUnits);
   const label = (kind, variable, flowUnits) => {
     const v = (plotVariables[kind] || []).find((x) => x[0] === variable);
     const u = v ? unitOf(v[2], flowUnits) : "";
     return (v ? v[1] : variable) + (u ? " (" + u + ")" : "");
   };
+  // The 2D results file: its cell count and variables, read once (V5c).
+  let info = null;
+  const surfaceInfo = () => (info ??= readSurface([]).catch((e) => ((info = null), Promise.reject(e))));
+  const surfaceLabel = ([, l, u]) => l + (u ? " (" + u + ")" : "");
+  const surfaceKinds = surface ? [["cell", "2D cells (map selection)"], ["region", "2D regions"]] : [];
+  const names = { ...kindNames, cell: "Cell", region: "Region" };
+  /** The rows of a 2D kind: the selected cells, or the regions (selection, tags, domain). */
+  const surfaceRows = async (kind, eachCell = false) => {
+    const { count } = await surfaceInfo();
+    if (kind === "cell")
+      return [...new Set(surface.cells)]
+        .filter((c) => c >= 0 && c < count)
+        .sort((a, b) => a - b)
+        .map((c) => ({ label: "Cell " + c, cells: [c] }));
+    return meshRegions(surface.cells, surface.tags, count, { eachCell });
+  };
   const status = el("p", { className: "hint", role: "status" });
+  // Each tab shows its latest read only: a read a newer one supersedes ends with `stale`, unshown.
+  const stale = new Error("superseded");
+  const latest = () => {
+    let n = 0;
+    return () => {
+      const mine = ++n;
+      return (p) => p.then((v) => (mine === n ? v : Promise.reject(stale)));
+    };
+  };
+  const tReads = latest(),
+    sReads = latest(),
+    pReads = latest();
   const busy = (text) => (status.textContent = text);
   const fail = (e) => (status.textContent = "Not read: " + (e.message || String(e)));
 
@@ -84,29 +117,68 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
     ["object", "By object (one variable)"],
     ["variable", "By variable (one object)"],
   ]);
-  const tKind = select("Table kind", [...networkKinds, ["system", "System"]]);
+  const tKind = select("Table kind", [...networkKinds, ["system", "System"], ...surfaceKinds]);
   const tVariable = select("Table variable", []),
     tObject = el("input", { type: "text", ariaLabel: "Table object", placeholder: "an ID" }),
-    tList = el("datalist", { id: "results-objects" });
+    tList = el("datalist", { id: "results-objects" }),
+    tRegion = select("Table cell or region", []),
+    tAggregate = select("Table aggregate", aggregates);
   tObject.setAttribute("list", "results-objects");
-  const tTable = tableBox(() => (tMode.value === "object" ? kindNames[tKind.value] + "-" + tVariable.value : kindNames[tKind.value] + "-" + (tObject.value || "system")));
+  const tTable = tableBox(() => (tMode.value === "object" ? names[tKind.value] + "-" + tVariable.value : names[tKind.value] + "-" + (/^(cell|region)$/.test(tKind.value) ? tRegion.selectedOptions[0]?.text || "" : tObject.value || "system")));
   const tVariableRow = field("Variable", tVariable),
-    tObjectRow = field("Object", tObject);
-  function tableKinds() {
-    if (tKind.value === "system") tMode.value = "variable";
-    tVariable.replaceChildren(...(plotVariables[tKind.value] || []).map(([v, l]) => new Option(l, v)));
-    tList.replaceChildren(...(ids[tKind.value] || []).map((id) => new Option(id)));
+    tObjectRow = field("Object", tObject),
+    tRegionRow = field("Cell or region", tRegion),
+    tAggregateRow = field("Aggregate", tAggregate);
+  let tShown = null; // the kind whose variables and objects are listed: a change of variable keeps them
+  async function tableKinds() {
+    const kind = tKind.value,
+      twoD = kind === "cell" || kind === "region";
+    if (kind === "system") tMode.value = "variable";
+    if (kind !== tShown) {
+      const keep = tVariable.value,
+        vars = twoD ? (await surfaceInfo()).variables.map((v) => [v[0], surfaceLabel(v)]) : (plotVariables[kind] || []).map(([v, l]) => [v, l]);
+      tVariable.replaceChildren(...vars.map(([v, l]) => new Option(l, v)));
+      if (vars.some(([v]) => v === keep)) tVariable.value = keep;
+      tList.replaceChildren(...(ids[kind] || []).map((id) => new Option(id)));
+      tRegion.replaceChildren(...(twoD ? await surfaceRows(kind) : []).map((r, i) => new Option(r.label, String(i))));
+      tShown = kind;
+    }
     tVariableRow.hidden = tMode.value !== "object";
-    tObjectRow.hidden = tMode.value !== "variable" || tKind.value === "system";
+    tObjectRow.hidden = tMode.value !== "variable" || kind === "system" || twoD;
+    tRegionRow.hidden = tMode.value !== "variable" || !twoD;
+    tAggregateRow.hidden = kind !== "region";
+  }
+  /** A 2D kind's table: the selected cells or the regions, by object or by variable (V5c). */
+  async function readSurfaceTable(kind, only) {
+    const rows = await surfaceRows(kind);
+    if (!rows.length) return busy("No 2D cells are selected: select cells on the map (Edit object shows surface cells), then open Results.");
+    const vars = (await surfaceInfo()).variables,
+      request = (variable, list) => (kind === "cell" ? { type: "cells", variable, cells: list.map((r) => r.cells[0]) } : { type: "regions", variable, regions: list.map((r) => r.cells), aggregate: tAggregate.value }),
+      how = kind === "region" ? " · " + aggregates.find(([a]) => a === tAggregate.value)[1] : "";
+    busy("Reading…");
+    if (tMode.value === "object") {
+      const r = await only(readSurface([{ key: "t", ...request(tVariable.value, rows) }])),
+        s = r.results[0];
+      if (s.error) throw new Error(s.error);
+      tTable.show(tableByObject({ start: r.start, seconds: r.seconds, ids: rows.map((x) => x.label), values: s.values }, names[kind] + " · " + surfaceLabel(vars.find(([v]) => v === tVariable.value)) + how));
+    } else {
+      const at = rows[+tRegion.value] || rows[0],
+        r = await only(readSurface(vars.map(([v]) => ({ key: v, ...request(v, [at]) }))));
+      const columns = r.results.filter((x) => !x.error).map((x) => [surfaceLabel(vars.find(([v]) => v === x.key)), x.values]);
+      tTable.show(tableByVariable({ start: r.start, seconds: r.seconds }, columns));
+    }
+    busy(kind === "region" ? "Each region's cells combined at each report time" + how.replace(" · ", ": ").toLowerCase() + "; missing values are left out, never counted as zero." : "");
   }
   async function readTable() {
-    tableKinds();
     tTable.show(null);
-    const kind = tKind.value;
+    const kind = tKind.value,
+      only = tReads();
     try {
+      await tableKinds();
+      if (kind === "cell" || kind === "region") return await readSurfaceTable(kind, only);
       if (tMode.value === "object") {
         busy("Reading…");
-        const r = await read([{ key: "t", kind, variable: tVariable.value }]),
+        const r = await only(read([{ key: "t", kind, variable: tVariable.value }])),
           s = r.slices[0];
         if (s.error) throw new Error(s.error);
         tTable.show(tableByObject({ start: r.start, seconds: r.seconds, ids: r.ids[kind], values: s.values }, kindNames[kind] + " · " + label(kind, tVariable.value, r.flowUnits)));
@@ -115,21 +187,21 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
         if (kind !== "system" && !id) return busy("Name a " + kindNames[kind].toLowerCase() + " of the model.");
         busy("Reading…");
         const vars = plotVariables[kind] || [],
-          r = await readSeries(vars.map(([v]) => ({ key: v, kind, id, variable: v })));
+          r = await only(readSeries(vars.map(([v]) => ({ key: v, kind, id, variable: v }))));
         const columns = r.series.filter((s) => !s.error).map((s) => [label(kind, s.key, r.flowUnits), s.values]);
         tTable.show(tableByVariable({ start: r.start, seconds: r.seconds }, columns));
       }
       busy("");
     } catch (e) {
-      fail(e);
+      if (e !== stale) fail(e);
     }
   }
   tMode.onchange = tKind.onchange = tVariable.onchange = readTable;
-  tObject.onchange = readTable;
-  const tablePane = el("div", { className: "results-pane" }, el("div", { className: "results-controls" }, field("Layout", tMode), field("Kind", tKind), tVariableRow, tObjectRow, tList), tTable.node);
+  tObject.onchange = tRegion.onchange = tAggregate.onchange = readTable;
+  const tablePane = el("div", { className: "results-pane" }, el("div", { className: "results-controls" }, field("Layout", tMode), field("Kind", tKind), tVariableRow, tObjectRow, tRegionRow, tAggregateRow, tList), tTable.node);
 
-  // ---- Statistics: per object of a kind, for one variable.
-  const sKind = select("Statistics kind", networkKinds),
+  // ---- Statistics: per object of a kind, for one variable; per 2D region, the engine's statistics.
+  const sKind = select("Statistics kind", [...networkKinds, ...(surface ? [["region", "2D regions"]] : [])]),
     sVariable = select("Statistics variable", []),
     sQuery = el("input", { type: "text", ariaLabel: "Statistics query", placeholder: "e.g. max > 1 and mean < 0.5" }),
     sApply = el("button", { type: "button", className: "tb ghost", textContent: "Apply" }),
@@ -137,41 +209,59 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
     sColumn = select("Histogram of", statNames),
     sBins = el("input", { type: "number", min: 2, max: 50, step: 1, value: 10, ariaLabel: "Histogram bins" }),
     sCanvas = el("canvas", { className: "results-chart", width: 640, height: 220, ariaLabel: "Frequency distribution" });
-  const sTable = tableBox(() => "statistics-" + kindNames[sKind.value] + "-" + sVariable.value);
-  let stats = null; // {rows: [{id, max, …}], unit}
+  const sTable = tableBox(() => "statistics-" + names[sKind.value] + (sKind.value === "region" ? "" : "-" + sVariable.value));
+  const sVariableRow = field("Variable", sVariable);
+  let stats = null; // {rows: [{id, max, …}], names: [[name, label, units?]], title, kind}
   function statsVariables() {
+    const region = sKind.value === "region",
+      columns = region ? surfaceStatNames : statNames,
+      keep = sColumn.value;
     sVariable.replaceChildren(...(plotVariables[sKind.value] || []).map(([v, l]) => new Option(l, v)));
+    sVariableRow.hidden = region;
+    sColumn.replaceChildren(...columns.map(([k, l]) => new Option(l, k)));
+    if (columns.some(([k]) => k === keep)) sColumn.value = keep;
+    sQuery.placeholder = region ? "e.g. max depth > 0.1 and time of max depth < 2" : "e.g. max > 1 and mean < 0.5";
   }
   async function readStats() {
     sTable.show(null);
     stats = null;
     drawHistogram();
+    const only = sReads();
     try {
       busy("Reading…");
-      const kind = sKind.value,
-        r = await read([{ key: "s", kind, variable: sVariable.value }]),
+      const kind = sKind.value;
+      if (kind === "region") {
+        // The engine's per-cell statistics in the 2D results file, over each region: never a scan of the frames.
+        const regions = await surfaceRows("region", true),
+          r = await only(readSurface([{ key: "s", type: "stats", regions: regions.map((g) => g.cells) }])),
+          s = r.results[0];
+        if (s.error) throw new Error(s.error);
+        stats = { kind, rows: regions.map((g, k) => ({ id: g.label, ...s.rows[k] })), names: surfaceStatNames, title: "the engine's statistics in the 2D results file (a region's maximum is its deepest or fastest cell's; its mean depth is the area-weighted mean of its cells'; times in hours since the start)" };
+        return showStats();
+      }
+      const r = await only(read([{ key: "s", kind, variable: sVariable.value }])),
         s = r.slices[0];
       if (s.error) throw new Error(s.error);
       const list = r.ids[kind],
-        per = objectStats(r.seconds, s.values, list.length);
-      stats = { rows: list.map((id, k) => ({ id, ...per[k] })), title: label(kind, sVariable.value, r.flowUnits) };
+        per = objectStats(r.seconds, s.values, list.length, r.step);
+      stats = { kind, rows: list.map((id, k) => ({ id, ...per[k] })), names: statNames, title: label(kind, sVariable.value, r.flowUnits) + "; the time integral is in its units × seconds (each report value held over the interval ending at it)" };
       showStats();
       busy("");
     } catch (e) {
-      fail(e);
+      if (e !== stale) fail(e);
     }
   }
   function showStats() {
     if (!stats) return;
     let test = () => true;
     try {
-      test = statQuery(sQuery.value);
+      test = statQuery(sQuery.value, stats.names);
     } catch (e) {
       return busy(e.message);
     }
     const rows = stats.rows.filter(test);
-    sTable.show({ head: [kindNames[sKind.value], ...statNames.map(([, l]) => l)], rows: rows.map((r) => [r.id, ...statNames.map(([k]) => r[k])]) });
-    busy(rows.length + " of " + stats.rows.length + " " + kindNames[sKind.value].toLowerCase() + "s · " + stats.title + "; the time integral is in its units × seconds.");
+    sTable.show({ head: [names[stats.kind], ...stats.names.map(([, l, u]) => l + (u ? " (" + u + ")" : ""))], rows: rows.map((r) => [r.id, ...stats.names.map(([k]) => r[k])]) });
+    busy(rows.length + " of " + stats.rows.length + " " + names[stats.kind].toLowerCase() + "s · " + stats.title + ".");
     drawHistogram(rows);
   }
   function drawHistogram(rows = []) {
@@ -215,7 +305,7 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
   const statsPane = el(
     "div",
     { className: "results-pane", hidden: true },
-    el("div", { className: "results-controls" }, field("Kind", sKind), field("Variable", sVariable), field("Query", el("div", { className: "results-query" }, sQuery, sApply, sClear))),
+    el("div", { className: "results-controls" }, field("Kind", sKind), sVariableRow, field("Query", el("div", { className: "results-query" }, sQuery, sApply, sClear))),
     sTable.node,
     el("div", { className: "results-controls" }, field("Histogram of", sColumn), field("Bins", sBins)),
     sCanvas,
@@ -223,17 +313,24 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
 
   // ---- Scatter: two series against each other over the report times (the 1-v-1 plot).
   const axis = (name) => {
-    const kind = select(name + " kind", networkKinds),
+    const kind = select(name + " kind", [...networkKinds, ...(surface ? [["cell", "2D cell"]] : [])]),
       id = el("input", { type: "text", ariaLabel: name + " object", placeholder: "an ID" }),
       variable = select(name + " variable", []);
     const list = el("datalist", { id: "results-" + name.toLowerCase() });
     id.setAttribute("list", list.id);
-    const refresh = () => {
-      variable.replaceChildren(...(plotVariables[kind.value] || []).map(([v, l]) => new Option(l, v)));
-      list.replaceChildren(...(ids[kind.value] || []).map((x) => new Option(x)));
+    const refresh = async () => {
+      const cell = kind.value === "cell";
+      id.placeholder = cell ? "a cell number" : "an ID";
+      const vars = cell ? (await surfaceInfo()).variables.map((v) => [v[0], surfaceLabel(v)]) : (plotVariables[kind.value] || []).map(([v, l]) => [v, l]);
+      variable.replaceChildren(...vars.map(([v, l]) => new Option(l, v)));
+      list.replaceChildren(...(cell ? [...new Set(surface.cells)].map(String) : ids[kind.value] || []).map((x) => new Option(x)));
     };
-    kind.onchange = () => {
-      refresh();
+    kind.onchange = async () => {
+      try {
+        await refresh();
+      } catch (e) {
+        return fail(e);
+      }
       readScatter();
     };
     id.onchange = variable.onchange = readScatter;
@@ -245,23 +342,44 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
     fitText = el("p", { className: "hint" }),
     pCanvas = el("canvas", { className: "results-chart", width: 640, height: 320, ariaLabel: "Scatter" });
   async function readScatter() {
-    const pick = (a) => ({ kind: a.kind.value, id: (ids[a.kind.value] || []).find((x) => x.toUpperCase() === a.id.value.trim().toUpperCase()), variable: a.variable.value });
-    const x = pick(X),
-      y = pick(Y);
+    const pick = (a, key) => {
+      const kind = a.kind.value,
+        text = a.id.value.trim();
+      if (kind !== "cell") return { key, kind, id: (ids[kind] || []).find((x) => x.toUpperCase() === text.toUpperCase()), variable: a.variable.value };
+      return { key, kind, id: /^\d+$/.test(text) ? text : undefined, variable: a.variable.value };
+    };
+    const x = pick(X, "x"),
+      y = pick(Y, "y");
     drawScatter(null);
-    if (!x.id || !y.id) return (fitText.textContent = "Name an object of the model for X and for Y.");
+    const only = pReads();
+    if (!x.id || !y.id) return (fitText.textContent = "Name an object of the model (or a cell number) for X and for Y.");
     try {
       busy("Reading…");
-      const r = await readSeries([
-        { key: "x", ...x },
-        { key: "y", ...y },
-      ]);
-      const [sx, sy] = r.series;
-      if (sx.error || sy.error) throw new Error(sx.error || sy.error);
-      drawScatter({ xs: sx.values, ys: sy.values, xl: x.id + " · " + label(x.kind, x.variable, r.flowUnits), yl: y.id + " · " + label(y.kind, y.variable, r.flowUnits), start: r.start, seconds: r.seconds });
+      // Network series from the binary output, 2D cells from the 2D results file; paired at the report times they share.
+      const got = {},
+        net = [x, y].filter((a) => a.kind !== "cell"),
+        cells = [x, y].filter((a) => a.kind === "cell");
+      if (net.length) {
+        const r = await only(readSeries(net.map(({ key, kind, id, variable }) => ({ key, kind, id, variable }))));
+        for (const s of r.series) {
+          if (s.error) throw new Error(s.error);
+          const a = net.find((n) => n.key === s.key);
+          got[s.key] = { start: r.start, seconds: r.seconds, values: s.values, label: a.id + " · " + label(a.kind, a.variable, r.flowUnits) };
+        }
+      }
+      if (cells.length) {
+        const r = await only(readSurface(cells.map(({ key, id, variable }) => ({ key, type: "cells", variable, cells: [+id] }))));
+        for (const s of r.results) {
+          if (s.error) throw new Error(s.error);
+          const a = cells.find((n) => n.key === s.key);
+          got[s.key] = { start: r.start, seconds: r.seconds, values: Array.from(s.values), label: "Cell " + a.id + " · " + surfaceLabel(r.variables.find(([v]) => v === a.variable)) };
+        }
+      }
+      const pair = pairByTime(got.x, got.y);
+      drawScatter({ ...pair, xl: got.x.label, yl: got.y.label });
       busy("");
     } catch (e) {
-      fail(e);
+      if (e !== stale) fail(e);
     }
   }
   function drawScatter(d) {
@@ -271,6 +389,8 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
     c.clearRect(0, 0, w, h);
     fitText.textContent = "";
     if (!d) return;
+    const f = fitLine(d.xs, d.ys);
+    if (!f) return (fitText.textContent = "Fewer than two report times with both values: no line.");
     const ink = getComputedStyle(pCanvas).getPropertyValue("--ink").trim() || "#0a1c2e",
       dot = getComputedStyle(pCanvas).getPropertyValue("--accent").trim() || "#2f6fb0";
     const range = (v) => {
@@ -282,7 +402,7 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
     };
     const [x0, x1] = range(d.xs),
       [y0, y1] = range(d.ys),
-      L = 56,
+      L = 72,
       R = w - 12,
       T = 12,
       B = h - 36;
@@ -295,7 +415,7 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
     c.fillStyle = ink;
     c.font = "11px system-ui, sans-serif";
     for (const t of niceTicks(x0, x1, 5)) c.fillText(fmt(t), px(t) - 10, h - 20);
-    for (const t of niceTicks(y0, y1, 5)) c.fillText(fmt(t), 4, py(t) + 4);
+    for (const t of niceTicks(y0, y1, 5)) c.fillText(fmt(t), 20, py(t) + 4); // right of the axis title
     c.fillText(d.xl, L, h - 4);
     c.save();
     c.translate(12, B);
@@ -310,8 +430,6 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
       c.arc(px(x), py(y), 2.5, 0, 2 * Math.PI);
       c.fill();
     });
-    const f = fitLine(d.xs, d.ys);
-    if (!f) return (fitText.textContent = "Fewer than two pairs: no line.");
     c.strokeStyle = ink;
     c.lineWidth = 1.5;
     c.beginPath();
@@ -350,7 +468,6 @@ export function resultsView({ ids, read, readSeries, download, onClose }) {
   const close = el("button", { type: "button", className: "primary", textContent: "Close" });
   close.onclick = onClose;
   started.add("table");
-  tableKinds();
   readTable();
   return el("div", { className: "record-editor results-editor" }, tabs, tablePane, statsPane, scatterPane, status, el("div", { className: "record-actions" }, close));
 }

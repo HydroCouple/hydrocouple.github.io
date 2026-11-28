@@ -53,34 +53,65 @@ export const statNames = [
   ["integral", "Time integral"],
 ];
 /**
- * Per object: max, min, the time-weighted mean and the time integral (trapezoids over the report
- * times, seconds), and the final value. `values`: periods × objects, as readSlices returns them.
+ * The seconds each report value stands for, as the desktop and the engine's report-sampled statistics
+ * count them: the interval ending at it (a backward rectangle); the first, the time since the start
+ * capped at one report step (`step`; the first interval between reports when it is not given).
  */
-export function objectStats(seconds, values, count) {
+export function sampleIntervals(seconds, step) {
+  const n = seconds.length,
+    dt = new Array(n).fill(0);
+  for (let p = 1; p < n; p++) dt[p] = Math.max(0, seconds[p] - seconds[p - 1]);
+  if (n) {
+    const s = step > 0 ? step : n > 1 ? dt[1] : 0;
+    dt[0] = s > 0 ? Math.min(Math.max(0, seconds[0]), s) : Math.max(0, seconds[0]);
+  }
+  return dt;
+}
+/**
+ * Per object: max, min, the time-weighted mean and the time integral (each report value held over the
+ * interval ending at it, seconds), and the final value. `values`: periods × objects, as readSlices
+ * returns them; `step`: the report step. A missing value is left out of the max, min and mean and
+ * makes the integral unknown (NaN), never a partial total.
+ */
+export function objectStats(seconds, values, count, step) {
   const periods = seconds.length,
+    dt = sampleIntervals(seconds, step),
     out = [];
   for (let k = 0; k < count; k++) {
     let max = -Infinity,
       min = Infinity,
-      integral = 0;
+      integral = 0,
+      span = 0,
+      weighted = 0;
     for (let p = 0; p < periods; p++) {
       const v = values[p * count + k];
+      if (!Number.isFinite(v)) {
+        integral = NaN;
+        continue;
+      }
       if (v > max) max = v;
       if (v < min) min = v;
-      if (p) integral += ((v + values[(p - 1) * count + k]) / 2) * (seconds[p] - seconds[p - 1]);
+      integral += v * dt[p];
+      weighted += v * dt[p];
+      span += dt[p];
     }
-    const span = periods > 1 ? seconds[periods - 1] - seconds[0] : 0;
-    out.push({ max, min, mean: span > 0 ? integral / span : (values[k] ?? NaN), final: values[(periods - 1) * count + k], integral });
+    out.push({
+      max: max === -Infinity ? NaN : max,
+      min: min === Infinity ? NaN : min,
+      mean: span > 0 ? weighted / span : NaN,
+      final: periods ? values[(periods - 1) * count + k] : NaN,
+      integral: periods ? integral : NaN,
+    });
   }
   return out;
 }
 
 /**
  * A query over the statistics, as the dashboard's: clauses "<statistic> <op> <number>" joined by
- * "and", e.g. "max > 1 and mean <= 0.5" (statistics by name or label, case aside). Returns a test, or
- * throws with what it could not read.
+ * "and", e.g. "max > 1 and mean <= 0.5" (statistics by name or label, or the start of a label, case
+ * aside; `names` the table's [name, label] columns). Returns a test, or throws with what it could not read.
  */
-export function statQuery(text) {
+export function statQuery(text, names = statNames) {
   const clauses = String(text || "")
     .split(/\band\b/i)
     .map((c) => c.trim())
@@ -89,8 +120,8 @@ export function statQuery(text) {
     const m = /^([a-z][a-z ()-]*?)\s*(>=|<=|!=|==|=|>|<)\s*(-?[\d.]+(?:e-?\d+)?)$/i.exec(c);
     if (!m) throw new Error("Not a query clause: " + c + " (e.g. max > 1).");
     const name = m[1].trim().toLowerCase(),
-      stat = statNames.find(([k, l]) => k === name || l.toLowerCase() === name || l.toLowerCase().startsWith(name));
-    if (!stat) throw new Error("No statistic " + m[1].trim() + " (" + statNames.map(([k]) => k).join(", ") + ").");
+      stat = names.find(([k, l]) => k.toLowerCase() === name || l.toLowerCase() === name) || names.find(([, l]) => l.toLowerCase().startsWith(name));
+    if (!stat) throw new Error("No statistic " + m[1].trim() + " (" + names.map(([, l]) => l.toLowerCase()).join(", ") + ").");
     const v = Number(m[3]),
       op = m[2];
     return (row) => {
@@ -142,4 +173,27 @@ export function fitLine(xs, ys) {
   const b = sxx > 0 ? sxy / sxx : 0,
     a = my - b * mx;
   return { a, b, r2: sxx > 0 && syy > 0 ? (sxy * sxy) / (sxx * syy) : 0, n };
+}
+
+/**
+ * Two series paired at the report times they share (a 2D series' times may differ from the network's):
+ * `{start, seconds, values}` each, matched to the whole second; returns the pairs with `a`'s start and
+ * seconds.
+ */
+export function pairByTime(a, b) {
+  const t0 = Math.round(Date.parse(a.start) / 1000),
+    t1 = Math.round(Date.parse(b.start) / 1000),
+    at = new Map();
+  b.seconds.forEach((s, j) => at.set(t1 + s, j));
+  const xs = [],
+    ys = [],
+    seconds = [];
+  a.seconds.forEach((s, i) => {
+    const j = at.get(t0 + s);
+    if (j === undefined) return;
+    xs.push(a.values[i]);
+    ys.push(b.values[j]);
+    seconds.push(s);
+  });
+  return { xs, ys, start: a.start, seconds };
 }

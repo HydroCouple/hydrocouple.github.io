@@ -2626,6 +2626,10 @@ export class ModelSession {
     if (!cellFields[path] || cells?.length !== values?.length) throw new Error("The cell values do not match the cells.");
     cells.forEach((i, k) => this.setCell(path, i, values[k]));
   }
+  /** Every surface cell's tag (blank for none), in cell order: the Results dialog's tag regions (V5c). */
+  cellTags() {
+    return [...this.cells.tag];
+  }
   /** The cells (0-based) with a tag (as the engine matches tags: case aside). */
   cellsTagged(tag) {
     const t = String(tag).toUpperCase();

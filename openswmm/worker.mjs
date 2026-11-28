@@ -1,4 +1,4 @@
-import { readHydrograph, readSeries, readSlices } from "./series.mjs";
+import { readHydrograph, readSeries, readSlices, readSurface } from "./series.mjs";
 import { simulate, runScenarios } from "./simulation.mjs";
 import { buildSurface } from "./surface.mjs";
 import { getTerrain } from "./terrain.mjs";
@@ -35,6 +35,13 @@ self.onmessage = async ({ data }) => {
       const { default: create } = await import("./vendor/engine/openswmm_engine.js");
       const result = readSlices(await create(), data.bytes, data.requests);
       postMessage({ type: "result-slices", result }, result.slices.filter((s) => s.values).map((s) => s.values.buffer));
+      return;
+    }
+    if (data.type === "surface-results") {
+      // V5c: 2D cells and regions in the Results dialog, from the run's 2D results file.
+      const { default: create } = await import("./vendor/engine/openswmm_engine.js");
+      const result = readSurface(await create(), data.bytes, data.requests);
+      postMessage({ type: "surface-results", result }, result.results.filter((r) => r.values).map((r) => r.values.buffer));
       return;
     }
     if (data.type === "series-many") {
