@@ -89,8 +89,8 @@ function variableCode(kind, variable) {
  * Every object's value of a variable at every reporting period (interaction phase V4b: results on the
  * map). `requests`: `[{key, kind: "node" | "link" | "subcatchment", variable}]`. Returns the start
  * (ISO), the periods as seconds after it, the report step (seconds), the flow units' name, the
- * objects' ids per kind, the pollutants, and per request its values — periods × objects, one period
- * after another — or why not.
+ * objects' ids per kind, the pollutants and their units, and per request its values — periods ×
+ * objects, one period after another — or why not.
  */
 export function readSlices(module, bytes, requests) {
   module.FS.writeFile("/slices.out", bytes);
@@ -111,7 +111,7 @@ export function readSlices(module, bytes, requests) {
         return { key, kind, variable, error: e.message || String(e) };
       }
     });
-    return { start: start.toISOString(), seconds, step: reader.reportStep, flowUnits: FlowUnits[reader.flowUnits], ids, pollutants: reader.pollutantIds, slices };
+    return { start: start.toISOString(), seconds, step: reader.reportStep, flowUnits: FlowUnits[reader.flowUnits], ids, pollutants: reader.pollutantIds, pollutantUnits: reader.pollutantUnits, slices };
   } finally {
     reader.close();
     module.FS.unlink("/slices.out");

@@ -1,10 +1,11 @@
 // Tables, statistics and scatter of a run's results (interaction phase V5): the desktop's two table
-// layouts and their CSV/TSV, per-object statistics (time-weighted mean and time integral with each
-// report value held over the interval ending at it, as the desktop), the dashboard's query, a frequency
-// histogram, the 1-v-1 least-squares line and pairing two series at their shared report times.
+// layouts and their CSV/TSV, the dashboard's columns per network kind (V5d: maxima, sample sums, time
+// integrals with each report value held over the interval ending at it, the desktop's rounding), its
+// query, a frequency histogram, the 1-v-1 least-squares line and pairing two series at their shared
+// report times.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { timeLabel, tableByObject, tableByVariable, delimited, sampleIntervals, objectStats, statQuery, histogram, fitLine, pairByTime } from "../result-tables.mjs";
+import { timeLabel, tableByObject, tableByVariable, delimited, sampleIntervals, objectStats, flowVolume, networkStatColumns, networkStatRows, statQuery, histogram, fitLine, pairByTime } from "../result-tables.mjs";
 
 const start = "2026-01-01T00:00:00.000Z",
   seconds = [0, 600, 1200];
@@ -23,32 +24,56 @@ test("tables: by object (a row per object, a column per time) and by variable; C
   assert.equal(delimited(v).split("\n")[2], "2026-01-01 00:10:00,2,");
 });
 
-test("statistics: max, min, time-weighted mean, final, time integral; a query; a histogram", () => {
+test("statistics: maximum, sample sum, time integral; a query; a histogram", () => {
   // Report times after the start, as a binary output stamps them (every 600 s from 600 s).
   const after = [600, 1200, 1800];
   assert.deepEqual(sampleIntervals(after, 600), [600, 600, 600]);
   assert.deepEqual(sampleIntervals([900, 1200, 1500], 300), [300, 300, 300], "a late first report covers one step, not the lead-in");
   assert.deepEqual(sampleIntervals([0, 600], 600), [0, 600], "a report at the start covers no time");
   const [a, b] = objectStats(after, values, 2, 600);
-  // A = 0, 2, 4 held over the 600 s ending at each: 0 + 1200 + 2400; mean over 1800 s.
-  assert.deepEqual(a, { max: 4, min: 0, mean: 2, final: 4, integral: 3600 });
-  assert.deepEqual(b, { max: 1, min: 1, mean: 1, final: 1, integral: 1800 });
-  // A missing value is left out of the max, min and mean, and makes the integral unknown.
+  // A = 0, 2, 4 held over the 600 s ending at each: 0 + 1200 + 2400; the samples add to 6.
+  assert.deepEqual(a, { max: 4, sum: 6, integral: 3600 });
+  assert.deepEqual(b, { max: 1, sum: 3, integral: 1800 });
+  // A missing value is left out of the max and the sum, and makes the integral unknown.
   const [m] = objectStats(after, Float32Array.from([1, NaN, 3]), 1, 600);
-  assert.deepEqual([m.max, m.min, m.mean, m.final], [3, 1, 2, 3]);
+  assert.deepEqual([m.max, m.sum], [3, 4]);
   assert.ok(Number.isNaN(m.integral));
-  const q = statQuery("max > 1 and Mean (time-weighted) >= 2");
-  assert.deepEqual([q(a), q(b)], [true, false]);
-  assert.equal(statQuery("")(b), true, "no query keeps every row");
-  assert.throws(() => statQuery("max >> 1"), /Not a query clause: max >> 1/);
-  assert.throws(() => statQuery("peak > 1"), /No statistic peak \(max, min, mean \(time-weighted\), final, time integral\)/);
-  // Any table's columns: by name, by label, or the start of a label.
-  const cols = [["maxDepth", "Max depth"], ["timeMaxDepth", "Time of max depth"]];
+  const [none] = objectStats(after, Float32Array.from([NaN, NaN, NaN]), 1, 600);
+  assert.ok(Number.isNaN(none.max) && Number.isNaN(none.sum));
+  // The query: any table's columns, by name, by label, or the start of a label.
+  const cols = [
+    ["maxDepth", "Max depth"],
+    ["timeMaxDepth", "Time of max depth"],
+  ];
   const row = { maxDepth: 0.4, timeMaxDepth: 1.5 };
   assert.equal(statQuery("max depth > 0.3 and time of max depth < 2", cols)(row), true);
   assert.equal(statQuery("maxdepth > 0.5", cols)(row), false);
   assert.equal(statQuery("time >= 1.5", cols)(row), true);
+  assert.equal(statQuery("", cols)(row), true, "no query keeps every row");
+  assert.throws(() => statQuery("max >> 1", cols), /Not a query clause: max >> 1/);
+  assert.throws(() => statQuery("peak > 1", cols), /No statistic peak \(max depth, time of max depth\)/);
   assert.deepEqual(histogram([0, 1, 2, 3, 4, NaN], 4), { lo: 0, hi: 4, counts: [1, 1, 1, 2] });
+});
+
+test("the desktop dashboard's columns per network kind, its units and rounding", () => {
+  const label = (cols) => cols.map((c) => c.label + (c.units ? " (" + c.units + ")" : ""));
+  assert.deepEqual(label(networkStatColumns("node", "CFS", ["TSS", "__WATER_AGE__"], ["mg/L", "mg/L"])), ["Max depth (ft)", "Max head (ft)", "Max overflow (CFS)", "Volume (sample sum) (ft³)", "Max TSS (mg/L)", "Max Water age (hours) (h)"]);
+  assert.deepEqual(label(networkStatColumns("link", "LPS")), ["Max flow (LPS)", "Max depth (m)", "Max velocity (m/s)", "Max capacity"]);
+  assert.deepEqual(label(networkStatColumns("subcatchment", "MGD")), ["Peak runoff (MGD)", "Runoff (sample sum) (MGD)", "Infiltration (sample sum) (in/hr)", "Evaporation (sample sum) (in/day)", "Runoff volume (Mgal)", "Infiltration depth (in)", "Evaporation depth (in)"]);
+  assert.deepEqual([flowVolume("GPM"), flowVolume("MLD"), flowVolume("CMS")], [["gal", 1 / 60], ["ML", 1 / 86400], ["m³", 1]]);
+  // Rows: rounded as the desktop shows them (3 decimals, 1 for a node's volume, 6 digits for pollutants).
+  const seconds = [3600, 7200],
+    sub = networkStatColumns("subcatchment", "CMS"),
+    slices = { RUNOFF: Float32Array.from([0.5, 1.5]), INFIL: Float32Array.from([10, 20]), EVAP: Float32Array.from([24, 24]) };
+  const [r] = networkStatRows(["S1"], sub, slices, seconds, 3600);
+  assert.deepEqual(r, { id: "S1", peakRunoff: 1.5, runoffSum: 2, infilSum: 30, evapSum: 48, runoffVolume: 7200, infilDepth: 30, evapDepth: 2 });
+  const node = networkStatColumns("node", "CFS", ["TSS"], ["mg/L"]),
+    [n] = networkStatRows(["J1"], node, { DEPTH: Float32Array.from([1.23456, 2.34567]), HEAD: Float32Array.from([NaN, NaN]), VOLUME: Float32Array.from([10.04, 10.04]), "POLLUT:0": Float32Array.from([12.3456789, 1]) }, seconds, 3600);
+  assert.equal(n.maxDepth, 2.346);
+  assert.ok(Number.isNaN(n.maxHead), "no samples: missing, never zero");
+  assert.ok(Number.isNaN(n.maxOverflow), "a variable not read is missing");
+  assert.equal(n.volumeSum, 20.1);
+  assert.equal(n.pollutant0, 12.3457);
 });
 
 test("scatter: the least-squares line, R² and slope", () => {

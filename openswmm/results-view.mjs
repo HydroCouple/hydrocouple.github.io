@@ -8,7 +8,7 @@
  * writes them whole.
  */
 import { plotVariables, kindNames, unitLabel, niceTicks } from "./plots.mjs";
-import { tableByObject, tableByVariable, delimited, objectStats, statNames, statQuery, histogram, fitLine, timeLabel, pairByTime } from "./result-tables.mjs";
+import { tableByObject, tableByVariable, delimited, networkStatColumns, networkStatRows, statQuery, histogram, fitLine, timeLabel, pairByTime } from "./result-tables.mjs";
 import { meshRegions, aggregates, surfaceStatNames } from "./surface-results.mjs";
 
 const el = (tag, props = {}, ...children) => {
@@ -103,7 +103,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
         el(
           "table",
           { className: "record-table" },
-          el("thead", {}, el("tr", {}, ...t.head.slice(0, cols).map((h) => el("th", { textContent: h })))),
+          el("thead", {}, el("tr", {}, ...t.head.slice(0, cols).map((h, i) => el("th", { textContent: h, title: t.tips?.[i] || "" })))),
           el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.slice(0, cols).map((v) => el("td", { textContent: fmt(v) }))))),
         ),
       );
@@ -200,28 +200,19 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   tObject.onchange = tRegion.onchange = tAggregate.onchange = readTable;
   const tablePane = el("div", { className: "results-pane" }, el("div", { className: "results-controls" }, field("Layout", tMode), field("Kind", tKind), tVariableRow, tObjectRow, tRegionRow, tAggregateRow, tList), tTable.node);
 
-  // ---- Statistics: per object of a kind, for one variable; per 2D region, the engine's statistics.
+  // ---- Statistics: the desktop dashboard's columns per network kind (V5d); per 2D region, the engine's statistics.
   const sKind = select("Statistics kind", [...networkKinds, ...(surface ? [["region", "2D regions"]] : [])]),
-    sVariable = select("Statistics variable", []),
-    sQuery = el("input", { type: "text", ariaLabel: "Statistics query", placeholder: "e.g. max > 1 and mean < 0.5" }),
+    sQuery = el("input", { type: "text", ariaLabel: "Statistics query", placeholder: "e.g. max depth > 1 and max head < 100" }),
     sApply = el("button", { type: "button", className: "tb ghost", textContent: "Apply" }),
     sClear = el("button", { type: "button", className: "tb ghost", textContent: "Clear" }),
-    sColumn = select("Histogram of", statNames),
+    sColumn = select("Histogram of", []),
     sBins = el("input", { type: "number", min: 2, max: 50, step: 1, value: 10, ariaLabel: "Histogram bins" }),
     sCanvas = el("canvas", { className: "results-chart", width: 640, height: 220, ariaLabel: "Frequency distribution" });
-  const sTable = tableBox(() => "statistics-" + names[sKind.value] + (sKind.value === "region" ? "" : "-" + sVariable.value));
-  const sVariableRow = field("Variable", sVariable);
-  let stats = null; // {rows: [{id, max, …}], names: [[name, label, units?]], title, kind}
-  function statsVariables() {
-    const region = sKind.value === "region",
-      columns = region ? surfaceStatNames : statNames,
-      keep = sColumn.value;
-    sVariable.replaceChildren(...(plotVariables[sKind.value] || []).map(([v, l]) => new Option(l, v)));
-    sVariableRow.hidden = region;
-    sColumn.replaceChildren(...columns.map(([k, l]) => new Option(l, k)));
-    if (columns.some(([k]) => k === keep)) sColumn.value = keep;
-    sQuery.placeholder = region ? "e.g. max depth > 0.1 and time of max depth < 2" : "e.g. max > 1 and mean < 0.5";
-  }
+  const sTable = tableBox(() => "statistics-" + names[sKind.value]);
+  // The binary output's pollutants and flow units, read once: the network kinds' columns follow them.
+  let output = null;
+  const outputInfo = () => (output ??= read([]).catch((e) => ((output = null), Promise.reject(e))));
+  let stats = null; // {kind, rows: [{id, …}], columns: [{key, label, units, decimals?, digits?, tip?}], title}
   async function readStats() {
     sTable.show(null);
     stats = null;
@@ -236,17 +227,26 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
           r = await only(readSurface([{ key: "s", type: "stats", regions: regions.map((g) => g.cells) }])),
           s = r.results[0];
         if (s.error) throw new Error(s.error);
-        stats = { kind, rows: regions.map((g, k) => ({ id: g.label, ...s.rows[k] })), names: surfaceStatNames, title: "the engine's statistics in the 2D results file (a region's maximum is its deepest or fastest cell's; its mean depth is the area-weighted mean of its cells'; times in hours since the start)" };
-        return showStats();
+        stats = { kind, rows: regions.map((g, k) => ({ id: g.label, ...s.rows[k] })), columns: surfaceStatNames.map(([key, label, units]) => ({ key, label, units })), title: "the engine's statistics in the 2D results file (a region's maximum is its deepest or fastest cell's; its mean depth is the area-weighted mean of its cells'; times in hours since the start)" };
+      } else {
+        const info = await only(outputInfo()),
+          columns = networkStatColumns(kind, info.flowUnits, info.pollutants, info.pollutantUnits),
+          variables = [...new Set(columns.map((c) => c.variable))],
+          r = await only(read(variables.map((v) => ({ key: v, kind, variable: v }))));
+        const slices = {};
+        for (const x of r.slices) if (!x.error) slices[x.key] = x.values;
+        stats = {
+          kind,
+          rows: networkStatRows(r.ids[kind], columns, slices, r.seconds, r.step),
+          columns,
+          title: "flows in " + r.flowUnits + "; a sample sum adds the stored report samples, not a time integral" + (kind === "subcatchment" ? "; the volume and depths hold each report value over the interval ending at it" : ""),
+        };
       }
-      const r = await only(read([{ key: "s", kind, variable: sVariable.value }])),
-        s = r.slices[0];
-      if (s.error) throw new Error(s.error);
-      const list = r.ids[kind],
-        per = objectStats(r.seconds, s.values, list.length, r.step);
-      stats = { kind, rows: list.map((id, k) => ({ id, ...per[k] })), names: statNames, title: label(kind, sVariable.value, r.flowUnits) + "; the time integral is in its units × seconds (each report value held over the interval ending at it)" };
+      const keep = sColumn.value;
+      sColumn.replaceChildren(...stats.columns.map((c) => new Option(c.label, c.key)));
+      if (stats.columns.some((c) => c.key === keep)) sColumn.value = keep;
+      sQuery.placeholder = kind === "region" ? "e.g. max depth > 0.1 and time of max depth < 2" : "e.g. " + stats.columns[0].label.toLowerCase() + " > 1";
       showStats();
-      busy("");
     } catch (e) {
       if (e !== stale) fail(e);
     }
@@ -255,12 +255,20 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     if (!stats) return;
     let test = () => true;
     try {
-      test = statQuery(sQuery.value, stats.names);
+      test = statQuery(
+        sQuery.value,
+        stats.columns.map((c) => [c.key, c.label]),
+      );
     } catch (e) {
       return busy(e.message);
     }
-    const rows = stats.rows.filter(test);
-    sTable.show({ head: [names[stats.kind], ...stats.names.map(([, l, u]) => l + (u ? " (" + u + ")" : ""))], rows: rows.map((r) => [r.id, ...stats.names.map(([k]) => r[k])]) });
+    const rows = stats.rows.filter(test),
+      shown = (c, v) => (!Number.isFinite(v) ? "" : c.decimals !== undefined ? v.toFixed(c.decimals) : v); // the desktop's rounding
+    sTable.show({
+      head: [names[stats.kind], ...stats.columns.map((c) => c.label + (c.units ? " (" + c.units + ")" : ""))],
+      tips: ["", ...stats.columns.map((c) => c.tip || "")],
+      rows: rows.map((r) => [r.id, ...stats.columns.map((c) => shown(c, r[c.key]))]),
+    });
     busy(rows.length + " of " + stats.rows.length + " " + names[stats.kind].toLowerCase() + "s · " + stats.title + ".");
     drawHistogram(rows);
   }
@@ -290,11 +298,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     c.fillText(fmt(hi), w - 10, h - 10);
     c.textAlign = "left";
   }
-  sKind.onchange = () => {
-    statsVariables();
-    readStats();
-  };
-  sVariable.onchange = readStats;
+  sKind.onchange = readStats;
   sApply.onclick = showStats;
   sQuery.onkeydown = (e) => e.key === "Enter" && showStats();
   sClear.onclick = () => {
@@ -305,7 +309,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   const statsPane = el(
     "div",
     { className: "results-pane", hidden: true },
-    el("div", { className: "results-controls" }, field("Kind", sKind), sVariableRow, field("Query", el("div", { className: "results-query" }, sQuery, sApply, sClear))),
+    el("div", { className: "results-controls" }, field("Kind", sKind), field("Query", el("div", { className: "results-query" }, sQuery, sApply, sClear))),
     sTable.node,
     el("div", { className: "results-controls" }, field("Histogram of", sColumn), field("Bins", sBins)),
     sCanvas,
@@ -456,10 +460,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       for (const [k, p] of Object.entries(panes)) p.hidden = k !== key;
       if (!started.has(key)) {
         started.add(key);
-        if (key === "statistics") {
-          statsVariables();
-          readStats();
-        }
+        if (key === "statistics") readStats();
         if (key === "scatter") fitText.textContent = "Name an object for X and for Y.";
       }
     };

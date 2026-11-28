@@ -1,11 +1,12 @@
 /**
  * Tables, statistics and scatter of a run's results (interaction phase V5), as the desktop's Tabular
  * Results (by object: one variable, a row per object and a column per report time; by variable: one
- * object, a row per report time and a column per variable), Statistics Dashboard (per object max,
- * min, time-weighted mean, final, time integral; a query; a frequency histogram) and the comparison
- * plot's 1-v-1 scatter (least-squares line, R², slope). Pure functions over what the reader worker
- * returns (series.mjs readSlices / readSeries); dates are SWMM's UTC wall clock.
+ * object, a row per report time and a column per variable), Statistics Dashboard (its columns per
+ * kind, V5d; a query; a frequency histogram) and the comparison plot's 1-v-1 scatter (least-squares
+ * line, R², slope). Pure functions over what the reader worker returns (series.mjs readSlices /
+ * readSeries); dates are SWMM's UTC wall clock.
  */
+import { unitLabel } from "./plots.mjs";
 
 const pad = (n) => String(n).padStart(2, "0");
 /** A report time as the desktop writes it: yyyy-MM-dd HH:mm:ss (UTC wall clock). */
@@ -44,14 +45,6 @@ export function delimited({ head, rows }, sep = ",") {
   return [head, ...rows].map((r) => r.map(cell).join(sep)).join("\n") + "\n";
 }
 
-/** The statistics the desktop's dashboard shows per object. */
-export const statNames = [
-  ["max", "Max"],
-  ["min", "Min"],
-  ["mean", "Mean (time-weighted)"],
-  ["final", "Final"],
-  ["integral", "Time integral"],
-];
 /**
  * The seconds each report value stands for, as the desktop and the engine's report-sampled statistics
  * count them: the interval ending at it (a backward rectangle); the first, the time since the start
@@ -68,10 +61,11 @@ export function sampleIntervals(seconds, step) {
   return dt;
 }
 /**
- * Per object: max, min, the time-weighted mean and the time integral (each report value held over the
- * interval ending at it, seconds), and the final value. `values`: periods × objects, as readSlices
- * returns them; `step`: the report step. A missing value is left out of the max, min and mean and
- * makes the integral unknown (NaN), never a partial total.
+ * Per object, as the desktop's dashboard counts them: the maximum, the sum of the stored report samples
+ * (not a time integral) and the time integral (each report value held over the interval ending at it,
+ * seconds). `values`: periods × objects, as readSlices returns them; `step`: the report step. A missing
+ * value is left out of the max and the sum (NaN when none is left) and makes the integral unknown
+ * (NaN), never a partial total.
  */
 export function objectStats(seconds, values, count, step) {
   const periods = seconds.length,
@@ -79,10 +73,9 @@ export function objectStats(seconds, values, count, step) {
     out = [];
   for (let k = 0; k < count; k++) {
     let max = -Infinity,
-      min = Infinity,
-      integral = 0,
-      span = 0,
-      weighted = 0;
+      sum = 0,
+      finite = 0,
+      integral = 0;
     for (let p = 0; p < periods; p++) {
       const v = values[p * count + k];
       if (!Number.isFinite(v)) {
@@ -90,20 +83,75 @@ export function objectStats(seconds, values, count, step) {
         continue;
       }
       if (v > max) max = v;
-      if (v < min) min = v;
+      sum += v;
+      finite++;
       integral += v * dt[p];
-      weighted += v * dt[p];
-      span += dt[p];
     }
-    out.push({
-      max: max === -Infinity ? NaN : max,
-      min: min === Infinity ? NaN : min,
-      mean: span > 0 ? weighted / span : NaN,
-      final: periods ? values[(periods - 1) * count + k] : NaN,
-      integral: periods ? integral : NaN,
-    });
+    out.push({ max: finite ? max : NaN, sum: finite ? sum : NaN, integral: periods ? integral : NaN });
   }
   return out;
+}
+
+/** A flow unit's volume and the factor from its time integral (flow × seconds) to it, as the desktop's. */
+export function flowVolume(flowUnits) {
+  return (
+    {
+      CFS: ["ft³", 1],
+      GPM: ["gal", 1 / 60],
+      MGD: ["Mgal", 1 / 86400],
+      CMS: ["m³", 1],
+      LPS: ["L", 1],
+      MLD: ["ML", 1 / 86400],
+    }[flowUnits] || ["", NaN]
+  );
+}
+/**
+ * The desktop dashboard's columns for a network kind (statisticsdashboarddialog.cpp), in its order,
+ * then the maximum of each pollutant: `{key, label, units, variable, stat: "max" | "sum" | "integral",
+ * scale?, decimals | digits, tip?}`. Flow columns are in the run's flow units; the rounding is the
+ * desktop's (3 decimals, 1 for a node's volume, 6 significant digits for pollutants).
+ */
+export function networkStatColumns(kind, flowUnits, pollutants = [], pollutantUnits = []) {
+  const u = (unit) => unitLabel(unit, /^(CMS|LPS|MLD)$/.test(flowUnits) ? "SI" : "US", flowUnits);
+  const sampleSum = "The sum of the stored report samples, not a time integral.",
+    integral = "The time integral of the report samples (each value held over the interval ending at it).";
+  const col = (key, label, variable, stat, unit, more = {}) => ({ key, label, units: unit, variable, stat, decimals: 3, ...more });
+  const depth = /^(CMS|LPS|MLD)$/.test(flowUnits) ? "mm" : "in";
+  const [volume, scale] = flowVolume(flowUnits);
+  const columns = {
+    node: [col("maxDepth", "Max depth", "DEPTH", "max", u("length")), col("maxHead", "Max head", "HEAD", "max", u("length")), col("maxOverflow", "Max overflow", "OVERFLOW", "max", u("flow")), col("volumeSum", "Volume (sample sum)", "VOLUME", "sum", u("volume"), { decimals: 1, tip: sampleSum })],
+    link: [col("maxFlow", "Max flow", "FLOW", "max", u("flow")), col("maxDepth", "Max depth", "DEPTH", "max", u("length")), col("maxVelocity", "Max velocity", "VELOCITY", "max", u("velocity")), col("maxCapacity", "Max capacity", "CAPACITY", "max", "")],
+    subcatchment: [
+      col("peakRunoff", "Peak runoff", "RUNOFF", "max", u("flow")),
+      col("runoffSum", "Runoff (sample sum)", "RUNOFF", "sum", u("flow"), { tip: sampleSum }),
+      col("infilSum", "Infiltration (sample sum)", "INFIL", "sum", u("rainrate"), { tip: sampleSum }),
+      col("evapSum", "Evaporation (sample sum)", "EVAP", "sum", u("evaprate"), { tip: sampleSum }),
+      col("runoffVolume", "Runoff volume", "RUNOFF", "integral", volume, { scale, tip: integral }),
+      col("infilDepth", "Infiltration depth", "INFIL", "integral", depth, { scale: 1 / 3600, tip: integral }),
+      col("evapDepth", "Evaporation depth", "EVAP", "integral", depth, { scale: 1 / 86400, tip: integral }),
+    ],
+  }[kind];
+  const species = { __WATER_AGE__: ["Water age (hours)", "h"], __TEMPERATURE__: ["Temperature (°C)", "°C"] };
+  pollutants.forEach((name, k) => {
+    const [label, units] = species[name] || [name, pollutantUnits[k] || ""];
+    columns.push({ key: "pollutant" + k, label: "Max " + label, units, variable: "POLLUT:" + k, stat: "max", digits: 6 });
+  });
+  return columns;
+}
+/**
+ * The rows of a network kind's statistics: per object, each column's value rounded as the desktop
+ * shows it (the query and the histogram use the rounded value, as the desktop's do). `slices`: per
+ * variable, readSlices' values for the kind.
+ */
+export function networkStatRows(ids, columns, slices, seconds, step) {
+  const per = new Map();
+  for (const c of columns) if (!per.has(c.variable) && slices[c.variable]) per.set(c.variable, objectStats(seconds, slices[c.variable], ids.length, step));
+  const round = (c, v) => (!Number.isFinite(v) ? NaN : c.digits ? +v.toPrecision(c.digits) : +v.toFixed(c.decimals));
+  return ids.map((id, k) => {
+    const row = { id };
+    for (const c of columns) row[c.key] = round(c, (per.get(c.variable)?.[k]?.[c.stat] ?? NaN) * (c.scale ?? 1));
+    return row;
+  });
 }
 
 /**
@@ -111,7 +159,7 @@ export function objectStats(seconds, values, count, step) {
  * "and", e.g. "max > 1 and mean <= 0.5" (statistics by name or label, or the start of a label, case
  * aside; `names` the table's [name, label] columns). Returns a test, or throws with what it could not read.
  */
-export function statQuery(text, names = statNames) {
+export function statQuery(text, names) {
   const clauses = String(text || "")
     .split(/\band\b/i)
     .map((c) => c.trim())
