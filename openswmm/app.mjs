@@ -20,6 +20,7 @@ import { SymbolStyle, styledLeaves } from "./symbol-style.mjs";
 import { symbolStyleForm } from "./symbol-style-view.mjs";
 import { ResultStyle, resultLeaves, resultVariables, classify } from "./result-style.mjs";
 import { resultStyleParts } from "./result-style-view.mjs";
+import { resultsView } from "./results-view.mjs";
 import { catalog } from "./vendor/engine/index.js";
 import { basemapPicker } from "./basemaps-view.mjs";
 import { ProfileSet, networkOf, route, pipeProfile, peakIndex, lineSamples, atSamples } from "./profiles.mjs";
@@ -369,6 +370,7 @@ function withBed(geometry) {
 function finishUI() {
   $("series").disabled =
     !run || !Object.keys(run.files).some((p) => p.endsWith("/model.out"));
+  $("results").disabled = $("series").disabled; // V5
   plots.invalidate(); // a new run or model: the plotted series are read again
   readPlots();
   themeData.clear(); // and the map's result styling (V4b)
@@ -1238,6 +1240,49 @@ const plotView = plotPanel({
   selectedKinds: () => selection.items.map((i) => i.kind),
   onAdd: addToPlot,
 });
+// ---- V5: tables, statistics and a scatter of the run's results, read from its binary output by a
+// reader worker — after any other reader and never during a run (one engine at a time).
+let resultsReads = Promise.resolve();
+const readersFree = () =>
+  new Promise((resolve) => {
+    const wait = () => (plotRead || profileRead || themeRead || job ? setTimeout(wait, 150) : resolve());
+    wait();
+  });
+function readOutput(type, payload) {
+  const next = resultsReads.then(async () => {
+    await readersFree();
+    const output = run && Object.keys(run.files).find((p) => p.endsWith("/model.out"));
+    if (!output) throw new Error("run the model first");
+    editor.suspend("Editing resumes when the results have been read.");
+    const worker = new Worker("./worker.mjs", { type: "module" });
+    try {
+      return await new Promise((resolve, reject) => {
+        worker.onerror = (e) => reject(new Error(e.message || "the results could not be read"));
+        worker.onmessage = ({ data }) => (data.type === "error" ? reject(new Error(data.message)) : resolve(data.result));
+        worker.postMessage({ type, bytes: run.files[output], ...payload });
+      });
+    } finally {
+      worker.terminate();
+      if (!job) editor.load(project);
+    }
+  });
+  resultsReads = next.catch(() => {});
+  return next;
+}
+$("results").onclick = () => {
+  const n = view.network?.ids || {},
+    all = (kinds) => kinds.flatMap((k) => n[k] || []);
+  dialog(
+    "Results",
+    resultsView({
+      ids: { node: all(["junctions", "outfalls", "storage", "dividers"]), link: all(["conduits", "pumps", "orifices", "weirs", "outlets"]), subcatchment: all(["subcatchments"]) },
+      read: (requests) => readOutput("result-slices", { requests }),
+      readSeries: (requests) => readOutput("plot-series", { requests }),
+      download,
+      onClose: () => $("dialog").close(),
+    }),
+  );
+};
 $("series").onclick = () => {
   panelLayout.setOpen("plot", true);
   profiles.setActive("series");

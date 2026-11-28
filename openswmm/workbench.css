@@ -2742,3 +2742,72 @@ dialog:has(.scoped-table) {
   text-align: left;
   max-width: 100%;
 }
+
+/* V5: the Results dialog (Table, Statistics, Scatter): the dialog widens for it, as for the 2D tables. */
+dialog:has(.results-editor) {
+  width: min(1040px, 96vw);
+}
+.results-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.results-tabs [aria-selected="true"] {
+  color: var(--accent);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+.results-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: end;
+  margin-bottom: 8px;
+}
+.results-controls > strong {
+  align-self: center;
+  min-width: 1.5em;
+}
+.results-controls .prop {
+  min-width: 140px;
+}
+.results-actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.results-table {
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.results-table table {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.results-table th {
+  position: sticky;
+  top: 0;
+  background: var(--panel, var(--surface));
+}
+.results-query {
+  display: flex;
+  gap: 6px;
+}
+.results-query input {
+  min-width: 240px;
+}
+.results-chart {
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  display: block;
+}
+/* A read finishing must not move the (centered) dialog under the pointer: steady pane and status heights. */
+.results-pane {
+  min-height: 62vh;
+}
+.results-editor p[role="status"] {
+  min-height: 1.4em;
+}
