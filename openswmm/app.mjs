@@ -18,7 +18,7 @@ import { StreakStyle } from "./streak-style.mjs";
 import { streakStyleForm } from "./streak-style-view.mjs";
 import { SymbolStyle, styledLeaves } from "./symbol-style.mjs";
 import { symbolStyleForm } from "./symbol-style-view.mjs";
-import { ResultStyle, resultLeaves, resultVariables, classify } from "./result-style.mjs";
+import { ResultStyle, resultLeaves, resultVariables, classify, categorize, ruleColors, ruleFields } from "./result-style.mjs";
 import { resultStyleParts } from "./result-style-view.mjs";
 import { resultsView } from "./results-view.mjs";
 import { surfaceOutputPath } from "./surface-results.mjs";
@@ -63,7 +63,14 @@ layersPanel($("layertree"), layers, {
             label: layers.label(leaf),
             elevations: view.meshElevations(),
             onClose: () => $("dialog").close(),
-            more: resultStyleParts(resultStyle, leaf, { label: layers.label(leaf), pollutants: themePollutants, note: themeNote() }), // V4b
+            more: resultStyleParts(resultStyle, leaf, {
+              label: layers.label(leaf),
+              pollutants: themePollutants,
+              note: themeNote(),
+              // V4c: the kind's model attributes, and every object's value of one, from the editing session.
+              fields: () => editor.call("attributeFields", leaf),
+              sample: (name) => editor.call("attributeValues", leaf, name, view.network?.ids?.[leaf] || []),
+            }), // V4b
           }),
         )
       : leaf === "streaks"
@@ -126,6 +133,7 @@ function sameVertices(run, deck) {
 function showGeometry(geo, place) {
   layers.setContent(contentOf(geo));
   view.geometry(geo, place);
+  attributesChanged(); // V4c
   // Keep what the new geometry still has (the same model after Apply); drop the rest.
   selection.set(selection.items.filter((item) => view.shapeOf(item)), "app");
 }
@@ -160,6 +168,7 @@ const editor = new Editor({
   select: (items) => selection.set(items, "inspector"),
   // The editing session went with map edits not applied: the map shows the project's network again.
   onDiscard: () => project && showNetwork(deckNetwork(decoder.decode(project.inputs[project.entry])), null),
+  onModel: () => attributesChanged(), // V4c: kinds colored by an attribute follow the model's edits
   onApply(files, count) {
     install({ ...project, inputs: { ...project.inputs, ...files } });
     persist();
@@ -230,6 +239,7 @@ function tracedArea(ring) {
 function showNetwork({ network, links, mapUnits }, select) {
   preview = { ...preview, network, links, mapUnits };
   view.setNetwork(network);
+  attributesChanged(); // V4c
   layers.setContent(contentOf(view.geo));
   selection.set(select ? [select] : selection.items.filter((item) => view.shapeOf(item)), "app");
 }
@@ -1648,8 +1658,15 @@ function readThemes() {
 function applyThemes() {
   const themes = {};
   for (const leaf of Object.keys(resultLeaves)) {
-    const st = resultStyle.of(leaf),
-      key = themeKey(leaf),
+    const st = resultStyle.of(leaf);
+    if (["attribute", "categorized", "rules"].includes(st.mode)) {
+      const ids = view.network?.ids?.[leaf] || [],
+        t = ids.length ? attributeTheme(leaf, st, ids) : null;
+      if (t?.colors) themes[leaf] = { colors: t.colors, sizes: t.sizes || null };
+      setThemeLegend(leaf, t?.legend || null);
+      continue;
+    }
+    const key = themeKey(leaf),
       data = st.mode === "graduated" && run && !timeline.live ? themeData.get(key) : null,
       ids = view.network?.ids?.[leaf] || [];
     if (!data || data.error || !ids.length) {
@@ -1693,7 +1710,88 @@ function applyThemes() {
   }
   view.setResultThemes(themes);
 }
-resultStyle.addEventListener("change", () => readThemes());
+resultStyle.addEventListener("change", () => {
+  readThemes();
+  readAttributes(); // V4c
+});
+// ---- Model attributes on the map (V4c): kinds graduated, categorized or ruled by the model's attributes.
+const attrFields = new Map(); // leaf → the attributes its objects have ([{name, label, type, unit}])
+const attrData = new Map(); // "leaf|name" (lower case) → {values aligned with the map's objects, field} or {error}
+let attrToken = 0,
+  attrQueued = false;
+/** The model or the map's objects changed: the attribute colors are read again (once per tick). */
+function attributesChanged() {
+  if (attrQueued) return;
+  attrQueued = true;
+  queueMicrotask(() => {
+    attrQueued = false;
+    attrFields.clear();
+    attrData.clear();
+    readAttributes();
+  });
+}
+/** The attributes a leaf's style reads (lower case). */
+function attributeNames(leaf) {
+  const st = resultStyle.of(leaf);
+  return st.mode === "rules" ? ruleFields(st) : st.field ? [st.field.toLowerCase()] : [];
+}
+/** Read the attribute values the attribute-colored kinds need from the editing session; a closed session is retried when it reopens. */
+async function readAttributes() {
+  const token = ++attrToken;
+  applyThemes();
+  const wanted = resultStyle.attributed.flatMap((leaf) => attributeNames(leaf).filter((name) => !attrData.has(leaf + "|" + name)).map((name) => [leaf, name]));
+  if (!wanted.length) return;
+  try {
+    for (const [leaf, name] of wanted) {
+      if (!attrFields.has(leaf)) attrFields.set(leaf, await editor.call("attributeFields", leaf));
+      const field = attrFields.get(leaf).find((f) => f.name.toLowerCase() === name),
+        ids = view.network?.ids?.[leaf] || [];
+      if (token !== attrToken) return;
+      // A field the kind does not have is NULL for every object (a rule says so in the legend).
+      attrData.set(leaf + "|" + name, field ? { values: await editor.call("attributeValues", leaf, field.name, ids), field } : { values: ids.map(() => null), field: null });
+    }
+  } catch (e) {
+    if (!editor.worker) return; // suspended while results are read: onModel reads again when it reopens
+    for (const [leaf, name] of wanted) if (!attrData.has(leaf + "|" + name)) attrData.set(leaf + "|" + name, { error: e.message || String(e) });
+  }
+  if (token === attrToken) applyThemes();
+}
+/** A kind colored by a model attribute (V4c): its colors (and sizes) and legend, or null while its values are read. */
+function attributeTheme(leaf, st, ids) {
+  if (st.mode === "rules") {
+    const names = ruleFields(st),
+      data = names.map((n) => attrData.get(leaf + "|" + n));
+    if (data.some((d) => !d)) return null;
+    const failed = data.find((d) => d.error);
+    if (failed) return { legend: { error: failed.error, what: "Attributes" } };
+    const by = new Map(names.map((n, k) => [n, data[k].values]));
+    const r = ruleColors(st, ids.length, (i, name) => by.get(name)?.[i] ?? null);
+    const missing = names.filter((n, k) => !data[k].field);
+    return {
+      colors: r.colors,
+      legend: {
+        title: "Rules" + (missing.length ? " (no attribute " + missing.join(", ") + ")" : ""),
+        unit: "",
+        classes: [...st.rules.map((rule, k) => ({ color: rule.color, label: (rule.label || rule.expr || "Every object") + (r.errors[k] ? " — not read: " + r.errors[k] : "") })), ...(st.other ? [{ color: st.other, label: "Everything else" }] : [])],
+      },
+    };
+  }
+  const d = st.field && attrData.get(leaf + "|" + st.field.toLowerCase());
+  if (!d) return null;
+  if (d.error) return { legend: { error: d.error, what: "Attributes" } };
+  const title = d.field?.label || st.field;
+  if (st.mode === "categorized")
+    return { colors: categorize(st, d.values), legend: { title, unit: "", classes: [...st.categories.map((c) => ({ color: c.color, label: c.label || c.value || "(empty)" })), ...(st.other ? [{ color: st.other, label: "All other values" }] : [])] } };
+  // Graduated by a numeric attribute: the range is the kind's own (or custom).
+  const values = d.values.map((v) => (typeof v === "number" ? v : NaN)),
+    finite = values.filter(Number.isFinite);
+  const c = classify({ ...st, range: st.range === "custom" ? "custom" : "frame" }, values, finite.length ? [Math.min(...finite), Math.max(...finite)] : [0, 1]);
+  return {
+    colors: values.map(c.color),
+    sizes: st.size && resultLeaves[leaf] !== "subcatchment" ? values.map(c.size) : null,
+    legend: { title, unit: d.field?.unit || "", classes: c.colors.map((color, i) => ({ color, from: c.breaks[i], to: c.breaks[i + 1] })) },
+  };
+}
 function readPlots() {
   const missing = plots.series.filter((s) => !plots.data.has(s.key));
   if (!missing.length) return;

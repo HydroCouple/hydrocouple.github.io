@@ -1,13 +1,15 @@
 // Results on the map (interaction phase V4b): the per-kind result style (defaults as the desktop's,
 // values kept in range, remembered), classes and colors for a time's values, and every object's
-// value at every period read from a real run's binary output.
+// value at every period read from a real run's binary output. V4c: the renderers over the model's
+// attributes (categories, rules) and the attributes read from a real model.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import create from "../vendor/engine/openswmm_engine.js";
 import { simulate } from "../simulation.mjs";
 import { readSlices } from "../series.mjs";
-import { ResultStyle, resultDefaults, classify } from "../result-style.mjs";
+import { ResultStyle, resultDefaults, classify, categoryColor, sampleCategories, categorize, ruleColors, ruleFields } from "../result-style.mjs";
+import { ModelSession } from "../model.mjs";
 
 const memory = () => {
   const m = new Map();
@@ -59,4 +61,59 @@ test("every object's value at every period, from the network example's run", asy
   // The last period's flows are the reader's own.
   const last = Array.from(r.slices[0].values.slice((periods - 1) * r.ids.link.length));
   assert.ok(last.some((v) => v !== 0), "flows at the end");
+});
+
+test("categorized and rule-based by an attribute: the desktop's palette, every value its color, the first rule that holds (V4c)", () => {
+  const style = new ResultStyle({ storage: memory() });
+  // The desktop's sampling palette: hue steps of 0.137 at saturation 0.55, value 0.85.
+  assert.equal(categoryColor(0), "#d96262");
+  assert.notEqual(categoryColor(1), categoryColor(0));
+  const tags = ["Trunk", "", "Lateral", "Trunk", null, 3];
+  const cats = sampleCategories(tags);
+  assert.deepEqual(cats.map((c) => [c.value, c.label]), [["Trunk", "Trunk"], ["", "(empty)"], ["Lateral", "Lateral"], ["3", "3"]], "unique values in the objects' order; a missing value is the empty category");
+  assert.deepEqual(sampleCategories(["Trunk", "New"], cats).map((c) => [c.value, c.color]), [["New", categoryColor(4)]], "sampling again adds the new values with the next colors");
+  style.set("conduits", { mode: "categorized", field: "tag", categories: [...cats.slice(0, 2), { value: "x", label: "x", color: "#ZZZ" }] });
+  const st = style.of("conduits");
+  assert.equal(st.categories[2].color, "#888888", "a color that is not one is replaced");
+  assert.deepEqual(categorize(st, tags), [cats[0].color, cats[1].color, null, cats[0].color, cats[1].color, null], "the empty category matches a missing value; another value keeps the symbol");
+  assert.deepEqual(categorize({ ...st, other: "#123456" }, ["Lateral"]), ["#123456"], "or takes All other values");
+  // Rules: the first that holds; a rule that cannot be read holds for none and says why.
+  const rules = { rules: [{ expr: "max_depth > 3", label: "Deep", color: "#ff0000" }, { expr: "tag = 'Trunk' AND", label: "Broken", color: "#00ff00" }, { expr: "tag LIKE 'T%'", label: "Trunks", color: "#0000ff" }], other: "" };
+  const objects = [{ max_depth: 4, tag: "Trunk" }, { max_depth: 1, tag: "Trunk" }, { max_depth: 1, tag: "Lateral" }];
+  const r = ruleColors(rules, 3, (i, name) => objects[i][name]);
+  assert.deepEqual(r.colors, ["#ff0000", "#0000ff", null]);
+  assert.match(r.errors[1], /ends too soon/);
+  assert.deepEqual(r.errors.filter(Boolean).length, 1);
+  assert.deepEqual(ruleFields(rules), ["max_depth", "tag"]);
+  // Remembered with the rest of the style.
+  style.set("junctions", { mode: "rules", rules: rules.rules.slice(0, 1), other: "#00AA00" });
+  assert.deepEqual(new ResultStyle({ storage: style.storage }).of("junctions").rules, [{ expr: "max_depth > 3", label: "Deep", color: "#ff0000" }]);
+  assert.equal(style.of("junctions").other, "#00aa00");
+  assert.deepEqual(style.attributed.sort(), ["conduits", "junctions"]);
+  assert.deepEqual(style.themed, [], "neither reads results");
+});
+
+test("a model's attributes: catalog fields by their path, cross-sections, user flags; values in the objects' order (V4c)", async () => {
+  const text = await readFile(new URL("./fixtures/example1.inp", import.meta.url));
+  const s = new ModelSession(await create());
+  s.open({ name: "e.inp", entry: "e.inp", inputs: { "e.inp": new Uint8Array(text) }, anchor: null, split: false });
+  const names = (leaf) => s.attributeFields(leaf).map((f) => f.name);
+  assert.ok(names("conduits").includes("length") && names("conduits").includes("shape") && names("conduits").includes("geom1"));
+  assert.ok(!names("conduits").includes("flow") && !names("conduits").includes("pump_curve"), "no run state, no other kind's fields");
+  assert.ok(names("outfalls").includes("outfall_type") && !names("junctions").includes("outfall_type"));
+  assert.ok(names("subcatchments").includes("infiltration_model") && !names("subcatchments").includes("rainfall"));
+  const fields = s.attributeFields("conduits");
+  assert.equal(fields.findIndex((f) => f.type === "number") > fields.findLastIndex((f) => f.type === "text"), true, "text first");
+  assert.deepEqual(fields.find((f) => f.name === "length"), { name: "length", path: "link.length", label: "Length", type: "number", unit: "ft" });
+  assert.deepEqual(s.attributeValues("conduits", "tag", ["C1", "C2"]), ["Swale", "Gutter"]);
+  assert.deepEqual(s.attributeValues("conduits", "shape", ["C1"]), ["TRAPEZOIDAL"]);
+  assert.deepEqual(s.attributeValues("conduits", "geom1", ["C1"]), [3]);
+  assert.deepEqual(s.attributeValues("outfalls", "outfall_type", ["O1"]), ["FREE"], "an enumeration by its name");
+  assert.deepEqual(s.attributeValues("outfalls", "outfall_flap_gate", ["O1"]), ["NO"]);
+  assert.deepEqual(s.attributeValues("junctions", "max_depth", ["J1", "nope"]), [3, null], "an object the model does not have");
+  assert.throws(() => s.attributeValues("junctions", "nope", ["J1"]), /No attribute nope for junctions/);
+  // A user flag is an attribute too (the engine keeps flag names in upper case).
+  s.setUserFlags([{ name: "zone", type: "STRING", description: "" }], [["LINK", "C1", "zone", "north"]]);
+  assert.deepEqual(s.attributeFields("conduits").find((f) => f.name === "ZONE"), { name: "ZONE", label: "ZONE (user flag)", type: "text", unit: "", flag: true });
+  assert.deepEqual(s.attributeValues("conduits", "ZONE", ["C1", "C2"]), ["north", null]);
 });

@@ -1,6 +1,6 @@
 // Engine-as-model: one solver kept in the OPENED state so edits go through the engine API
 // (catalog field paths) and the INP deck becomes a derived artifact written by the engine.
-import { Solver, FIELDS, catalog, NodeType, LinkType, TableType, PatternType, XSectShape, FlowUnits, ConcentrationUnits, LidType, LidExtraField, InletType, GrateType, ThroatType, OutfallType, DividerType, OrificeType, WeirType, OutletRatingType, GageRainType, WeirView, InfilModel, InletPlacement, UserFlagType } from "./vendor/engine/index.js";
+import { Solver, FIELDS, catalog, NodeType, LinkType, TableType, PatternType, XSectShape, FlowUnits, ConcentrationUnits, LidType, LidExtraField, InletType, GrateType, ThroatType, OutfallType, DividerType, OrificeType, WeirType, OutletRatingType, GageRainType, WeirView, InfilModel, InletPlacement, UserFlagType, StorageShape } from "./vendor/engine/index.js";
 import { localPath } from "./simulation.mjs";
 import { parseLabels, labelsText } from "./labels.mjs";
 import { propertyGroups, applyGroup, replacedRows } from "./properties.mjs";
@@ -276,6 +276,23 @@ function fileSeries(fs, entry) {
   return new Map(rows.filter((r) => r[1]?.toUpperCase() === "FILE").map((r) => [r[0].toUpperCase(), r.slice(2).join(" ").replace(/^"|"$/g, "")]));
 }
 /** Settable through the API but simulation state rather than deck parameters; not shown. */
+// The network kinds the map can color by a model attribute (V4c): each one's element and object type.
+const attributeLeaves = {
+  junctions: ["node", "JUNCTION"],
+  outfalls: ["node", "OUTFALL"],
+  storage: ["node", "STORAGE"],
+  dividers: ["node", "DIVIDER"],
+  conduits: ["link", "CONDUIT"],
+  pumps: ["link", "PUMP"],
+  orifices: ["link", "ORIFICE"],
+  weirs: ["link", "WEIR"],
+  outlets: ["link", "OUTLET"],
+  subcatchments: ["subcatchment", null],
+};
+// Fields that hold an index into another list, not a value to color by.
+const indexFields = new Set(["node.storage.curve", "node.outfall.route_to", "link.pump.curve"]);
+// The enumerations the engine gives as numbers, by the catalog's field type: an attribute shows the name.
+const enums = { OutfallType, StorageShape, OrificeType, WeirType, OutletRatingType, InfilModel };
 const runtimeState = new Set([
   "node.depth",
   "node.lateral_inflow",
@@ -881,6 +898,52 @@ export class ModelSession {
   /** The flag definitions: `{name, type: "BOOLEAN" | "INTEGER" | "REAL" | "STRING", description}`. */
   userFlags() {
     return this.solver.userflags.definitions().map((d) => ({ name: d.name, type: UserFlagType[d.type], description: d.description }));
+  }
+  /**
+   * What a network kind's objects can be colored by (V4c, the desktop's model attributes): the
+   * catalog's settable fields of the kind (not run state, not indices), named by the field's path after
+   * the element (invert_elev, outfall_type, infiltration_model); a conduit's, orifice's or weir's
+   * cross-section shape and height (geom1); the user flags. Text first, as the desktop lists them.
+   * Returns `[{name, label, type: "number" | "text", unit}]`.
+   */
+  attributeFields(leaf) {
+    const [element, type] = attributeLeaves[leaf] || [];
+    if (!element) throw new Error("No attributes for " + leaf + ".");
+    const unit = (u) => (u ? catalog.unitLabel(u, this.unitSystem, this.flowUnits) || "" : "");
+    const out = [];
+    for (const [path, spec] of Object.entries(FIELDS)) {
+      if (!spec.set || spec.element !== element || runtimeState.has(path) || path === "subcatchment.rainfall" || indexFields.has(path) || path.includes(".stats.")) continue;
+      const sub = Object.keys(subviews).find((prefix) => path.startsWith(prefix));
+      if (sub && subviews[sub] !== type) continue;
+      const name = path.slice(element.length + 1).replaceAll(".", "_");
+      out.push({ name, path, label: name[0].toUpperCase() + name.slice(1).replaceAll("_", " "), type: spec.type === "float" || spec.type === "int" ? "number" : "text", unit: unit(spec.units) });
+    }
+    if (["CONDUIT", "ORIFICE", "WEIR"].includes(type))
+      out.push({ name: "shape", label: "Cross-section shape", type: "text", unit: "" }, { name: "geom1", label: "Cross-section height", type: "number", unit: unit("length") });
+    for (const f of this.userFlags()) out.push({ name: f.name, label: f.name + " (user flag)", type: f.type === "INTEGER" || f.type === "REAL" ? "number" : "text", unit: "", flag: true });
+    return out.sort((a, b) => (a.type === b.type ? 0 : a.type === "text" ? -1 : 1));
+  }
+  /** The objects' values of an attribute (`ids` in their order): numbers, text, or null for none. */
+  attributeValues(leaf, name, ids) {
+    const field = this.attributeFields(leaf).find((f) => f.name === name);
+    if (!field) throw new Error("No attribute " + name + " for " + leaf + ".");
+    const s = this.solver,
+      kind = attributeLeaves[leaf][0].toUpperCase(),
+      spec = field.path && FIELDS[field.path];
+    return ids.map((id) => {
+      try {
+        let v;
+        if (field.flag) v = s.userflags.getValue(kind, id, name);
+        else if (!field.path) v = name === "shape" ? XSectShape[s.links.get(id).xsect.shape] : s.links.get(id).xsect.asTuple()[1];
+        else v = s.fields.get(field.path, id);
+        if (v === null || v === undefined) return null;
+        if (field.type === "number") return Number.isFinite(Number(v)) ? Number(v) : null;
+        if (typeof v === "boolean") return v ? "YES" : "NO";
+        return spec && spec.type !== "str" && typeof v === "number" && enums[spec.type] ? (enums[spec.type][v] ?? String(v)) : String(v);
+      } catch {
+        return null;
+      }
+    });
   }
   /** Every value some flags hold, as `[objType, objName, flag, value]` (what undo puts back). */
   userFlagValues(names) {

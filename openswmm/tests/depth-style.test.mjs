@@ -60,6 +60,19 @@ test("class breaks: equal, quantile, natural breaks, manual", () => {
   assert.equal(j.length, 4);
   assert.ok(j[1] >= 0.129 && j[1] < 0.5 && j[2] >= 0.529 && j[2] < 0.9, "gaps: " + j);
   assert.deepEqual(classBreaks([], "manual", 5, 0, 1, [0.5, 0.2, 7, -1]), [0, 0.2, 0.5, 1], "kept inside the range, sorted");
+
+  // V4c, the desktop's formulas: one standard deviation a class about the mean (population σ).
+  const sym = [1, 2, 3, 4, 5]; // mean 3, σ √2
+  const close = (got, want) => assert.ok(got.length === want.length && got.every((g, i) => Math.abs(g - want[i]) < 1e-12), got + " vs " + want);
+  close(classBreaks(sym, "stddev", 4, 0, 6), [0, 3 - Math.SQRT2, 3, 3 + Math.SQRT2, 6]);
+  close(classBreaks(sym, "stddev", 3, 0, 6), [0, 3 - Math.SQRT2 / 2, 3 + Math.SQRT2 / 2, 6]);
+  close(classBreaks(sym, "stddev", 6, 1, 5), [1, 3 - Math.SQRT2, 3, 3 + Math.SQRT2, 5], "breaks beyond the range are left out");
+  close(classBreaks([2, 2, 2], "stddev", 2, 0, 4), [0, 2, 4], "no spread: equal intervals");
+  // Logarithmic: equal steps of log10; equal intervals unless the range is positive.
+  close(classBreaks([], "log", 3, 1, 1000), [1, 10, 100, 1000]);
+  close(classBreaks([], "log", 2, 0, 4), [0, 2, 4]);
+  // Exponential: each class twice the last.
+  close(classBreaks([], "exp", 3, 0, 7), [0, 1, 3, 7]);
 });
 
 test("contour levels by count or by interval from a base", () => {

@@ -18,7 +18,7 @@ export const ramps = {
   plasma: ["#0d0887", "#46039f", "#7201a8", "#9c179e", "#bd3786", "#d8576b", "#ed7953", "#fb9f3a", "#fdca26", "#f0f921"],
 };
 export const rampNames = { blues: "Blues", viridis: "Viridis", cividis: "Cividis", magma: "Magma", inferno: "Inferno", plasma: "Plasma" };
-export const methodNames = { continuous: "Continuous", equal: "Equal interval", quantile: "Quantile", jenks: "Natural breaks", manual: "Manual" };
+export const methodNames = { continuous: "Continuous", equal: "Equal interval", quantile: "Quantile", jenks: "Natural breaks", stddev: "Standard deviation", log: "Logarithmic", exp: "Exponential", manual: "Manual" };
 
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 /** The ramp's color at f in [0, 1] (inverted when asked), as "rgb(r,g,b)". */
@@ -34,7 +34,11 @@ export function rampColor(name, f, invert = false) {
 
 /**
  * Class breaks `[b0, b1, …, bn]` (n classes) over [lo, hi]: equal intervals, quantiles or natural
- * breaks (Fisher–Jenks on a sample) of the wet values, or the manual list kept inside the range.
+ * breaks (Fisher–Jenks on a sample) of the wet values, or the manual list kept inside the range. As the
+ * desktop's (intervalbinner.cpp, V4c): standard deviation — inner breaks mean + σ(i − n/2), one σ per
+ * class (population σ of the values in range; an even n has a break at the mean); logarithmic —
+ * 10^(log lo + i(log hi − log lo)/n), equal intervals unless lo > 0; exponential — lo + (hi − lo)(2^i − 1)/(2^n − 1).
+ * Inner breaks outside (lo, hi) are left out, as every method's.
  */
 export function classBreaks(values, method, n, lo, hi, manual = []) {
   n = Math.max(2, Math.min(12, Math.round(n) || 5));
@@ -49,6 +53,14 @@ export function classBreaks(values, method, n, lo, hi, manual = []) {
     return [lo, ...[...new Set(inner)].filter((v) => v > lo && v < hi), hi];
   }
   if (method === "jenks" && wet.length > n) return [lo, ...jenksInner(sample(wet, 600), n).filter((v) => v > lo && v < hi), hi];
+  const inner = (f) => [lo, ...Array.from({ length: n - 1 }, (_, i) => f(i + 1)).filter((v) => v > lo && v < hi), hi];
+  if (method === "stddev" && wet.length > 1) {
+    const mean = wet.reduce((a, v) => a + v, 0) / wet.length,
+      sd = Math.sqrt(wet.reduce((a, v) => a + (v - mean) ** 2, 0) / wet.length);
+    if (sd > 0) return inner((i) => mean + sd * (i - n / 2));
+  }
+  if (method === "log" && lo > 0) return inner((i) => 10 ** (Math.log10(lo) + (i * (Math.log10(hi) - Math.log10(lo))) / n));
+  if (method === "exp") return inner((i) => lo + ((hi - lo) * (2 ** i - 1)) / (2 ** n - 1));
   return Array.from({ length: n + 1 }, (_, i) => lo + ((hi - lo) * i) / n);
 }
 function sample(sorted, max) {
@@ -259,7 +271,7 @@ export function chainSegments(segs) {
 /** The default style (owner 2026-11-25: filled contours, water no deeper than 0.05 m hidden). */
 export const depthStyleDefaults = {
   display: "bands", // "cells" (flat cell colors) or "bands" (filled contours)
-  method: "continuous", // continuous, equal, quantile, jenks, manual
+  method: "continuous", // continuous, equal, quantile, jenks, stddev, log, exp, manual
   classes: 6,
   manual: [],
   ramp: "blues",

@@ -1886,6 +1886,63 @@ dialog:has(.inflows-editor) {
   font-weight: 600;
   color: var(--ink-mute);
 }
+/* V4c: the categories and rules of a kind's "Color by": a category on one line (color, value, label, ✕);
+   a rule on two (color and expression; label, ↑, ↓, ✕), its note under them. */
+.renderer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}
+.renderer-rows {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0;
+}
+.renderer-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.renderer-rule {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 4px 6px;
+}
+.renderer-rule .renderer-expr {
+  grid-column: 2 / -1;
+}
+.renderer-rule .renderer-label {
+  grid-column: 2;
+}
+.renderer-rule .hint {
+  grid-column: 2 / -1;
+  margin: 0;
+}
+.renderer-rule .hint:empty {
+  display: none;
+}
+.renderer-row input,
+.renderer-rule input[type="text"] {
+  min-width: 0;
+}
+.renderer-btn {
+  min-width: 28px;
+  padding: 2px 6px;
+}
+.renderer-row input[type="color"],
+.renderer-rule input[type="color"],
+.quality-part .check input[type="color"] {
+  flex: none;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: none;
+}
 .quality-editor .record-table caption {
   text-align: left;
   font-size: 12px;

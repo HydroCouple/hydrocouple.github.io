@@ -243,7 +243,7 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
       const v = (x) => String(+x.toPrecision(3));
       box.replaceChildren(
         legend.error
-          ? el("p", { className: "hint", textContent: "Results not read: " + legend.error })
+          ? el("p", { className: "hint", textContent: (legend.what || "Results") + " not read: " + legend.error })
           : el(
               "ul",
               { className: "result-classes", ariaLabel: layers.label(leaf) + " " + legend.title + " classes" },
@@ -251,7 +251,7 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
               ...legend.classes.map((k) => {
                 const sw = el("span", { className: "sw" });
                 sw.style.background = k.color;
-                return el("li", {}, sw, el("span", { textContent: v(k.from) + " – " + v(k.to) }));
+                return el("li", {}, sw, el("span", { textContent: k.label ?? v(k.from) + " – " + v(k.to) })); // a category or rule by its label (V4c)
               }),
             ),
       );

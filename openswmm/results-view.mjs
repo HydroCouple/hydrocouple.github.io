@@ -85,8 +85,15 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   const tReads = latest(),
     sReads = latest(),
     pReads = latest();
-  const busy = (text) => (status.textContent = text);
-  const fail = (e) => (status.textContent = "Not read: " + (e.message || String(e)));
+  // Each tab has its own status; the line shows the shown tab's (a late read on one tab never overwrites another's).
+  const said = { table: "", statistics: "", scatter: "" };
+  let shownTab = "table";
+  const say = (tab, text) => {
+    said[tab] = text;
+    if (tab === shownTab) status.textContent = text;
+  };
+  const busyOf = (tab) => (text) => say(tab, text),
+    failOf = (tab) => (e) => say(tab, "Not read: " + (e.message || String(e)));
 
   /** A table with its first rows and columns shown, Export (CSV, TSV) and Copy of all of it. */
   function tableBox(name) {
@@ -119,6 +126,8 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   }
 
   // ---- Table: by object (one variable: a row per object, a column per time) or by variable.
+  const tBusy = busyOf("table"),
+    tFail = failOf("table");
   const tMode = select("Table layout", [
     ["object", "By object (one variable)"],
     ["variable", "By variable (one object)"],
@@ -167,13 +176,13 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   /** A 2D kind's table: the selected cells or the regions, by object or by variable (V5c). */
   async function readSurfaceTable(kind, only) {
     const rows = await surfaceRows(kind);
-    if (!rows.length) return busy("No 2D cells are selected: select cells on the map (Edit object shows surface cells), then open Results.");
+    if (!rows.length) return tBusy("No 2D cells are selected: select cells on the map (Edit object shows surface cells), then open Results.");
     const mass = tMass(),
       vars = await surfaceVariables(),
       name = (v) => (mass ? massLabel(v) : surfaceLabel(v)),
       request = (variable, list) => (kind === "cell" ? { type: "cells", variable, cells: list.map((r) => r.cells[0]) } : { type: "regions", variable, regions: list.map((r) => r.cells), aggregate: tAggregate.value }),
       how = kind === "region" && !mass ? " · " + aggregates.find(([a]) => a === tAggregate.value)[1] : "";
-    busy("Reading…");
+    tBusy("Reading…");
     if (tMode.value === "object") {
       const r = await only(readSurface([{ key: "t", ...request(tVariable.value, rows) }])),
         s = r.results[0];
@@ -186,7 +195,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       tTable.show(tableByVariable({ start: r.start, seconds: r.seconds }, columns));
     }
     const concentrations = vars.some(([v]) => v.startsWith("conc:"));
-    busy(
+    tBusy(
       kind !== "region"
         ? ""
         : mass
@@ -202,23 +211,23 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       await tableKinds();
       if (kind === "cell" || kind === "region") return await readSurfaceTable(kind, only);
       if (tMode.value === "object") {
-        busy("Reading…");
+        tBusy("Reading…");
         const r = await only(read([{ key: "t", kind, variable: tVariable.value }])),
           s = r.slices[0];
         if (s.error) throw new Error(s.error);
         tTable.show(tableByObject({ start: r.start, seconds: r.seconds, ids: r.ids[kind], values: s.values }, kindNames[kind] + " · " + label(kind, tVariable.value, r.flowUnits)));
       } else {
         const id = kind === "system" ? "" : (ids[kind] || []).find((x) => x.toUpperCase() === tObject.value.trim().toUpperCase());
-        if (kind !== "system" && !id) return busy("Name a " + kindNames[kind].toLowerCase() + " of the model.");
-        busy("Reading…");
+        if (kind !== "system" && !id) return tBusy("Name a " + kindNames[kind].toLowerCase() + " of the model.");
+        tBusy("Reading…");
         const vars = plotVariables[kind] || [],
           r = await only(readSeries(vars.map(([v]) => ({ key: v, kind, id, variable: v }))));
         const columns = r.series.filter((s) => !s.error).map((s) => [label(kind, s.key, r.flowUnits), s.values]);
         tTable.show(tableByVariable({ start: r.start, seconds: r.seconds }, columns));
       }
-      busy("");
+      tBusy("");
     } catch (e) {
-      if (e !== stale) fail(e);
+      if (e !== stale) tFail(e);
     }
   }
   tMode.onchange = tKind.onchange = tVariable.onchange = readTable;
@@ -226,6 +235,8 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   const tablePane = el("div", { className: "results-pane" }, el("div", { className: "results-controls" }, field("Layout", tMode), field("Kind", tKind), tVariableRow, tObjectRow, tRegionRow, tAggregateRow, tList), tTable.node);
 
   // ---- Statistics: the desktop dashboard's columns per network kind (V5d); per 2D region, the engine's statistics.
+  const sBusy = busyOf("statistics"),
+    sFail = failOf("statistics");
   // The report's summary tables (V5f): one kind each, those with rows; or a note why there are none.
   let report = [],
     reportNote = "The report's summary tables (times of maxima, outfall loads, flooding and surcharge, flow classes, pumps, LID performance) are saved with each run made in the workbench. Run the model to see them here.";
@@ -258,11 +269,11 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     drawHistogram();
     const only = sReads();
     try {
-      busy("Reading…");
+      sBusy("Reading…");
       const kind = sKind.value;
       if (kind === "report") {
         sColumn.replaceChildren();
-        return busy(reportNote);
+        return sBusy(reportNote);
       }
       if (kind.startsWith("report:")) {
         // The report's summary table as the engine computed it (V5f).
@@ -301,7 +312,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       sQuery.placeholder = kind === "region" ? "e.g. max depth > 0.1 and time of max depth < 2" : "e.g. " + numeric[0].label.toLowerCase() + " > 1";
       showStats();
     } catch (e) {
-      if (e !== stale) fail(e);
+      if (e !== stale) sFail(e);
     }
   }
   function showStats() {
@@ -313,7 +324,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
         stats.columns.filter((c) => !c.text).map((c) => [c.key, c.label]),
       );
     } catch (e) {
-      return busy(e.message);
+      return sBusy(e.message);
     }
     // The desktop's rounding; a report time in days as "d hh:mm"; a text column as it is.
     const rows = stats.rows.filter(test),
@@ -323,7 +334,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       tips: ["", ...stats.columns.map((c) => c.tip || "")],
       rows: rows.map((r) => [r.id, ...stats.columns.map((c) => shown(c, r[c.key]))]),
     });
-    busy(rows.length + " of " + stats.rows.length + " " + (stats.head ? "rows" : names[stats.kind].toLowerCase() + "s") + " · " + stats.title + ".");
+    sBusy(rows.length + " of " + stats.rows.length + " " + (stats.head ? "rows" : names[stats.kind].toLowerCase() + "s") + " · " + stats.title + ".");
     drawHistogram(rows);
   }
   function drawHistogram(rows = []) {
@@ -371,6 +382,8 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   );
 
   // ---- Scatter: two series against each other over the report times (the 1-v-1 plot).
+  const pBusy = busyOf("scatter"),
+    pFail = failOf("scatter");
   const axis = (name) => {
     const kind = select(name + " kind", [...networkKinds, ...(surface ? [["cell", "2D cell"]] : [])]),
       id = el("input", { type: "text", ariaLabel: name + " object", placeholder: "an ID" }),
@@ -388,7 +401,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       try {
         await refresh();
       } catch (e) {
-        return fail(e);
+        return pFail(e);
       }
       readScatter();
     };
@@ -413,7 +426,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     const only = pReads();
     if (!x.id || !y.id) return (fitText.textContent = "Name an object of the model (or a cell number) for X and for Y.");
     try {
-      busy("Reading…");
+      pBusy("Reading…");
       // Network series from the binary output, 2D cells from the 2D results file; paired at the report times they share.
       const got = {},
         net = [x, y].filter((a) => a.kind !== "cell"),
@@ -436,9 +449,9 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
       }
       const pair = pairByTime(got.x, got.y);
       drawScatter({ ...pair, xl: got.x.label, yl: got.y.label });
-      busy("");
+      pBusy("");
     } catch (e) {
-      if (e !== stale) fail(e);
+      if (e !== stale) pFail(e);
     }
   }
   function drawScatter(d) {
@@ -513,6 +526,8 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     b.onclick = () => {
       for (const t of tabs.children) t.setAttribute("aria-selected", String(t === b));
       for (const [k, p] of Object.entries(panes)) p.hidden = k !== key;
+      shownTab = key;
+      status.textContent = said[key];
       if (!started.has(key)) {
         started.add(key);
         if (key === "statistics") readStats();

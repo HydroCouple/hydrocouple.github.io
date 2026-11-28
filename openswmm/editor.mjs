@@ -85,8 +85,9 @@ export class Editor {
    * @param {{length: (points: number[][]) => number}} o.measure a polyline's length on the map in the
    *   model's units (a moved node's or reshaped link's conduits take it, as with the desktop's auto-length)
    */
-  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, measure, selected, select }) {
+  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select }) {
     this.onApply = onApply;
+    this.onModel = onModel; // the session's model was opened or edited (V4c: the map rereads its attributes)
     this.selected = selected; // the map's selection: "Convert to" acts on its objects of the shown kind
     this.select = select; // make items the selection (a cell card's "Select the cells tagged …")
     this.measure = measure;
@@ -175,6 +176,7 @@ export class Editor {
       if (token !== this.token) return;
       this.summary = summary;
       this.loading = false;
+      this.onModel?.();
       const waiting = this.waiting;
       this.waiting = null;
       if (waiting) this.reveal(waiting);
@@ -1072,6 +1074,7 @@ export class Editor {
     return wrap;
   }
   note(message) {
+    if (!this.loading) this.onModel?.(); // after every edit and undo
     const n = this.edits.length;
     $("editnote").textContent =
       message ??
