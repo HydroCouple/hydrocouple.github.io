@@ -1739,6 +1739,8 @@ function attributeNames(leaf) {
 /** Read the attribute values the attribute-colored kinds need from the editing session; a closed session is retried when it reopens. */
 async function readAttributes() {
   const token = ++attrToken;
+  // No kind colored by an attribute: nothing to read or redraw (a result theme redraws on its own).
+  if (!resultStyle.attributed.length) return;
   applyThemes();
   const wanted = resultStyle.attributed.flatMap((leaf) => attributeNames(leaf).filter((name) => !attrData.has(leaf + "|" + name)).map((name) => [leaf, name]));
   if (!wanted.length) return;

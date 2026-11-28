@@ -2,7 +2,8 @@
  * Groups of one mesh edge's card (interaction phase E3d-6), as the desktop's edge properties: the
  * edge (cell, local edge, exterior, length; read only), its boundary condition (the desktop's seven
  * types, an exterior edge's), its conveyance (any edge), the inflow quality through it and a
- * groundwater boundary on it. An edge is named "cell:edge", both 0-based as the deck's rows.
+ * groundwater boundary on it (E3d-8: with its species rows, [GW_BOUNDARY_QUALITY]). An edge is named
+ * "cell:edge", both 0-based as the deck's rows.
  *
  * The engine keeps boundary and conveyance rows apart until `prepareForEdit` drains them into its
  * arrays (its getters refuse and its setters are lost before), so the first edge read or edit drains
@@ -50,6 +51,16 @@ function drain(session) {
   session.solver.surface2d.prepareForEdit();
   session.drained = true;
 }
+/** A table's index by its name, and a time series' points ([[t, v], …]). */
+const tableIndex = (session, id) => {
+  const t = session.solver.tables;
+  for (let i = 0; i < t.length; i++) if (same(t.getId(i), id)) return i;
+  return -1;
+};
+const tablePoints = (session, id) => {
+  const i = tableIndex(session, id);
+  return i < 0 ? [] : session.solver.tables.get(i).points || [];
+};
 const tables = (session, type) => {
   const t = session.solver.tables;
   return Array.from({ length: t.length }, (_, i) => i)
@@ -77,6 +88,22 @@ function boundaryOf(session, e) {
   };
 }
 const gwOf = (session, e) => session.solver.surface2d.groundwater.authoredBoundaries.map((b, i) => ({ ...b, i })).find((b) => b.cell === e.cell && b.edge === e.edge);
+/**
+ * The species the aquifer carries (E3d-8), by the groundwater transport options: pollutants
+ * (TRANSPORT_POLLUTANTS), reaction species (TRANSPORT_MSX), water age and temperature when the model
+ * tracks them (TRANSPORT_AGE, TRANSPORT_TEMPERATURE); each with the flux a boundary may give it (a mass
+ * flux for a pollutant, a heat flux for temperature, none for water age or a reaction species).
+ */
+function gwSpecies(session) {
+  const o = session.solver.surface2d.groundwater.transport.options,
+    on = (k) => !/^NO$/i.test(String(o.get(k) ?? "YES"));
+  const pollutants = new Set(session.pollutantIds().map((p) => p.toUpperCase()));
+  return surfaceSpecies(session)
+    .filter(([sp]) => (sp === "__WATER_AGE__" ? on("TRANSPORT_AGE") : sp === "__TEMPERATURE__" ? on("TRANSPORT_TEMPERATURE") : pollutants.has(sp.toUpperCase()) ? on("TRANSPORT_POLLUTANTS") : on("TRANSPORT_MSX")))
+    .map(([sp, label]) => ({ sp, label, flux: sp === "__TEMPERATURE__" ? "HEATFLUX" : pollutants.has(sp.toUpperCase()) ? "MASSFLUX" : null }));
+}
+/** The edge's [GW_BOUNDARY_QUALITY] rows, with their index. */
+const gwQualityOf = (session, e) => session.solver.surface2d.groundwater.transport.boundaries.map((r, i) => ({ ...r, i })).filter((r) => r.cell === e.cell && r.edge === e.edge);
 const gwShown = (session, e) => e.exterior && (session.solver.surface2d.groundwater.rows.length > 0 || !!gwOf(session, e));
 
 /** The groups of edge `key`. */
@@ -135,16 +162,39 @@ export function edgeGroups(session, key) {
     });
   }
   if (gwShown(session, e)) {
-    const g = gwOf(session, e);
+    const g = gwOf(session, e),
+      seriesChoices = [["", "Constant"], ...session.timeseriesIds().map((t) => [t, t])],
+      wet = { name: "kind", in: ["HEAD", "FLOW"] };
+    // E3d-8: each carried species' rows on this edge, as the desktop's Water + species rows.
+    const rows = gwQualityOf(session, e),
+      termOf = (sp, flux) => rows.find((r) => same(r.species, sp) && (flux ? r.kind === "MASSFLUX" || r.kind === "HEATFLUX" : r.kind === "CONC"));
+    const speciesFields = gwSpecies(session).flatMap(({ sp, label, flux }) => {
+      const c = termOf(sp, false),
+        f = flux && termOf(sp, true);
+      const what = sp === "__WATER_AGE__" ? "Water age (s)" : sp === "__TEMPERATURE__" ? "Temperature (°C)" : label + " concentration";
+      return [
+        { name: "c:" + sp, label: what, type: "number", value: c && !c.timeseries ? c.value : "", when: wet },
+        { name: "cs:" + sp, label: what + " series", type: "choice", value: c?.timeseries || "", choices: seriesChoices, when: wet },
+        ...(flux
+          ? [
+              { name: "f:" + sp, label: flux === "HEATFLUX" ? "Heat flux (W per m of edge)" : label + " mass flux (per s per m of edge)", type: "number", value: f && !f.timeseries ? f.value : "", when: wet },
+              { name: "fs:" + sp, label: (flux === "HEATFLUX" ? "Heat flux" : label + " mass flux") + " series", type: "choice", value: f?.timeseries || "", choices: seriesChoices, when: wet },
+            ]
+          : []),
+      ];
+    });
     groups.push({
       key: "groundwater",
       title: "Groundwater boundary",
       fields: [
         { name: "kind", label: "Aquifer boundary", type: "choice", value: g ? g.kind : "", choices: [["", "None (no flow)"], ["HEAD", "Head"], ["FLOW", "Flow"]] },
-        { name: "value", label: "Value", labels: { HEAD: "Water table (" + u("length") + ")", FLOW: "Flow (m³/s, positive inward)" }, type: "number", value: g ? g.value : "", when: { name: "kind", in: ["HEAD", "FLOW"] } },
-        { name: "series", label: "Time series", type: "choice", value: g ? g.series : "", choices: [["", "Constant"], ...session.timeseriesIds().map((t) => [t, t])], when: { name: "kind", in: ["HEAD", "FLOW"] } },
+        { name: "value", label: "Value", labels: { HEAD: "Water table (" + u("length") + ")", FLOW: "Flow (m³/s, positive inward)" }, type: "number", value: g ? g.value : "", when: wet },
+        { name: "series", label: "Time series", type: "choice", value: g ? g.series : "", choices: seriesChoices, when: wet },
+        ...speciesFields,
       ],
-      note: "The aquifer's boundary on this edge ([2D_AQUIFER_BOUNDARIES]); with a series the value is ignored.",
+      note:
+        "The aquifer's boundary on this edge ([2D_AQUIFER_BOUNDARIES]); with a series the value is ignored." +
+        (speciesFields.length ? " Water entering through it (a head, or a flow above 0 at any time) carries each species at the concentration given here ([GW_BOUNDARY_QUALITY]): the engine refuses an inflow without one. A flux adds that species or heat along the edge. With a series the number is ignored." : ""),
     });
   }
   return groups;
@@ -210,13 +260,45 @@ export function applyEdgeGroup(session, key, group, values) {
   } else if (group === "groundwater") {
     need(e.exterior, "Edge " + key + " is inside the mesh: aquifer boundaries are on the boundary's edges.");
     need(["", "HEAD", "FLOW"].includes(values.kind ?? ""), "Choose none, head or flow.");
-    const gw = sf.groundwater;
-    const series = blank(values.series) ? "" : session.timeseriesIds().find((x) => same(x, values.series));
+    const gw = sf.groundwater,
+      ids = session.timeseriesIds();
+    const seriesOf = (v) => (blank(v) ? "" : ids.find((x) => same(x, v)));
+    const series = seriesOf(values.series);
     need(series !== undefined, "No time series " + values.series + ".");
     const value = values.kind && !series ? num(values.value, values.kind === "HEAD" ? "the water table" : "the flow") : Number(values.value) || 0;
+    // The species rows (E3d-8), checked as the engine checks them when the run starts.
+    const species = gwSpecies(session),
+      terms = [];
+    if (values.kind)
+      for (const { sp, label, flux } of species) {
+        const name = sp === "__WATER_AGE__" ? "the water age" : sp === "__TEMPERATURE__" ? "the temperature" : label + "'s concentration";
+        for (const [k, kind] of [["c", "CONC"], ...(flux ? [["f", flux]] : [])]) {
+          if (!(k + ":" + sp in values) && !(k + "s:" + sp in values)) continue;
+          const ts = seriesOf(values[k + "s:" + sp]);
+          need(ts !== undefined, "No time series " + values[k + "s:" + sp] + ".");
+          const v = values[k + ":" + sp];
+          if (!ts && blank(v)) continue;
+          const x = ts ? 0 : num(v, kind === "CONC" ? name : label + "'s flux");
+          if (kind === "CONC") {
+            need(sp === "__TEMPERATURE__" || x >= 0, name[0].toUpperCase() + name.slice(1) + " cannot be negative.");
+            if (ts && sp !== "__TEMPERATURE__") need(!tablePoints(session, ts).some((p) => p[1] < 0), "The series " + ts + " has a negative value: " + name + " cannot be negative.");
+          }
+          terms.push({ species: sp, kind, value: x, timeseries: ts || "" });
+        }
+      }
+    // Water that can enter (a head, a flow above 0, or a flow series above 0 at some time) carries every species.
+    const flowSeriesPositive = series && values.kind === "FLOW" && tablePoints(session, series).some((p) => p[1] > 0);
+    const inflow = values.kind === "HEAD" || (values.kind === "FLOW" && (series ? flowSeriesPositive : value > 0));
+    if (inflow)
+      for (const { sp, label } of species)
+        need(terms.some((t) => t.kind === "CONC" && same(t.species, sp)), "Water can enter through this edge: give " + (sp === "__WATER_AGE__" ? "the water age" : sp === "__TEMPERATURE__" ? "the temperature" : label + "'s concentration") + " (the engine refuses an inflow without it).");
     const old = gwOf(session, e);
     if (old) gw.removeAuthoredBoundary(old.i);
     if (values.kind) gw.setAuthoredBoundary(...at, values.kind, value, series);
+    // The edge's rows for the carried species are replaced (none without a boundary); others stay.
+    const tr = gw.transport;
+    for (const r of gwQualityOf(session, e).reverse()) if (!values.kind || species.some((x) => same(x.sp, r.species))) tr.removeBoundary(r.i);
+    for (const t of terms) tr.setBoundary({ cell: e.cell, edge: e.edge, ...t });
   } else throw new Error("No group " + group + " for a mesh edge.");
   return edgeGroups(session, key).find((g) => g.key === group);
 }

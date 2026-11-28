@@ -2,6 +2,7 @@
 // a boundary path; an edge's boundary condition (the desktop's seven types), conveyance, inflow quality
 // and groundwater boundary — checked (the engine takes unknown series, curves and species, and refuses
 // with bare codes), written, reopened, undo; copying an edge's group to others; Bellinge's 66 rows.
+// E3d-8: the groundwater boundary's species rows ([GW_BOUNDARY_QUALITY]) by the engine's run-start rules.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
@@ -92,18 +93,48 @@ test("conveyance (any edge), inflow quality and a groundwater boundary: checked,
   assert.equal(group(s, "0:2", "groundwater"), undefined, "no aquifer, no groundwater boundary");
   s.setScopedRows("aquifer", [{ scope: "GLOBAL", target: "", values: { ks: 0.5, zs: 3, thetaS: 0.4, thetaR: 0.05, alpha: 2, hg0: "", cLoss: "", soil: "", closure: "" } }]);
   assert.throws(() => set(s, "0:2", "groundwater", { kind: "HEAD", series: "NOPE" }), /No time series NOPE/);
-  set(s, "0:2", "groundwater", { kind: "HEAD", value: 99.5 });
+  // A head lets water in: the engine refuses the run without the TSS it carries (E3d-8).
+  assert.throws(() => set(s, "0:2", "groundwater", { kind: "HEAD", value: 99.5 }), /Water can enter through this edge: give TSS's concentration/);
+  set(s, "0:2", "groundwater", { kind: "HEAD", value: 99.5, "c:TSS": 2 });
   const out = decoder.decode(s.writeAll()["m.inp"]);
   assert.ok(lines(out, "[2D_EDGE_CONVEYANCE]").includes("1 4 0.5"), lines(out, "[2D_EDGE_CONVEYANCE]").join(" | "));
   assert.deepEqual(lines(out, "[2D_BOUNDARY_QUALITY]"), ["0 2 TSS 3"]);
   assert.deepEqual(lines(out, "[2D_AQUIFER_BOUNDARIES]"), ["CELL 1 EDGE 2 HEAD CONST 99.5"]);
+  assert.deepEqual(lines(out, "[GW_BOUNDARY_QUALITY]"), ["1 2 TSS CONC 2"]);
   const t = await open(out);
-  assert.deepEqual([groupValues(group(t, "0:0", "conveyance")).psi, groupValues(group(t, "0:2", "quality"))["q:TSS"], groupValues(group(t, "0:2", "groundwater")).kind], [0.5, 3, "HEAD"]);
+  assert.deepEqual([groupValues(group(t, "0:0", "conveyance")).psi, groupValues(group(t, "0:2", "quality"))["q:TSS"], groupValues(group(t, "0:2", "groundwater")).kind, groupValues(group(t, "0:2", "groundwater"))["c:TSS"]], [0.5, 3, "HEAD", 2]);
   set(s, "0:0", "conveyance", { psi: "" }); // undo-like: back to fully open
   set(s, "0:2", "quality", { "q:TSS": "" });
   set(s, "0:2", "groundwater", { kind: "" });
   const back = decoder.decode(s.writeAll()["m.inp"]);
-  assert.deepEqual([lines(back, "[2D_EDGE_CONVEYANCE]").includes("1 4 0.5"), lines(back, "[2D_BOUNDARY_QUALITY]"), lines(back, "[2D_AQUIFER_BOUNDARIES]")], [false, [], []]);
+  assert.deepEqual([lines(back, "[2D_EDGE_CONVEYANCE]").includes("1 4 0.5"), lines(back, "[2D_BOUNDARY_QUALITY]"), lines(back, "[2D_AQUIFER_BOUNDARIES]"), lines(back, "[GW_BOUNDARY_QUALITY]")], [false, [], [], []], "no boundary, no species rows");
+});
+
+test("a groundwater boundary's species rows: the engine's run-start rules, fluxes, outflow, series, transport off (E3d-8)", async () => {
+  const s = await open(await coupled());
+  s.setScopedRows("aquifer", [{ scope: "GLOBAL", target: "", values: { ks: 0.5, zs: 3, thetaS: 0.4, thetaR: 0.05, alpha: 2, hg0: "", cLoss: "", soil: "", closure: "" } }]);
+  assert.deepEqual(group(s, "0:2", "groundwater").fields.map((f) => f.name), ["kind", "value", "series", "c:TSS", "cs:TSS", "f:TSS", "fs:TSS"], "a pollutant: a concentration and a mass flux, each a number or a series");
+  // Water leaving only (a flow below 0) needs no concentration; a flux alone is taken.
+  set(s, "0:2", "groundwater", { kind: "FLOW", value: -0.1, "f:TSS": 0.5 });
+  assert.deepEqual(s.solver.surface2d.groundwater.transport.boundaries.map((r) => [r.cell, r.edge, r.species, r.kind, r.value]), [[0, 2, "TSS", "MASSFLUX", 0.5]]);
+  // A flow series that is above 0 at some time lets water in.
+  assert.throws(() => set(s, "0:2", "groundwater", { kind: "FLOW", series: "RAIN_TS", "f:TSS": "" }), /Water can enter through this edge/);
+  assert.throws(() => set(s, "0:2", "groundwater", { kind: "HEAD", value: 99, "c:TSS": -1 }), /TSS's concentration cannot be negative/);
+  assert.throws(() => set(s, "0:2", "groundwater", { kind: "HEAD", value: 99, "cs:TSS": "NOPE" }), /No time series NOPE/);
+  set(s, "0:2", "groundwater", { kind: "HEAD", value: 99, "c:TSS": "", "cs:TSS": "RAIN_TS", "f:TSS": "" });
+  assert.deepEqual(groupValues(group(s, "0:2", "groundwater")), { kind: "HEAD", value: 99, series: "", "c:TSS": "", "cs:TSS": "RAIN_TS", "f:TSS": "", "fs:TSS": "" }, "the rows replaced: a series concentration, no flux");
+  const out = decoder.decode(s.writeAll()["m.inp"]);
+  assert.deepEqual(lines(out, "[GW_BOUNDARY_QUALITY]"), ["1 2 TSS CONC RAIN_TS"]);
+  // Copied with the boundary to another edge.
+  const r = s.copyEdgeGroup("0:2", "groundwater", ["2:2"]);
+  assert.deepEqual(r.targets, ["2:2"]);
+  assert.equal(groupValues(group(s, "2:2", "groundwater"))["cs:TSS"], "RAIN_TS");
+  // The aquifer carrying no pollutants: no species rows, and a head needs none.
+  const t = await open(await coupled());
+  t.setScopedRows("aquifer", [{ scope: "GLOBAL", target: "", values: { ks: 0.5, zs: 3, thetaS: 0.4, thetaR: 0.05, alpha: 2, hg0: "", cLoss: "", soil: "", closure: "" } }]);
+  t.solver.surface2d.groundwater.transport.options.set("TRANSPORT_POLLUTANTS", "NO");
+  assert.deepEqual(group(t, "0:2", "groundwater").fields.map((f) => f.name), ["kind", "value", "series"]);
+  set(t, "0:2", "groundwater", { kind: "HEAD", value: 99 });
 });
 
 test("one edge's group copied to others (the boundary's only to boundary edges), then put back", async () => {
