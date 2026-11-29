@@ -8,8 +8,9 @@
  * so a redraw only interpolates the projected vertices; nothing is clipped again while panning.
  */
 
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 /** Color ramps, light to dark or as published (sRGB stops, interpolated). */
-export const ramps = {
+const published = {
   blues: ["#cde2fb", "#9ec5f4", "#6da7ec", "#3987e5", "#256abf", "#184f95", "#0d366b"],
   viridis: ["#440154", "#472d7b", "#3b528b", "#2c728e", "#21918c", "#28ae80", "#5ec962", "#addc30", "#fde725"],
   cividis: ["#00224e", "#123570", "#3b496c", "#575d6d", "#707173", "#8a8779", "#a69d75", "#c4b56c", "#e4cf5b", "#fee838"],
@@ -17,19 +18,54 @@ export const ramps = {
   inferno: ["#000004", "#1b0c41", "#4a0c6b", "#781c6d", "#a52c60", "#cf4446", "#ed6925", "#fb9b06", "#f7d13d", "#fcffa4"],
   plasma: ["#0d0887", "#46039f", "#7201a8", "#9c179e", "#bd3786", "#d8576b", "#ed7953", "#fb9f3a", "#fdca26", "#f0f921"],
 };
-export const rampNames = { blues: "Blues", viridis: "Viridis", cividis: "Cividis", magma: "Magma", inferno: "Inferno", plasma: "Plasma" };
+/**
+ * The desktop's other built-in ramps (V4d; colorramp.cpp RasterColorRamp, its stops as they are):
+ * `[position, "#rrggbb", alpha 0–255 (255 when left out)]`. Water Depth fades from a translucent
+ * near-white blue to an opaque navy.
+ */
+const desktop = {
+  "grayscale": [[0, "#000000"], [1, "#ffffff"]],
+  "turbo": [[0, "#30123b"], [0.25, "#4686fb"], [0.5, "#35f56e"], [0.75, "#fcc71f"], [1, "#7a0403"]],
+  "rdbu": [[0, "#67001f"], [0.25, "#d6604d"], [0.5, "#f7f7f7"], [0.75, "#4393c3"], [1, "#053061"]],
+  "rdylgn": [[0, "#a50026"], [0.25, "#fc8d59"], [0.5, "#ffffbf"], [0.75, "#91cf60"], [1, "#006837"]],
+  "spectral": [[0, "#9e0142"], [0.166, "#f46d43"], [0.333, "#fde08b"], [0.5, "#ffffbf"], [0.666, "#abdda4"], [0.833, "#3288bd"], [1, "#5e4fa2"]],
+  "brbg": [[0, "#543005"], [0.25, "#d8b365"], [0.5, "#f5f5f5"], [0.75, "#5ab4ac"], [1, "#003c30"]],
+  "legacy-swmm-5interval": [[0, "#0000ff"], [0.25, "#00ffff"], [0.5, "#00ff00"], [0.75, "#ffff00"], [1, "#ff0000"]],
+  "legacy-swmm-pollutant": [[0, "#fff5eb"], [0.25, "#fdd0a2"], [0.5, "#fd8d3c"], [0.75, "#d94801"], [1, "#7f2704"]],
+  "terrain": [[0, "#1a3d6b"], [0.2, "#2e8b57"], [0.5, "#c8d94e"], [0.75, "#c8a000"], [1, "#f0f0e8"]],
+  "plotly3": [[0, "#0d0887"], [0.143, "#5a03a5"], [0.286, "#9d179e"], [0.429, "#d43588"], [0.571, "#f86269"], [0.714, "#fc9943"], [0.857, "#f3d62c"], [1, "#f0f921"]],
+  "icefire": [[0, "#000004"], [0.111, "#21257a"], [0.222, "#2f4f9f"], [0.333, "#478aae"], [0.444, "#74c49e"], [0.555, "#f1f5d5"], [0.666, "#f7c55b"], [0.777, "#e76e32"], [0.888, "#a02215"], [1, "#280003"]],
+  "blackbody": [[0, "#000000"], [0.25, "#e61400"], [0.5, "#e68c14"], [0.75, "#ffe650"], [1, "#ffffff"]],
+  "electric": [[0, "#000000"], [0.25, "#1e286e"], [0.5, "#7850af"], [0.75, "#e6af23"], [1, "#fffadc"]],
+  "hot": [[0, "#000000"], [0.33, "#e60000"], [0.66, "#ffd200"], [1, "#ffffff"]],
+  "jet": [[0, "#000083"], [0.125, "#003caa"], [0.375, "#05ffff"], [0.625, "#ffff00"], [0.875, "#fa0000"], [1, "#800000"]],
+  "picnic": [[0, "#0000ff"], [0.1, "#3399ff"], [0.2, "#66ccff"], [0.3, "#b2e5ff"], [0.4, "#cce5ff"], [0.5, "#ffffff"], [0.6, "#ffccff"], [0.7, "#ff99ff"], [0.8, "#ff66cc"], [0.9, "#ff3399"], [1, "#ff0066"]],
+  "portland": [[0, "#0c3383"], [0.25, "#0a88ba"], [0.5, "#f2d338"], [0.75, "#f28f38"], [1, "#d91e1e"]],
+  "rainbow": [[0, "#96005a"], [0.13, "#0000c8"], [0.25, "#0019ff"], [0.38, "#0098ff"], [0.5, "#2cff96"], [0.63, "#97ff00"], [0.75, "#ffea00"], [0.88, "#ff6f00"], [1, "#ff0000"]],
+  "bluered": [[0, "#0000ff"], [1, "#ff0000"]],
+  "water-depth": [[0, "#f7fbff", 100], [0.25, "#c6dbef", 160], [0.5, "#6baed6", 210], [0.75, "#2171b5", 240], [1, "#08306b"]],
+};
+/** Every ramp as positioned stops `[[position, [r, g, b], alpha 0–1], …]`. */
+export const ramps = Object.fromEntries([
+  ...Object.entries(published).map(([k, list]) => [k, list.map((h, i) => [i / (list.length - 1), hex(h), 1])]),
+  ...Object.entries(desktop).map(([k, list]) => [k, list.map(([p, h, a = 255]) => [p, hex(h), a / 255])]),
+]);
+/** The ramps by name, in the desktop's catalog order after the workbench's Blues. */
+export const rampNames = { blues: "Blues", "grayscale": "Grayscale", "viridis": "Viridis", "plasma": "Plasma", "magma": "Magma", "inferno": "Inferno", "cividis": "Cividis", "turbo": "Turbo", "rdbu": "RdBu", "rdylgn": "RdYlGn", "spectral": "Spectral", "brbg": "BrBG", "legacy-swmm-5interval": "Legacy SWMM (5-interval)", "legacy-swmm-pollutant": "Legacy SWMM (pollutant)", "terrain": "Terrain", "plotly3": "Plotly3", "icefire": "IceFire", "blackbody": "Blackbody", "electric": "Electric", "hot": "Hot", "jet": "Jet", "picnic": "Picnic", "portland": "Portland", "rainbow": "Rainbow", "bluered": "Bluered", "water-depth": "Water Depth" };
 export const methodNames = { continuous: "Continuous", equal: "Equal interval", quantile: "Quantile", jenks: "Natural breaks", stddev: "Standard deviation", log: "Logarithmic", exp: "Exponential", manual: "Manual" };
 
-const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-/** The ramp's color at f in [0, 1] (inverted when asked), as "rgb(r,g,b)". */
+/** The ramp's color at f in [0, 1] (inverted when asked), as "rgb(r,g,b)" ("rgba(…)" where a stop is translucent). */
 export function rampColor(name, f, invert = false) {
   const stops = ramps[name] || ramps.blues;
-  const x = Math.min(1, Math.max(0, invert ? 1 - f : f)) * (stops.length - 1);
-  const i = Math.min(stops.length - 2, Math.floor(x)),
-    u = x - i;
-  const a = hex(stops[i]),
-    b = hex(stops[i + 1]);
-  return "rgb(" + a.map((v, k) => Math.round(v + u * (b[k] - v))).join(",") + ")";
+  const x = Math.min(1, Math.max(0, invert ? 1 - f : f));
+  let k = 0;
+  while (k < stops.length - 2 && x > stops[k + 1][0]) k++;
+  const [p0, a, alpha0] = stops[k],
+    [p1, b, alpha1] = stops[k + 1],
+    u = p1 > p0 ? (x - p0) / (p1 - p0) : 0;
+  const rgb = a.map((v, i) => Math.round(v + u * (b[i] - v))).join(","),
+    alpha = alpha0 + u * (alpha1 - alpha0);
+  return alpha < 1 ? "rgba(" + rgb + "," + +alpha.toFixed(3) + ")" : "rgb(" + rgb + ")";
 }
 
 /**

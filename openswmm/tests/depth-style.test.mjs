@@ -2,7 +2,7 @@
 // line geometry on mesh triangles, checked against areas and interpolated values.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classBreaks, contourLevels, triangles, vertexValues, contourBands, isolines, chainSegments, rampColor, DepthStyle, depthStyleDefaults } from "../depth-style.mjs";
+import { classBreaks, contourLevels, triangles, vertexValues, contourBands, isolines, chainSegments, rampColor, rampNames, DepthStyle, depthStyleDefaults } from "../depth-style.mjs";
 
 // A deterministic pseudo-random sequence.
 let seed = 12345;
@@ -137,4 +137,29 @@ test("contour segments chain into polylines: a ring around a peak closes, a ridg
   assert.equal(open.length, 1);
   assert.equal(open[0].length, 3);
   assert.notEqual(key(open[0][0]), key(open[0][2]), "open: different end edges");
+});
+
+test("the desktop's color ramps (V4d): its catalog and stops, translucent Water Depth, the workbench's own kept", () => {
+  assert.deepEqual(Object.values(rampNames), ["Blues", "Grayscale", "Viridis", "Plasma", "Magma", "Inferno", "Cividis", "Turbo", "RdBu", "RdYlGn", "Spectral", "BrBG", "Legacy SWMM (5-interval)", "Legacy SWMM (pollutant)", "Terrain", "Plotly3", "IceFire", "Blackbody", "Electric", "Hot", "Jet", "Picnic", "Portland", "Rainbow", "Bluered", "Water Depth"]);
+  // The desktop's stops (colorramp.cpp), at and between them.
+  assert.equal(rampColor("turbo", 0.5), "rgb(53,245,110)");
+  assert.equal(rampColor("rdbu", 0.5), "rgb(247,247,247)", "a diverging ramp's neutral middle");
+  assert.equal(rampColor("legacy-swmm-5interval", 0.25), "rgb(0,255,255)");
+  assert.equal(rampColor("terrain", 0.2), "rgb(46,139,87)", "an uneven stop");
+  assert.equal(rampColor("grayscale", 0.5), "rgb(128,128,128)");
+  assert.equal(rampColor("bluered", 0.25, true), rampColor("bluered", 0.75), "inverted");
+  // Water Depth: a translucent near-white blue to an opaque navy.
+  assert.equal(rampColor("water-depth", 0), "rgba(247,251,255,0.392)");
+  assert.equal(rampColor("water-depth", 0.125), "rgba(223,235,247,0.51)");
+  assert.equal(rampColor("water-depth", 1), "rgb(8,48,107)");
+  // The workbench's own ramps unchanged.
+  assert.equal(rampColor("blues", 0.5), "rgb(57,135,229)");
+  assert.equal(rampColor("viridis", 0), "rgb(68,1,84)");
+  assert.equal(rampColor("nope", 0.5), rampColor("blues", 0.5), "an unknown name falls back to Blues");
+  // A style takes any of them, and nothing else.
+  const style = new DepthStyle({ storage: null });
+  style.set({ ramp: "spectral" });
+  assert.equal(style.state.ramp, "spectral");
+  style.set({ ramp: "nope" });
+  assert.equal(style.state.ramp, "blues", "an unknown ramp is the default");
 });
