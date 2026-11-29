@@ -197,3 +197,63 @@ test("per-object heat (H2): a node's and a conduit's own thermal properties on t
   assert.equal(s.scopedRows("heatSpatial").rows.length, 3);
   assert.match(heatFile(s.writeAll()), /SKY_VIEW NODE J1 0\.4/);
 });
+
+/** Hourly meteorology (MM/DD/YYYY HH:00, °C, %, m/s, W/m², W/m²) from `first` for `hours` hours. */
+const metFile = (first, hours) =>
+  encoder.encode(
+    Array.from({ length: hours }, (_, h) => {
+      const d = new Date(first + h * 3600e3),
+        p = (n) => String(n).padStart(2, "0");
+      return `${p(d.getUTCMonth() + 1)}/${p(d.getUTCDate())}/${d.getUTCFullYear()} ${p(d.getUTCHours())}:00 ${5 + (h % 10)} 70 2.5 ${h % 24 > 6 && h % 24 < 18 ? 400 : 0} 300`;
+    }).join("\n") + "\n",
+  );
+
+test("climate humidity and radiation (H3): the desktop's ranges, the shared site and cloud, saved in the deck and the heat file", async () => {
+  const deck = await readFile(new URL("fixtures/example1.inp", import.meta.url));
+  const start = Date.UTC(1997, 11, 31);
+  const s = await open("example1.inp", { "example1.inp": new Uint8Array(deck), "example1.met": metFile(start, 60), "short.met": metFile(start, 20) });
+  const before = s.climate();
+  assert.deepEqual(before.humidity, { variable: "RELATIVE", type: "CONSTANT", monthly: Array(12).fill(50), series: "" });
+  assert.equal(before.radiation.site, false);
+  assert.equal(before.radiation.cloud.mode, "DEFAULT");
+  const ts = s.timeseriesIds()[0];
+  const save = (changes) => s.setClimate({ ...s.climate(), ...changes });
+  const radiation = (changes) => save({ radiation: { ...s.climate().radiation, ...changes } });
+  // Humidity: a percentage or a dew point, as the desktop's ranges (the engine takes 150 %).
+  assert.throws(() => save({ humidity: { variable: "RELATIVE", type: "CONSTANT", monthly: [150], series: "" } }), /relative humidity between 0 and 100/);
+  save({ humidity: { variable: "RELATIVE", type: "MONTHLY", monthly: [60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71], series: "" } });
+  assert.match(decoder.decode(s.writeAll()["example1.inp"]), /HUMIDITY\s+MONTHLY 60 61 62 63 64 65 66 67 68 69 70 71/);
+  save({ humidity: { variable: "DEWPOINT", type: "TIMESERIES", monthly: [], series: ts } });
+  assert.deepEqual([s.climate().humidity.variable, s.climate().humidity.type, s.climate().humidity.series], ["DEWPOINT", "TIMESERIES", ts]);
+  // Radiation: the site, the sources and a meteorology file that must cover the run.
+  assert.throws(() => radiation({ site: true, latitude: 95, longitude: 0, timezone: 0, elevation: 0 }), /Site latitude: between -90 and 90/);
+  assert.throws(() => radiation({ longwave: "TIMESERIES", longwaveSeries: "" }), /Longwave radiation: choose a time series/);
+  assert.throws(() => radiation({ shortwave: "FILE" }), /needs the meteorology file/);
+  assert.throws(() => radiation({ metFile: "short.met" }), /Hourly meteorology: .*does not cover/);
+  assert.throws(() => radiation({ metFile: "nosuch.met" }), /Hourly meteorology: Cannot open/);
+  assert.deepEqual([...s.solver.processComponents].map((c) => c.id), [], "a refused save changes nothing");
+  radiation({ site: true, latitude: 41.7, longitude: -111.8, timezone: -7, elevation: 1380, shortwave: "COMPUTED", longwave: "TIMESERIES", longwaveSeries: ts, metFile: "example1.met" });
+  let files = s.writeAll();
+  const rows = decoder.decode(files["example1.inp"]);
+  for (const line of [/SITE 41\.7\d* -111\.8 -7 1380/, /SHORTWAVE COMPUTED/, new RegExp("LONGWAVE TIMESERIES " + ts), /MET_FILE "?example1\.met"?/]) assert.match(rows, line);
+  assert.equal(files["example1.heat"], undefined, "the site and sources live in the deck");
+  // The shared site is the heat model's too.
+  assert.equal(value(card(s, "Solar"), "site"), "YES");
+  // The shared cloud is the heat [CLOUD_COVER]: saved in the heat file, registered for it.
+  radiation({ cloud: { ...s.climate().radiation.cloud, mode: "CONSTANT", fraction: 0.3 } });
+  assert.deepEqual(registered(s), ["example1.heat"]);
+  files = s.writeAll();
+  assert.match(decoder.decode(files["example1.heat"]), /FRACTION GLOBAL 0\.3/);
+  assert.deepEqual([value(card(s, "Cloud"), "on"), value(card(s, "Cloud"), "fraction")], ["YES", 0.3]);
+  // The heat card's change is the climate's too.
+  set(s, "Cloud", { from: "TIMESERIES", series: ts });
+  assert.deepEqual([s.climate().radiation.cloud.mode, s.climate().radiation.cloud.series], ["TIMESERIES", ts]);
+  // Reopened from the written files.
+  const r = await open("example1.inp", { ...s.writeAll(), "example1.met": metFile(start, 60) });
+  const back = r.climate();
+  assert.deepEqual([back.humidity.variable, back.humidity.series, back.radiation.site, back.radiation.longwave, back.radiation.metFile, back.radiation.cloud.mode], ["DEWPOINT", ts, true, "TIMESERIES", "example1.met", "TIMESERIES"]);
+  // Undo: the climate as it was (the cloud cleared again).
+  s.setClimate(before);
+  const now = s.climate();
+  assert.deepEqual([now.humidity, now.radiation.site, now.radiation.shortwave, now.radiation.metFile, now.radiation.cloud.mode], [before.humidity, false, "", "", "DEFAULT"]);
+});

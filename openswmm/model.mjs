@@ -8,7 +8,7 @@ import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sect
 import { gwSourcesData, setGwSources } from "./gw-sources.mjs";
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
-import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName } from "./heat.mjs";
+import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName, ensureHeatFile } from "./heat.mjs";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
@@ -118,6 +118,10 @@ export const washoffFuncs = ["NONE", "EXP", "RC", "EMC"];
 export const concentrationUnits = { "MG/L": "MG_PER_L", "UG/L": "UG_PER_L", "#/L": "COUNT_PER_L" };
 /** Climate sources, in the engine's code order. */
 export const evapTypes = ["CONSTANT", "MONTHLY", "TIMESERIES", "TEMPERATURE", "FILE"];
+/** Humidity sources, radiation source modes and shared cloud modes in the engine's order (H3). */
+export const humidityTypes = ["CONSTANT", "MONTHLY", "TIMESERIES"];
+export const radiationModes = ["COMPUTED", "TIMESERIES", "FILE"];
+export const cloudModes = ["DEFAULT", "CONSTANT", "TIMESERIES"];
 /** LID control types in the engine's LidType order, and the layers each has (SWMM 5.2). */
 export const lidTypes = ["BC", "RG", "GR", "IT", "PP", "RB", "RD", "VS"];
 const lidTypeNames = { BC: "BIO_CELL", RG: "RAIN_GARDEN", GR: "GREEN_ROOF", IT: "INFIL_TRENCH", PP: "PERM_PAVEMENT", RB: "RAIN_BARREL", RD: "ROOFTOP_DISCONN", VS: "VEGETATIVE_SWALE" };
@@ -1878,6 +1882,29 @@ export class ModelSession {
       snowmelt: { divide: c.snowTemp, ati: c.atiWeight, negMelt: c.negMeltRatio, elevation: c.elevation, latitude: c.latitude, longitude: c.longitudeCorrection },
       adc: { impervious: list(c.adcImpervious), pervious: list(c.adcPervious) },
       adjustments: { temperature: list(c.adjustTemperature), evaporation: list(c.adjustEvaporation), rainfall: list(c.adjustRainfall), conductivity: list(c.adjustConductivity) },
+      // H3: humidity (the heat model's met input) and the radiation shared by UEB snow and heat.
+      humidity: { variable: c.humidityVariable === 1 ? "DEWPOINT" : "RELATIVE", type: humidityTypes[c.humidityType] ?? "CONSTANT", monthly: list(c.humidityMonthly), series: c.humidityType === 2 ? c.humidityTimeseries : "" },
+      radiation: this.radiation(),
+      files: this.inputNames ?? [],
+    };
+  }
+  /** The site, shortwave and longwave sources, meteorology file and shared cloud (the desktop's Radiation tab). */
+  radiation() {
+    const snow = this.solver.snow,
+      r = snow.radiation,
+      cl = snow.cloud;
+    return {
+      site: !!r.explicitSite,
+      latitude: r.latitude,
+      longitude: r.longitude,
+      timezone: r.timezone,
+      elevation: r.elevationM,
+      shortwave: r.shortwaveAuthored ? radiationModes[r.shortwaveMode] : "",
+      longwave: r.longwaveAuthored ? radiationModes[r.longwaveMode] : "",
+      shortwaveSeries: snow.radiationSource(0),
+      longwaveSeries: snow.radiationSource(1),
+      metFile: snow.radiationSource(2),
+      cloud: { mode: cloudModes[cl.mode] ?? "DEFAULT", fraction: cl.fraction, shortwaveK: cl.shortwaveK, shortwaveN: cl.shortwaveN, longwaveK: cl.longwaveK, series: cl.series },
     };
   }
   /**
@@ -1955,7 +1982,64 @@ export class ModelSession {
       rainfall: numbers(a.rainfall, 12, "Rainfall multipliers"),
       conductivity: numbers(a.conductivity, 12, "Conductivity multipliers").map((x) => (x <= 0 ? 1 : x)), // as legacy reads it
     };
-    return { kind: "climate", temperature, evaporation, wind, snowmelt, adc, adjustments };
+    // H3: humidity — a relative humidity is a percentage, a dew point a temperature in project units (the desktop's ranges; the engine takes any number).
+    const hm = data.humidity ?? was.humidity;
+    if (!["RELATIVE", "DEWPOINT"].includes(hm.variable)) throw new Error("Choose relative humidity or the dew point.");
+    if (!humidityTypes.includes(hm.type)) throw new Error("Unknown humidity source " + hm.type + ".");
+    const dew = hm.variable === "DEWPOINT",
+      inHumidity = (x) => (dew ? x >= -200 && x <= 200 : x >= 0 && x <= 100),
+      humidityRule = dew ? "a dew point between -200 and 200." : "a relative humidity between 0 and 100 %.";
+    const humidity = {
+      variable: hm.variable,
+      type: hm.type,
+      monthly:
+        hm.type === "CONSTANT"
+          ? Array(12).fill(number(hm.monthly[0], "Humidity", inHumidity, humidityRule))
+          : hm.type === "MONTHLY"
+            ? hm.monthly.map((v, i) => number(v, "Monthly humidity, value " + (i + 1), inHumidity, humidityRule))
+            : was.humidity.monthly,
+      series: hm.type === "TIMESERIES" ? series(hm.series, "Humidity") : "",
+    };
+    // H3: radiation — the desktop's ranges; a source series must exist; a meteorology file must open and cover the run.
+    const rd = data.radiation ?? was.radiation,
+      wr = was.radiation;
+    const site = (v, what, lo, hi) => number(v, what, (x) => x >= lo && x <= hi, "between " + lo + " and " + hi + ".");
+    const radiation = {
+      site: !!rd.site,
+      latitude: rd.site ? site(rd.latitude, "Site latitude", -90, 90) : wr.latitude,
+      longitude: rd.site ? site(rd.longitude, "Site longitude", -180, 180) : wr.longitude,
+      timezone: rd.site ? site(rd.timezone, "Site UTC offset", -14, 14) : wr.timezone,
+      elevation: rd.site ? site(rd.elevation, "Site elevation", -500, 10000) : wr.elevation,
+    };
+    const metFile = String(rd.metFile ?? "").trim();
+    if (/["\r\n]/.test(metFile)) throw new Error("The meteorology file name cannot hold quotes or line breaks.");
+    if (metFile && metFile !== wr.metFile)
+      try {
+        this.solver.snow.previewMeteorology(metFile);
+      } catch (e) {
+        throw new Error("Hourly meteorology: " + (e.message || String(e)));
+      }
+    const sources = {};
+    for (const [k, what] of [["shortwave", "Shortwave"], ["longwave", "Longwave"]]) {
+      if (!["", ...radiationModes].includes(rd[k])) throw new Error("Unknown " + k + " source " + rd[k] + ".");
+      sources[k + "Series"] = rd[k] === "TIMESERIES" ? series(rd[k + "Series"], what + " radiation") : "";
+      if (rd[k] === "FILE" && !metFile) throw new Error(what + " from the hourly meteorology needs the meteorology file.");
+    }
+    // In radiation()'s key order: setClimate compares the parts as JSON.
+    Object.assign(radiation, { shortwave: rd.shortwave, longwave: rd.longwave, ...sources, metFile });
+    const cl = rd.cloud,
+      wc = wr.cloud;
+    if (!cloudModes.includes(cl.mode)) throw new Error("Unknown cloud cover " + cl.mode + ".");
+    const coefficient = (v, what) => (cl.mode === "DEFAULT" ? undefined : number(v, what, (x) => x >= 0 && x <= 1e6, "0 or more (up to 1e6)."));
+    radiation.cloud = {
+      mode: cl.mode,
+      fraction: cl.mode === "CONSTANT" ? number(cl.fraction, "Cloud fraction", (x) => x >= 0 && x <= 1, "a fraction, 0 to 1.") : wc.fraction,
+      shortwaveK: coefficient(cl.shortwaveK, "Shortwave attenuation coefficient") ?? wc.shortwaveK,
+      shortwaveN: coefficient(cl.shortwaveN, "Shortwave attenuation exponent") ?? wc.shortwaveN,
+      longwaveK: coefficient(cl.longwaveK, "Longwave cloud coefficient") ?? wc.longwaveK,
+      series: cl.mode === "TIMESERIES" ? series(cl.series, "Cloud fraction") : "",
+    };
+    return { kind: "climate", temperature, evaporation, wind, snowmelt, adc, adjustments, humidity, radiation };
   }
   /** Set the parts of the climate that changed; returns the climate the engine now holds. */
   setClimate(data) {
@@ -1992,6 +2076,49 @@ export class ModelSession {
     if (changed("adjustments")) {
       const a = next.adjustments;
       Object.assign(c, { adjustTemperature: a.temperature, adjustEvaporation: a.evaporation, adjustRainfall: a.rainfall, adjustConductivity: a.conductivity });
+    }
+    if (changed("humidity")) {
+      const hm = next.humidity;
+      c.humidityVariable = hm.variable === "DEWPOINT" ? 1 : 0;
+      c.humidityMonthly = hm.monthly;
+      if (hm.type === "TIMESERIES") c.humidityTimeseries = hm.series; // selects TIMESERIES
+      else c.humidityType = humidityTypes.indexOf(hm.type);
+    }
+    if (changed("radiation")) {
+      // One hydrothermal transaction, as the desktop's: the shared site and sources, the cloud (the heat
+      // [CLOUD_COVER] record, saved in the heat component's file, registered here when needed).
+      const r = next.radiation,
+        snow = this.solver.snow,
+        h = this.solver.heat;
+      h.editAtomic(() => {
+        snow.radiation = {
+          ...snow.radiation,
+          explicitSite: r.site ? 1 : 0,
+          latitude: r.latitude,
+          longitude: r.longitude,
+          timezone: r.timezone,
+          elevationM: r.elevation,
+          shortwaveMode: Math.max(0, radiationModes.indexOf(r.shortwave)),
+          longwaveMode: Math.max(0, radiationModes.indexOf(r.longwave)),
+          shortwaveAuthored: r.shortwave ? 1 : 0,
+          longwaveAuthored: r.longwave ? 1 : 0,
+        };
+        [r.shortwaveSeries, r.longwaveSeries, r.metFile].forEach((v, i) => snow.radiationSource(i) !== v && snow.setRadiationSource(i, v));
+        const cl = r.cloud,
+          was = h.cloud;
+        if (cl.mode === "DEFAULT") {
+          if (was.configured) was.clear();
+        } else {
+          if (cl.mode === "TIMESERIES") {
+            if (was.timeseries !== cl.series) was.setTimeseries(cl.series);
+          } else {
+            if (was.timeseries) was.clear(); // a bound series stays bound when a constant is written
+            if (!was.configured || was.get("FRACTION") !== cl.fraction) was.set("FRACTION", cl.fraction);
+          }
+          for (const [k, v] of [["SW_ATTEN_K", cl.shortwaveK], ["SW_ATTEN_N", cl.shortwaveN], ["LW_CLOUD_K", cl.longwaveK]]) if (was.get(k) !== v) was.set(k, v);
+        }
+        ensureHeatFile(this);
+      });
     }
     return this.climate();
   }

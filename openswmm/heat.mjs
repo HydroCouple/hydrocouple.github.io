@@ -122,6 +122,14 @@ export const isBedAttribute = (attr) => heatAttributes.findIndex(([k]) => k === 
 export const elementAttributes = (kind) => heatAttributes.slice(0, kind === "node" ? 6 : 14);
 /** An attribute's name among the model attributes (the desktop's `heat.<key>` columns). */
 export const attributeName = (attr) => "heat_" + (attr === "SHADE_FACTOR" ? "shade" : attr.toLowerCase());
+/**
+ * Register the heat component when the model's heat settings are configured but have no file yet (the
+ * desktop's ensureHeatConfigurationFile): the climate's shared cloud lives in the heat file.
+ */
+export function ensureHeatFile(session) {
+  const x = session.solver;
+  if (x.heat.authoringFlags & 1 && !heatRow(x)) x.processComponents.register(HEAT, stem(session) + ".heat");
+}
 /** Whether the model uses heat: HEAT_TRANSPORT on or the heat component registered. */
 export const heatInUse = (session) => yes(session.solver.options.get("HEAT_TRANSPORT")) || !!heatRow(session.solver);
 /** An element's effective value of an attribute and where it comes from, in words (a blank field's hint). */

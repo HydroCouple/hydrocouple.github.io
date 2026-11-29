@@ -1,6 +1,7 @@
 /**
  * Climate views (E2 increment 4): the model's temperature source, evaporation, wind speed,
- * snowmelt, areal depletion and monthly adjustments in one tabbed dialog, and the lines of the
+ * humidity, snowmelt, areal depletion, monthly adjustments and (H3) the radiation shared by snow and
+ * heat in one tabbed dialog, in the desktop's tab order, and the lines of the
  * climate card. Views only: the model session (model.mjs) checks and stores the values; the editor
  * (editor.mjs) wires the dialog.
  */
@@ -81,6 +82,12 @@ export function climateEditor({ data, series, patterns, unitSystem, onSave, onCa
     snowmelt: Object.fromEntries(Object.entries(data.snowmelt).map(([k, v]) => [k, text(v)])),
     adc: { impervious: asText(data.adc.impervious), pervious: asText(data.adc.pervious) },
     adjustments: Object.fromEntries(Object.entries(data.adjustments).map(([k, v]) => [k, asText(v)])),
+    humidity: { ...data.humidity, monthly: asText(data.humidity.monthly), constant: text(data.humidity.monthly[0]) },
+    radiation: {
+      ...data.radiation,
+      ...Object.fromEntries(["latitude", "longitude", "timezone", "elevation"].map((k) => [k, text(data.radiation[k])])),
+      cloud: { ...data.radiation.cloud, ...Object.fromEntries(["fraction", "shortwaveK", "shortwaveN", "longwaveK"].map((k) => [k, text(data.radiation.cloud[k])])) },
+    },
   };
   const hasFile = data.temperature.source === "FILE";
   const message = el("p", { className: "hint record-message", role: "status" });
@@ -154,6 +161,99 @@ export function climateEditor({ data, series, patterns, unitSystem, onSave, onCa
     wind.replaceChildren(...parts);
   };
 
+  // Humidity ([TEMPERATURE] HUMIDITY): the heat model's met input.
+  const humidity = el("div", { className: "climate-panel" });
+  const drawHumidity = () => {
+    const hm = w.humidity,
+      dew = hm.variable === "DEWPOINT",
+      unit = dew ? u.temp : "%";
+    const variable = select([["RELATIVE", "Relative humidity (%)"], ["DEWPOINT", "Dew point temperature (" + u.temp + ")"]], hm.variable, "Humidity quantity");
+    variable.onchange = () => {
+      hm.variable = variable.value;
+      drawHumidity();
+    };
+    const type = select([["CONSTANT", "Constant value"], ["MONTHLY", "Monthly averages"], ["TIMESERIES", "Time series"]], hm.type, "Humidity source");
+    type.onchange = () => {
+      hm.type = type.value;
+      drawHumidity();
+    };
+    const parts = [field("Quantity", variable), field("Source", type)];
+    if (hm.type === "CONSTANT") parts.push(field("Value", box(hm, "constant", "Constant humidity"), unit));
+    if (hm.type === "MONTHLY") parts.push(el("p", { className: "prop-caption", textContent: "Monthly values (" + unit + ")" }), grid(hm.monthly, months, (i) => monthNames[i] + " humidity"));
+    if (hm.type === "TIMESERIES") {
+      const ts = seriesSelect(hm.series, "Humidity time series");
+      ts.onchange = () => (hm.series = ts.value);
+      parts.push(field("Time series", ts, unit));
+    }
+    parts.push(el("p", { className: "hint", textContent: "Air humidity drives the heat model's latent, sensible and atmospheric-longwave fluxes. A relative humidity is from 0 to 100 %, a dew point from -200 to 200." }));
+    humidity.replaceChildren(...parts);
+  };
+
+  // Radiation shared by UEB snow and heat: the site, the shortwave and longwave sources, an hourly
+  // meteorology file and the shared cloud cover (the heat model's [CLOUD_COVER]).
+  const radiation = el("div", { className: "climate-panel" });
+  const filesId = "climate-files-" + Math.random().toString(36).slice(2, 8);
+  const drawRadiation = () => {
+    const r = w.radiation,
+      cl = r.cloud;
+    const site = el("input", { type: "checkbox", checked: !!r.site, ariaLabel: "Use one explicit site for snow and heat" });
+    site.onchange = () => {
+      r.site = site.checked;
+      drawRadiation();
+    };
+    const parts = [el("label", { className: "check" }, site, el("span", { textContent: "Use one explicit site for snow and heat" }))];
+    if (r.site)
+      parts.push(
+        field("Latitude", box(r, "latitude", "Site latitude"), "° north"),
+        field("Longitude", box(r, "longitude", "Site longitude"), "° east"),
+        field("UTC offset", box(r, "timezone", "Site UTC offset"), "hours"),
+        field("Elevation", box(r, "elevation", "Site elevation"), "m"),
+      );
+    for (const [k, what, keep] of [["shortwave", "Shortwave", "Use existing heat configuration"], ["longwave", "Longwave", "Default (computed)"]]) {
+      const mode = select([["", keep], ["COMPUTED", "Computed"], ["TIMESERIES", "Time series"], ["FILE", "Hourly met file"]], r[k], what + " source");
+      mode.onchange = () => {
+        r[k] = mode.value;
+        drawRadiation();
+      };
+      parts.push(field(what + " source", mode));
+      if (r[k] === "TIMESERIES") {
+        const ts = seriesSelect(r[k + "Series"], what + " time series");
+        ts.onchange = () => (r[k + "Series"] = ts.value);
+        parts.push(field(what + " series", ts, "W/m²"));
+      }
+    }
+    const met = el("input", { type: "text", value: r.metFile, spellcheck: false, ariaLabel: "Hourly meteorology file", placeholder: "none" });
+    met.setAttribute("list", filesId);
+    met.oninput = () => (r.metFile = met.value);
+    parts.push(field("Hourly meteorology file", met), el("datalist", { id: filesId }, ...(data.files || []).map((f) => el("option", { value: f }))));
+    const cloud = select([["DEFAULT", "Default (UEB atmospheric transmissivity)"], ["CONSTANT", "Constant fraction"], ["TIMESERIES", "Time series"]], cl.mode, "Shared cloud cover");
+    cloud.onchange = () => {
+      cl.mode = cloud.value;
+      drawRadiation();
+    };
+    parts.push(field("Shared cloud cover", cloud));
+    if (cl.mode === "TIMESERIES") {
+      const ts = seriesSelect(cl.series, "Cloud fraction series");
+      ts.onchange = () => (cl.series = ts.value);
+      parts.push(field("Cloud fraction series", ts));
+    }
+    if (cl.mode === "CONSTANT") parts.push(field("Cloud fraction (0–1)", box(cl, "fraction", "Cloud fraction")));
+    if (cl.mode !== "DEFAULT")
+      parts.push(
+        field("Shortwave attenuation coefficient", box(cl, "shortwaveK", "Shortwave attenuation coefficient")),
+        field("Shortwave attenuation exponent", box(cl, "shortwaveN", "Shortwave attenuation exponent")),
+        field("Longwave cloud coefficient", box(cl, "longwaveK", "Longwave cloud coefficient")),
+      );
+    parts.push(
+      el("p", {
+        className: "hint",
+        textContent:
+          "Met-file values take precedence over the selected time series or computed radiation. Columns: MM/DD/YYYY HH:00, temperature (°C), humidity (%), wind (m/s), shortwave and longwave (W/m²); each row is the following hour, and the file (one of the project's) must cover the run. The cloud settings are the heat model's (Heat › Cloud), saved in its file. Measured radiation already includes cloud effects.",
+      }),
+    );
+    radiation.replaceChildren(...parts);
+  };
+
   // Snowmelt.
   const m = w.snowmelt;
   const snowmelt = el(
@@ -210,9 +310,11 @@ export function climateEditor({ data, series, patterns, unitSystem, onSave, onCa
     ["Temperature", temperature],
     ["Evaporation", evaporation],
     ["Wind speed", wind],
+    ["Humidity", humidity],
     ["Snowmelt", snowmelt],
     ["Areal depletion", depletion],
     ["Adjustments", adjustments],
+    ["Radiation", radiation],
   ];
   const tabs = el("div", { className: "climate-tabs", role: "tablist", ariaLabel: "Climate" });
   const show = (index) => {
@@ -240,6 +342,8 @@ export function climateEditor({ data, series, patterns, unitSystem, onSave, onCa
   drawTemperature();
   drawEvaporation();
   drawWind();
+  drawHumidity();
+  drawRadiation();
   show(0);
 
   const collect = () => ({
@@ -256,6 +360,8 @@ export function climateEditor({ data, series, patterns, unitSystem, onSave, onCa
     snowmelt: w.snowmelt,
     adc: w.adc,
     adjustments: w.adjustments,
+    humidity: { variable: w.humidity.variable, type: w.humidity.type, monthly: w.humidity.type === "CONSTANT" ? [w.humidity.constant] : w.humidity.monthly, series: w.humidity.series },
+    radiation: w.radiation,
   });
   const save = el("button", { type: "button", className: "primary", textContent: "Save to model" });
   const cancel = el("button", { type: "button", textContent: "Cancel" });
