@@ -35,6 +35,7 @@ export function groupCard(group, onApply) {
     else if (f.type === "check") input = el("input", { type: "checkbox", checked: f.value === "YES" });
     else input = el("input", { type: "number", step: "any", value: String(f.value ?? 0) });
     input.disabled = !!group.readonly || !!f.readonly;
+    if (f.placeholder) input.placeholder = String(f.placeholder); // a blank field's inherited value (H2)
     const caption = el("span", { textContent: f.label });
     const unit = el("small", { textContent: f.unit ? " " + f.unit : "" });
     caption.append(unit);

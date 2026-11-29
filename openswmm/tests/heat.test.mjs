@@ -158,3 +158,42 @@ test("heat tables: source overrides and spatial properties, the desktop's rules,
   s.setScopedRows("heatSpatial", before);
   assert.deepEqual(s.scopedRows("heatSpatial").rows, []);
 });
+
+test("per-object heat (H2): a node's and a conduit's own thermal properties on their cards and among the model attributes", async () => {
+  const s = await example1();
+  const heatOf = (kind, id) => s.groups(kind, id).find((g) => g.key === "heat");
+  assert.equal(heatOf("node", "J1"), undefined, "no heat in the model: no group");
+  assert.equal(s.attributeFields("junctions").some((f) => f.heat), false);
+  set(s, "Heat transport", { enabled: "YES" });
+  set(s, "Radiative", { ALBEDO: 0.08 });
+  const node = heatOf("node", "J1");
+  assert.deepEqual(node.fields.map((f) => f.name), ["ALBEDO", "SHADE_FACTOR", "SKY_VIEW", "EMISS_WATER", "EMISS_LANDCOVER", "LANDCOVER_TEMPERATURE"]);
+  assert.deepEqual(node.fields.map((f) => [f.value, f.placeholder]).slice(0, 3), [["", "0.08 (model-wide)"], ["", "0 (model-wide)"], ["", "1 (model-wide)"]]);
+  assert.equal(node.fields.at(-1).placeholder, "air temperature");
+  const link = s.solver.links.ids[0];
+  assert.equal(heatOf("link", link).fields.length, 14, "a conduit takes the radiative and bed properties");
+  // Its own value: a Spatial properties row; checked as the table checks it.
+  assert.throws(() => s.setGroup("node", "J1", "heat", { ...groupValues(node), SKY_VIEW: 1.5 }), /This node: Sky view is between 0 and 1/);
+  const after = s.setGroup("node", "J1", "heat", { ...groupValues(node), SKY_VIEW: 0.4 });
+  assert.equal(after.fields.find((f) => f.name === "SKY_VIEW").value, 0.4);
+  s.setGroup("link", link, "heat", { ...groupValues(heatOf("link", link)), BED_THICKNESS: 0.3, ALBEDO: 0.1 });
+  assert.deepEqual(
+    s.scopedRows("heatSpatial").rows.map((r) => Object.values(r.values).join(" ")),
+    ["SKY_VIEW NODE J1 0.4", "ALBEDO LINK " + link + " 0.1", "BED_THICKNESS LINK " + link + " 0.3"],
+  );
+  // The model attributes: effective values, the object's own or inherited.
+  const fields = s.attributeFields("junctions").filter((f) => f.heat);
+  assert.deepEqual(fields.map((f) => f.name), ["heat_albedo", "heat_shade", "heat_sky_view", "heat_emiss_water", "heat_emiss_landcover", "heat_landcover_temperature"]);
+  assert.deepEqual(s.attributeValues("junctions", "heat_sky_view", ["J1", "J2"]), [0.4, 1]);
+  assert.deepEqual(s.attributeValues("junctions", "heat_landcover_temperature", ["J1"]), [null], "air temperature: no number");
+  assert.equal(s.attributeFields("conduits").filter((f) => f.heat).length, 14);
+  assert.deepEqual(s.attributeValues("conduits", "heat_bed_thickness", [link]), [0.3]);
+  // Blank again inherits; undo puts the rows back.
+  const shown = heatOf("node", "J1");
+  s.setGroup("node", "J1", "heat", { ...groupValues(shown), SKY_VIEW: "" });
+  assert.equal(heatOf("node", "J1").fields.find((f) => f.name === "SKY_VIEW").value, "");
+  assert.equal(s.scopedRows("heatSpatial").rows.length, 2);
+  s.setGroup("node", "J1", "heat", { restore: shown.restore });
+  assert.equal(s.scopedRows("heatSpatial").rows.length, 3);
+  assert.match(heatFile(s.writeAll()), /SKY_VIEW NODE J1 0\.4/);
+});

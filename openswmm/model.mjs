@@ -8,7 +8,7 @@ import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sect
 import { gwSourcesData, setGwSources } from "./gw-sources.mjs";
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
-import { heatTables, heatRows, setHeatRows } from "./heat.mjs";
+import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName } from "./heat.mjs";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
@@ -925,6 +925,9 @@ export class ModelSession {
     if (["CONDUIT", "ORIFICE", "WEIR"].includes(type))
       out.push({ name: "shape", label: "Cross-section shape", type: "text", unit: "" }, { name: "geom1", label: "Cross-section height", type: "number", unit: unit("length") });
     for (const f of this.userFlags()) out.push({ name: f.name, label: f.name + " (user flag)", type: f.type === "INTEGER" || f.type === "REAL" ? "number" : "text", unit: "", flag: true });
+    // H2: the effective thermal properties (the desktop's heat.* attribute columns), SI, when the model uses heat.
+    if ((element === "node" || type === "CONDUIT") && heatInUse(this))
+      for (const [k, label] of elementAttributes(element)) out.push({ name: attributeName(k), label: label + " (heat)", type: "number", unit: "", heat: k });
     return out.sort((a, b) => (a.type === b.type ? 0 : a.type === "text" ? -1 : 1));
   }
   /** The objects' values of an attribute (`ids` in their order): numbers, text, or null for none. */
@@ -938,6 +941,7 @@ export class ModelSession {
       try {
         let v;
         if (field.flag) v = s.userflags.getValue(kind, id, name);
+        else if (field.heat) v = s.heat.effectiveElement(field.heat, kind === "NODE" ? "NODE" : "LINK", id).value;
         else if (!field.path) v = name === "shape" ? XSectShape[s.links.get(id).xsect.shape] : s.links.get(id).xsect.asTuple()[1];
         else v = s.fields.get(field.path, id);
         if (v === null || v === undefined) return null;

@@ -118,6 +118,20 @@ export function attributeProblem(attr, value) {
 }
 /** Whether an attribute is a bed (sediment) one: not on nodes. */
 export const isBedAttribute = (attr) => heatAttributes.findIndex(([k]) => k === attr) >= 6;
+/** The attributes a node (the six radiative ones) or a conduit (those and the eight bed ones) takes, as the desktop's attribute table. */
+export const elementAttributes = (kind) => heatAttributes.slice(0, kind === "node" ? 6 : 14);
+/** An attribute's name among the model attributes (the desktop's `heat.<key>` columns). */
+export const attributeName = (attr) => "heat_" + (attr === "SHADE_FACTOR" ? "shade" : attr.toLowerCase());
+/** Whether the model uses heat: HEAT_TRANSPORT on or the heat component registered. */
+export const heatInUse = (session) => yes(session.solver.options.get("HEAT_TRANSPORT")) || !!heatRow(session.solver);
+/** An element's effective value of an attribute and where it comes from, in words (a blank field's hint). */
+export function inheritedText(session, attr, scope, id) {
+  const e = session.solver.heat.effectiveElement(attr, scope, id);
+  if (e.source === 4) return "air temperature";
+  if (e.source === 5) return "ground series " + e.sourceName;
+  const from = { 0: "model-wide", 1: "tag " + e.sourceName, 2: "this node", 3: "this link", 6: "cell " + e.sourceName, 7: "mesh tag " + e.sourceName }[e.source] ?? e.sourceName;
+  return (Number.isFinite(e.value) ? String(+e.value.toPrecision(6)) : "") + " (" + from + ")";
+}
 
 /** The Heat kind's cards (the shape of properties.mjs groups). */
 export function heatGroups(session) {

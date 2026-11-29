@@ -1,13 +1,15 @@
 /**
  * Card groups over table rows (interaction phase E3d-3b): a node's aquifer bed ([2D_AQUIFER_NODE]) and
  * transport boundaries ([TRANSPORT_BOUNDARIES]); a conduit's aquifer link ([2D_AQUIFER_LINKS]),
- * dispersion coefficient ([CONDUIT_DISPERSION]) and transport sources ([TRANSPORT_SOURCES]). They are
- * the rows of the 2D groundwater and Transport (ARD) tables that name this object: a card and its
+ * dispersion coefficient ([CONDUIT_DISPERSION]) and transport sources ([TRANSPORT_SOURCES]); and (H2) the
+ * thermal properties of either (Heat › Spatial properties). They are the rows of the 2D groundwater,
+ * Transport (ARD) and Heat tables that name this object: a card and its
  * table edit the same rows with the same checks. A card's change replaces only its object's rows, in
  * place; its undo puts the tables back as they were (`restore`).
  */
 import { checkScopedRow, readScopedRows, unitsOf } from "./surface-sections.mjs";
 import { checkTransportRow, readTransportRows, ARD } from "./transport-tables.mjs";
+import { checkHeatRow, elementAttributes, heatInUse, inheritedText, readHeatRows } from "./heat.mjs";
 
 const same = (a, b) => String(a).toUpperCase() === String(b).toUpperCase();
 const blank = (v) => v === "" || v === null || v === undefined;
@@ -20,7 +22,7 @@ const sources = [
   ["VALUE", "A value"],
   ["TIMESERIES", "A time series"],
 ];
-export const tableGroupKeys = ["aquiferBed", "aquiferLink", "ardBoundary", "ard"];
+export const tableGroupKeys = ["aquiferBed", "aquiferLink", "ardBoundary", "ard", "heat"];
 
 /** `rows` with the ones `mine` picks replaced by `next`, where the first of them was (else at the end). */
 export function replaceOwn(rows, mine, next) {
@@ -68,6 +70,36 @@ function speciesRows(session, table, id, values, prefix, what) {
   return rows;
 }
 
+/**
+ * A node's or conduit's own thermal properties (H2): its rows of the Heat › Spatial properties table
+ * (NODE / LINK scope), one field per attribute the desktop's attribute table gives it; blank inherits,
+ * and the blank field shows the inherited value and where it comes from. Shown when the model uses heat
+ * or the object has rows.
+ */
+function heatGroup(session, kind, id) {
+  const scope = kind === "node" ? "NODE" : "LINK",
+    t = { rows: readHeatRows(session, "heatSpatial") },
+    own = t.rows.filter((r) => r.values.scope === scope && same(r.values.element, id));
+  if (!own.length && !heatInUse(session)) return [];
+  return [
+    {
+      key: "heat",
+      title: "Heat",
+      fields: elementAttributes(kind).map(([k, label]) => {
+        const r = own.find((r) => r.values.property === k);
+        return { name: k, label, type: "number", value: r ? r.values.value : "", placeholder: inheritedText(session, k, scope, id) };
+      }),
+      restore: { heatSpatial: t.rows },
+      note:
+        "This " +
+        (kind === "node" ? "node's" : "conduit's") +
+        " own thermal properties, SI (" +
+        (kind === "node" ? "[RADIATIVE_FLUXES] NODE rows" : "[RADIATIVE_FLUXES] and [SEDIMENT_EXCHANGE] LINK rows") +
+        "), saved in the heat component's file. A blank field inherits the tag's or the model-wide value, shown in it. Also listed under Heat › Spatial properties.",
+    },
+  ];
+}
+
 /** The table groups of a node or link card (none that do not apply to it). */
 export function tableGroups(session, kind, id) {
   const groups = [];
@@ -107,6 +139,7 @@ export function tableGroups(session, kind, id) {
         note: "A reaction species' concentration held at this node, saved in the transport component's file. Also listed under Transport (ARD).",
       });
     }
+    groups.push(...heatGroup(session, kind, id));
   } else if (kind === "link" && isConduit(session, id)) {
     if (mesh(session)) {
       const t = { rows: readScopedRows(session, "aquiferLinks") },
@@ -146,6 +179,7 @@ export function tableGroups(session, kind, id) {
         note: "A blank coefficient uses the model-wide dispersion. A source adds a reaction species along the conduit (a negative rate takes it out). Saved in the transport component's file; also listed under Transport (ARD).",
       });
     }
+    groups.push(...heatGroup(session, kind, id));
   }
   return groups;
 }
@@ -195,6 +229,19 @@ export function applyTableGroup(session, kind, id, key, values) {
     session.setScopedRows(
       "ardSources",
       replaceOwn(readTransportRows(session, "ardSources"), (r) => same(r.values.element, id), next),
+    );
+  } else if (key === "heat" && (kind === "node" || isConduit(session, id))) {
+    const scope = kind === "node" ? "NODE" : "LINK";
+    const next = elementAttributes(kind)
+      .filter(([k]) => !blank(values[k]))
+      .map(([k]) => {
+        const row = { values: { property: k, scope, element: id, value: values[k] } };
+        check(checkHeatRow(session, "heatSpatial", row, kind === "node" ? "This node" : "This conduit"));
+        return row;
+      });
+    session.setScopedRows(
+      "heatSpatial",
+      replaceOwn(readHeatRows(session, "heatSpatial"), (r) => r.values.scope === scope && same(r.values.element, id), next),
     );
   } else throw new Error("No property group " + key + " for this " + kind + ".");
 }
