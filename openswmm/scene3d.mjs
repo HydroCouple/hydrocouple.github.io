@@ -13,7 +13,7 @@ const linkKinds = ["conduits", "pumps", "orifices", "weirs", "outlets"],
 /** Mapbox layers of each layer tree category, bottom → top. */
 const categoryLayers = {
   meshes: ["osw-meshes"],
-  swmm: ["osw-subcatch-fill", "osw-subcatch-line", "osw-links", "osw-markers"],
+  swmm: ["osw-subcatch-fill", "osw-subcatch-line", "osw-links", "osw-markers", "osw-theme-markers"],
   outputs2d: ["osw-depth", "osw-contours", "osw-contour-labels"],
 };
 const empty = { type: "FeatureCollection", features: [] };
@@ -207,6 +207,8 @@ export class Scene3D {
         source: "osw-network",
         layout: { "icon-image": this.iconImage(), "icon-allow-overlap": true, "icon-ignore-placement": true, "symbol-sort-key": ["get", "order"] },
       },
+      // V7c: a node kind colored or sized by a result or attribute, as circles of each object's color and size.
+      { id: "osw-theme-markers", type: "circle", source: "osw-network", filter: ["in", ["get", "kind"], ["literal", []]], paint: this.paintOf("osw-theme-markers") },
       this.depth,
       { id: "osw-contours", type: "line", source: "osw-contours", paint: { "line-color": ink, "line-width": ["case", ["get", "index"], 1.6, 0.8] } },
       {
@@ -229,15 +231,28 @@ export class Scene3D {
   iconImage() {
     return ["concat", "osw-", ["get", "kind"], "-" + this.imageVersion];
   }
-  /** The paint of a network layer from the symbols now (symbol-style.mjs). */
+  /**
+   * The paint of a network layer from the symbols now (symbol-style.mjs); V7c: an object's theme color
+   * and size (feature state "tc", "ts", set by sync from the map's result and attribute themes) first.
+   */
   paintOf(id) {
     const v = this.view,
       sub = v.sym("subcatchments");
-    if (id === "osw-subcatch-fill") return { "fill-color": sub.fill, "fill-opacity": sub.fillOpacity };
+    const color = (fallback) => ["to-color", ["feature-state", "tc"], fallback],
+      size = (fallback) => ["number", ["feature-state", "ts"], fallback],
+      byKind = (kinds, f, other) => ["match", ["get", "kind"], ...kinds.flatMap((k) => [k, f(v.sym(k))]), other];
+    if (id === "osw-subcatch-fill") return { "fill-color": color(sub.fill), "fill-opacity": sub.fillOpacity };
     if (id === "osw-subcatch-line") return { "line-color": sub.outline, "line-width": sub.outlineWidth };
+    if (id === "osw-theme-markers")
+      return {
+        "circle-color": color(byKind(markerKinds, (s) => s.fill, "#000")),
+        "circle-radius": ["/", size(byKind(markerKinds, (s) => s.size, 8)), 2],
+        "circle-stroke-color": byKind(markerKinds, (s) => s.outline, "#000"),
+        "circle-stroke-width": byKind(markerKinds, (s) => s.outlineWidth, 1),
+      };
     return {
-      "line-color": ["match", ["get", "kind"], ...linkKinds.flatMap((k) => [k, v.sym(k).color]), "#000"],
-      "line-width": ["match", ["get", "kind"], ...linkKinds.flatMap((k) => [k, v.sym(k).width]), 1],
+      "line-color": color(byKind(linkKinds, (s) => s.color, "#000")),
+      "line-width": size(byKind(linkKinds, (s) => s.width, 1)),
     };
   }
   /** Follow a symbol change: new marker icons, or the paint of the link and subcatchment layers. */
@@ -249,6 +264,7 @@ export class Scene3D {
       this.addMarkerImages();
       m.setLayoutProperty("osw-markers", "icon-image", this.iconImage());
       for (const kind of markerKinds) if (m.hasImage("osw-" + kind + "-" + old)) m.removeImage("osw-" + kind + "-" + old);
+      for (const [k, value] of Object.entries(this.paintOf("osw-theme-markers"))) m.setPaintProperty("osw-theme-markers", k, value);
     } else if (linkKinds.includes(leaf) || leaf === "subcatchments")
       for (const id of leaf === "subcatchments" ? ["osw-subcatch-fill", "osw-subcatch-line"] : ["osw-links"])
         for (const [k, value] of Object.entries(this.paintOf(id))) m.setPaintProperty(id, k, value);
@@ -359,16 +375,35 @@ export class Scene3D {
       const n = v.network || {},
         to = (p) => v.placement.toLonLat(p[0], p[1]),
         features = [];
-      for (const ring of n.subcatchments || []) features.push({ type: "Feature", properties: { kind: "subcatchments" }, geometry: { type: "Polygon", coordinates: [[...ring, ring[0]].map(to)] } });
-      for (const kind of linkKinds) for (const points of n[kind] || []) features.push({ type: "Feature", properties: { kind }, geometry: { type: "LineString", coordinates: points.map(to) } });
+      // Each feature an id (V7c: its theme is feature state), kept per kind in the objects' order.
+      this.ids = {};
+      const idOf = (kind) => {
+        const id = features.length + 1; // from 1: a feature id 0 is taken for none in places
+        (this.ids[kind] ??= []).push(id);
+        return id;
+      };
+      for (const ring of n.subcatchments || []) features.push({ type: "Feature", id: idOf("subcatchments"), properties: { kind: "subcatchments" }, geometry: { type: "Polygon", coordinates: [[...ring, ring[0]].map(to)] } });
+      for (const kind of linkKinds) for (const points of n[kind] || []) features.push({ type: "Feature", id: idOf(kind), properties: { kind }, geometry: { type: "LineString", coordinates: points.map(to) } });
       markerKinds.forEach((kind, order) => {
-        for (const p of n[kind] || []) features.push({ type: "Feature", properties: { kind, order }, geometry: { type: "Point", coordinates: to(p) } });
+        for (const p of n[kind] || []) features.push({ type: "Feature", id: idOf(kind), properties: { kind, order }, geometry: { type: "Point", coordinates: to(p) } });
       });
       m.getSource("osw-network").setData({ type: "FeatureCollection", features });
     }
+    // The map's result and attribute themes (V7c): each object's color and size as feature state.
+    const themes = v.resultTheme || {},
+      themedMarkers = markerKinds.filter((k) => themes[k]);
+    if (changed("themes", themes, v.network, v.placement)) {
+      m.removeFeatureState({ source: "osw-network" });
+      for (const [kind, th] of Object.entries(themes))
+        (this.ids?.[kind] || []).forEach((id, i) => {
+          const tc = th.colors?.[i] ?? null,
+            ts = th.sizes?.[i] ?? null;
+          if (tc !== null || ts !== null) m.setFeatureState({ source: "osw-network", id }, { tc, ts });
+        });
+    }
     // What shows and how strongly, as the layer tree says.
     const st = scheme?.st;
-    if (changed("style", JSON.stringify([L.on, L.alpha, L.counts, !!st?.lines, !!st?.labels]))) {
+    if (changed("style", JSON.stringify([L.on, L.alpha, L.counts, !!st?.lines, !!st?.labels, themedMarkers]))) {
       const a = (id) => L.opacity(id),
         show = (id, on) => m.setLayoutProperty(id, "visibility", on ? "visible" : "none");
       this.meshes.opacity = a("meshes");
@@ -379,8 +414,12 @@ export class Scene3D {
       m.setPaintProperty("osw-subcatch-line", "line-opacity", a("swmm"));
       m.setFilter("osw-links", ["in", ["get", "kind"], ["literal", linkKinds.filter((k) => L.visible(k))]]);
       m.setPaintProperty("osw-links", "line-opacity", a("swmm"));
-      m.setFilter("osw-markers", ["in", ["get", "kind"], ["literal", markerKinds.filter((k) => L.visible(k))]]);
+      // A themed node kind is drawn by the circles (its color and size), the others by their icons.
+      m.setFilter("osw-markers", ["in", ["get", "kind"], ["literal", markerKinds.filter((k) => L.visible(k) && !themedMarkers.includes(k))]]);
       m.setPaintProperty("osw-markers", "icon-opacity", a("swmm"));
+      m.setFilter("osw-theme-markers", ["in", ["get", "kind"], ["literal", themedMarkers.filter((k) => L.visible(k))]]);
+      m.setPaintProperty("osw-theme-markers", "circle-opacity", a("swmm"));
+      m.setPaintProperty("osw-theme-markers", "circle-stroke-opacity", a("swmm"));
       show("osw-contours", L.visible("depth") && !!st?.lines);
       show("osw-contour-labels", L.visible("depth") && !!st?.lines && !!st?.labels);
       m.setPaintProperty("osw-contours", "line-opacity", a("outputs2d"));
