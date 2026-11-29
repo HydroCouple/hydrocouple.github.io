@@ -121,6 +121,30 @@ export function loadUnits(flowUnits, concentrationUnits) {
   return /^(CMS|LPS|MLD)$/.test(flowUnits) ? { units: "kg", factor: lps * mg * 1e-6 } : { units: "lb", factor: (lps * mg) / 453592.37 };
 }
 /**
+ * A pollutant's load series (V5h, the desktop's pollutantload rate / cumulative): `flow` and `conc` the
+ * same object's samples at the report times `seconds` (report step `step`), `factor` its loadUnits
+ * factor. The rate is flow × concentration in mass per day; the cumulative load integrates flow ×
+ * concentration from the start, each sample held over the report interval ending at it — missing from
+ * the first missing sample on, never a partial total.
+ */
+export function loadSeries(flow, conc, seconds, step, factor, cumulative = false) {
+  if (!cumulative) return Array.from(flow, (q, i) => (Number.isFinite(q) && Number.isFinite(conc[i]) ? q * conc[i] * factor * 86400 : NaN));
+  const dt = sampleIntervals(seconds, step);
+  let total = 0;
+  return Array.from(flow, (q, i) => (total = Number.isFinite(q) && Number.isFinite(conc[i]) && Number.isFinite(total) ? total + q * conc[i] * factor * dt[i] : NaN));
+}
+/** A load variable's label and units (`LOAD:k` the rate, `CUMLOAD:k` the cumulative), as the desktop's descriptors. */
+export function loadVariable(variable, kind, flowUnits, pollutants, pollutantUnits) {
+  const m = /^(LOAD|CUMLOAD):(\d+)$/.exec(variable),
+    k = m && Number(m[2]),
+    load = m && (kind === "node" || kind === "link") && loadUnits(flowUnits, pollutantUnits[k]);
+  if (!load || pollutants[k] === undefined) return null;
+  const net = kind === "link" ? " net" : "";
+  return m[1] === "LOAD"
+    ? { label: pollutants[k] + net + " load (flow × concentration at report steps)", units: load.units + "/d", k, factor: load.factor, cumulative: false }
+    : { label: pollutants[k] + net + " cumulative load (integrated from report-step samples)", units: load.units, k, factor: load.factor, cumulative: true };
+}
+/**
  * The desktop dashboard's columns for a network kind (statisticsdashboarddialog.cpp), in its order,
  * then per pollutant its maximum and, on nodes and links, its load (V5e): `{key, label, units,
  * variable, by?, stat: "max" | "sum" | "integral", scale?, decimals | digits, tip?}`; `by` is the

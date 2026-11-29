@@ -9,7 +9,7 @@
  * whole.
  */
 import { plotVariables, kindNames, unitLabel, niceTicks } from "./plots.mjs";
-import { tableByObject, tableByVariable, delimited, networkStatColumns, networkStatRows, reportTable, elapsedDays, statQuery, histogram, fitLine, timeLabel, pairByTime } from "./result-tables.mjs";
+import { tableByObject, tableByVariable, delimited, networkStatColumns, networkStatRows, reportTable, elapsedDays, statQuery, histogram, fitLine, timeLabel, pairByTime, loadVariable } from "./result-tables.mjs";
 import { meshRegions, aggregates, massFactor, surfaceStatNames } from "./surface-results.mjs";
 
 const el = (tag, props = {}, ...children) => {
@@ -52,11 +52,41 @@ const networkKinds = [
  */
 export function resultsView({ ids, read, readSeries, surface = null, readSurface, summary = null, selection = null, download, onClose }) {
   const unitOf = (unit, flowUnits) => unitLabel(unit, /^(CMS|LPS|MLD)$/.test(flowUnits) ? "SI" : "US", flowUnits);
-  const label = (kind, variable, flowUnits) => {
+  /** A variable's label and units; `r` a read's result (its flow units, pollutants and their units). */
+  const label = (kind, variable, r) => {
+    const pollutant = /^POLLUT:(\d+)$/.exec(variable);
+    if (pollutant && r.pollutants?.[+pollutant[1]] !== undefined) {
+      const u = r.pollutantUnits?.[+pollutant[1]];
+      return r.pollutants[+pollutant[1]] + (u ? " (" + u + ")" : "");
+    }
+    const load = r.pollutants && loadVariable(variable, kind, r.flowUnits, r.pollutants, r.pollutantUnits || []);
+    if (load) return load.label + " (" + load.units + ")";
     const v = (plotVariables[kind] || []).find((x) => x[0] === variable);
-    const u = v ? unitOf(v[2], flowUnits) : "";
+    const u = v ? unitOf(v[2], r.flowUnits) : "";
     return (v ? v[1] : variable) + (u ? " (" + u + ")" : "");
   };
+  // The binary output's pollutants and flow units, read once: the network kinds' columns and variables follow them.
+  let output = null;
+  const outputInfo = () => (output ??= read([]).catch((e) => ((output = null), Promise.reject(e))));
+  /**
+   * A kind's variables for Table and Scatter: its results, then each pollutant's concentration and, on
+   * nodes and links, its load and cumulative load (V5h, the desktop's load descriptors).
+   */
+  async function networkVars(kind) {
+    const base = (plotVariables[kind] || []).map(([v, l]) => [v, l]);
+    if (!["node", "link", "subcatchment"].includes(kind)) return base;
+    const info = await outputInfo().catch(() => null);
+    if (!info?.pollutants?.length) return base;
+    const out = [...base];
+    info.pollutants.forEach((p, k) => {
+      out.push(["POLLUT:" + k, p]);
+      for (const v of ["LOAD:" + k, "CUMLOAD:" + k]) {
+        const d = loadVariable(v, kind, info.flowUnits, info.pollutants, info.pollutantUnits || []);
+        if (d) out.push([v, d.label]);
+      }
+    });
+    return out;
+  }
   // The 2D results file: its cell count and variables, read once (V5c).
   let info = null;
   const surfaceInfo = () => (info ??= readSurface([]).catch((e) => ((info = null), Promise.reject(e))));
@@ -183,7 +213,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     if (kind === "system") tMode.value = "variable";
     if (shown !== tShown) {
       const keep = tVariable.value,
-        vars = twoD ? (await surfaceVariables()).map((v) => [v[0], tMass() ? massLabel(v) : surfaceLabel(v)]) : (plotVariables[kind] || []).map(([v, l]) => [v, l]);
+        vars = twoD ? (await surfaceVariables()).map((v) => [v[0], tMass() ? massLabel(v) : surfaceLabel(v)]) : await networkVars(kind);
       tVariable.replaceChildren(...vars.map(([v, l]) => new Option(l, v)));
       if (vars.some(([v]) => v === keep)) tVariable.value = keep;
       if (kind !== tShown?.split(" ")[0]) {
@@ -241,14 +271,14 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
         const r = await only(read([{ key: "t", kind, variable: tVariable.value }])),
           s = r.slices[0];
         if (s.error) throw new Error(s.error);
-        tTable.show(tableByObject({ start: r.start, seconds: r.seconds, ids: r.ids[kind], values: s.values }, kindNames[kind] + " · " + label(kind, tVariable.value, r.flowUnits)));
+        tTable.show(tableByObject({ start: r.start, seconds: r.seconds, ids: r.ids[kind], values: s.values }, kindNames[kind] + " · " + label(kind, tVariable.value, r)));
       } else {
         const id = kind === "system" ? "" : (ids[kind] || []).find((x) => x.toUpperCase() === tObject.value.trim().toUpperCase());
         if (kind !== "system" && !id) return tBusy("Name a " + kindNames[kind].toLowerCase() + " of the model.");
         tBusy("Reading…");
-        const vars = plotVariables[kind] || [],
+        const vars = await networkVars(kind),
           r = await only(readSeries(vars.map(([v]) => ({ key: v, kind, id, variable: v }))));
-        const columns = r.series.filter((s) => !s.error).map((s) => [label(kind, s.key, r.flowUnits), s.values]);
+        const columns = r.series.filter((s) => !s.error).map((s) => [label(kind, s.key, r), s.values]);
         tTable.show(tableByVariable({ start: r.start, seconds: r.seconds }, columns));
       }
       tBusy("");
@@ -328,9 +358,6 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     sayPicked();
   }
   const sTable = tableBox(() => "statistics-" + (stats?.name || names[sKind.value]), { onRow: selection ? pickRow : null, more: selection ? [sZoom] : [] });
-  // The binary output's pollutants and flow units, read once: the network kinds' columns follow them.
-  let output = null;
-  const outputInfo = () => (output ??= read([]).catch((e) => ((output = null), Promise.reject(e))));
   let stats = null; // {kind, head?, name?, rows: [{id, …}], columns: [{key, label, units, decimals?, digits?, days?, text?, tip?}], title}
   async function readStats() {
     sTable.show(null);
@@ -468,7 +495,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     const refresh = async () => {
       const cell = kind.value === "cell";
       id.placeholder = cell ? "a cell number" : "an ID";
-      const vars = cell ? (await surfaceInfo()).variables.map((v) => [v[0], surfaceLabel(v)]) : (plotVariables[kind.value] || []).map(([v, l]) => [v, l]);
+      const vars = cell ? (await surfaceInfo()).variables.map((v) => [v[0], surfaceLabel(v)]) : await networkVars(kind.value);
       variable.replaceChildren(...vars.map(([v, l]) => new Option(l, v)));
       list.replaceChildren(...(cell ? [...new Set(surface.cells)].map(String) : ids[kind.value] || []).map((x) => new Option(x)));
     };
@@ -511,7 +538,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
         for (const s of r.series) {
           if (s.error) throw new Error(s.error);
           const a = net.find((n) => n.key === s.key);
-          got[s.key] = { start: r.start, seconds: r.seconds, values: s.values, label: a.id + " · " + label(a.kind, a.variable, r.flowUnits) };
+          got[s.key] = { start: r.start, seconds: r.seconds, values: s.values, label: a.id + " · " + label(a.kind, a.variable, r) };
         }
       }
       if (cells.length) {
@@ -579,10 +606,16 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     });
     c.strokeStyle = ink;
     c.lineWidth = 1.5;
+    // The fitted line inside the plot's frame only (a steep line would cross the axes' labels).
+    c.save();
+    c.beginPath();
+    c.rect(L, T, R - L, B - T);
+    c.clip();
     c.beginPath();
     c.moveTo(px(x0), py(f.a + f.b * x0));
     c.lineTo(px(x1), py(f.a + f.b * x1));
     c.stroke();
+    c.restore();
     fitText.textContent = "y = " + fmt(f.a) + " + " + fmt(f.b) + " x · R² = " + fmt(f.r2) + " · slope = " + fmt(f.b) + " · " + f.n + " report times from " + timeLabel(d.start, d.seconds[0]) + ".";
   }
   const scatterPane = el("div", { className: "results-pane", hidden: true }, X.node, Y.node, pCanvas, fitText);

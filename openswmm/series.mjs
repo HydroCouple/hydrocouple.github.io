@@ -1,4 +1,5 @@
 import { aggregate, massFactor, regionStats, surfaceStatSets } from "./surface-results.mjs";
+import { loadSeries, loadVariable } from "./result-tables.mjs";
 import {
   OutputReader,
   Output2DReader,
@@ -54,22 +55,23 @@ export function readSeries(module, bytes, requests) {
     const start = reader.startDatetime;
     // SWMM stamps report times 1 ms late: whole seconds.
     const seconds = reader.periodTimes.map((t) => Math.round((t.getTime() - start.getTime()) / 1000));
+    const flowUnits = FlowUnits[reader.flowUnits];
+    const one = (kind, id, variable) =>
+      Array.from(
+        kind === "node" ? reader.nodeSeries(id, variableCode(kind, variable)) : kind === "link" ? reader.linkSeries(id, variableCode(kind, variable)) : kind === "subcatchment" ? reader.subcatchmentSeries(id, variableCode(kind, variable)) : reader.systemSeries(OutSystemVar[variable]),
+      );
     const series = requests.map(({ key, kind, id, variable }) => {
       try {
-        const read =
-          kind === "node"
-            ? reader.nodeSeries(id, OutNodeVar[variable])
-            : kind === "link"
-              ? reader.linkSeries(id, OutLinkVar[variable])
-              : kind === "subcatchment"
-                ? reader.subcatchmentSeries(id, OutSubcatchVar[variable])
-                : reader.systemSeries(OutSystemVar[variable]);
-        return { key, values: Array.from(read) };
+        // V5h: a pollutant's load (its flow × concentration, or that integrated) from the two series.
+        const load = loadVariable(variable, kind, flowUnits, reader.pollutantIds, reader.pollutantUnits);
+        if (load) return { key, values: loadSeries(one(kind, id, kind === "node" ? "TOTAL_INFLOW" : "FLOW"), one(kind, id, "POLLUT:" + load.k), seconds, reader.reportStep, load.factor, load.cumulative) };
+        if (/^(LOAD|CUMLOAD):/.test(variable)) throw new Error("No load for " + variable + ".");
+        return { key, values: one(kind, id, variable) };
       } catch (e) {
         return { key, error: e.message || String(e) };
       }
     });
-    return { start: start.toISOString(), seconds, flowUnits: FlowUnits[reader.flowUnits], series };
+    return { start: start.toISOString(), seconds, flowUnits, pollutants: reader.pollutantIds, pollutantUnits: reader.pollutantUnits, series };
   } finally {
     reader.close();
     module.FS.unlink("/plot.out");
@@ -100,13 +102,30 @@ export function readSlices(module, bytes, requests) {
     const seconds = reader.periodTimes.map((t) => Math.round((t.getTime() - start.getTime()) / 1000));
     const ids = { node: reader.nodeIds, link: reader.linkIds, subcatchment: reader.subcatchmentIds };
     const periods = reader.periodCount;
+    const slice = (kind, variable) => {
+      const code = variableCode(kind, variable),
+        count = ids[kind].length,
+        values = new Float32Array(periods * count);
+      for (let p = 0; p < periods; p++) values.set(kind === "node" ? reader.nodeResult(p, code) : kind === "link" ? reader.linkResult(p, code) : reader.subcatchmentResult(p, code), p * count);
+      return values;
+    };
     const slices = requests.map(({ key, kind, variable }) => {
       try {
-        const code = variableCode(kind, variable),
-          count = ids[kind].length,
-          values = new Float32Array(periods * count);
-        for (let p = 0; p < periods; p++) values.set(kind === "node" ? reader.nodeResult(p, code) : kind === "link" ? reader.linkResult(p, code) : reader.subcatchmentResult(p, code), p * count);
-        return { key, kind, variable, values };
+        // V5h: a pollutant's load for every object, from its flow and concentration over the periods.
+        const load = loadVariable(variable, kind, FlowUnits[reader.flowUnits], reader.pollutantIds, reader.pollutantUnits);
+        if (load) {
+          const count = ids[kind].length,
+            q = slice(kind, kind === "node" ? "TOTAL_INFLOW" : "FLOW"),
+            c = slice(kind, "POLLUT:" + load.k),
+            values = new Float32Array(periods * count);
+          for (let k = 0; k < count; k++) {
+            const pick = (a) => Array.from({ length: periods }, (_, p) => a[p * count + k]);
+            loadSeries(pick(q), pick(c), seconds, reader.reportStep, load.factor, load.cumulative).forEach((v, p) => (values[p * count + k] = v));
+          }
+          return { key, kind, variable, values };
+        }
+        if (/^(LOAD|CUMLOAD):/.test(variable)) throw new Error("No load for " + variable + ".");
+        return { key, kind, variable, values: slice(kind, variable) };
       } catch (e) {
         return { key, kind, variable, error: e.message || String(e) };
       }

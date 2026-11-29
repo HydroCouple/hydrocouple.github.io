@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import create from "../vendor/engine/openswmm_engine.js";
 import { simulate } from "../simulation.mjs";
-import { timeLabel, tableByObject, tableByVariable, delimited, sampleIntervals, objectStats, flowVolume, loadUnits, networkStatColumns, networkStatRows, parseSummaryTables, elapsedDays, reportTable, statQuery, histogram, fitLine, pairByTime } from "../result-tables.mjs";
+import { timeLabel, tableByObject, tableByVariable, delimited, sampleIntervals, objectStats, flowVolume, loadUnits, loadSeries, loadVariable, networkStatColumns, networkStatRows, parseSummaryTables, elapsedDays, reportTable, statQuery, histogram, fitLine, pairByTime } from "../result-tables.mjs";
 
 const start = "2026-01-01T00:00:00.000Z",
   seconds = [0, 600, 1200];
@@ -191,4 +191,43 @@ test("a run saves the report's summary tables beside its output; they agree with
     tss = /^\s+O1\s+(?:[\d.]+\s+){4}([\d.]+)/m.exec(rpt.slice(rpt.indexOf("Outfall Loading Summary")))[1];
   assert.equal(outfall.rows.find((r) => r.id === "O1").c4.toFixed(3), tss);
   assert.equal(outfall.rows.at(-1).id, "System");
+});
+
+test("load series (V5h): the desktop's rate and cumulative load, labels and units; a real run agrees with the statistics", async () => {
+  // 1 CMS × 2 mg/L: 1000 L/s × 2 mg/L = 2 g/s = 172.8 kg/day; held over 1-hour report intervals.
+  const f = loadUnits("CMS", "mg/L").factor,
+    close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9 * Math.max(1, Math.abs(b)), a + " vs " + b);
+  loadSeries([1, 0.5], [2, 2], [3600, 7200], 3600, f).forEach((v, i) => close(v, [172.8, 86.4][i]));
+  loadSeries([1, 0.5], [2, 2], [3600, 7200], 3600, f, true).forEach((v, i) => close(v, [7.2, 10.8][i]));
+  const gap = loadSeries([1, NaN, 1], [2, 2, 2], [3600, 7200, 10800], 3600, f, true);
+  assert.ok(gap[0] > 0 && Number.isNaN(gap[1]) && Number.isNaN(gap[2]), "missing from the first missing sample on");
+  assert.deepEqual(loadVariable("CUMLOAD:0", "link", "CFS", ["TSS"], ["mg/L"]), { label: "TSS net cumulative load (integrated from report-step samples)", units: "lb", k: 0, factor: loadUnits("CFS", "mg/L").factor, cumulative: true });
+  assert.equal(loadVariable("LOAD:0", "node", "CMS", ["TSS"], ["mg/L"]).units, "kg/d");
+  assert.equal(loadVariable("LOAD:0", "subcatchment", "CMS", ["TSS"], ["mg/L"]), null, "no load on a subcatchment");
+  assert.equal(loadVariable("LOAD:0", "node", "CMS", ["__WATER_AGE__"], ["h"]), null);
+  // Example 1: J1's cumulative TSS load at the last report is the Statistics tab's TSS load.
+  const deck = await readFile(new URL("./fixtures/example1.inp", import.meta.url));
+  const run = await simulate(await create(), { name: "e.inp", entry: "e.inp", inputs: { "e.inp": new Uint8Array(deck) }, anchor: null, split: false });
+  const { readSlices, readSeries } = await import("../series.mjs");
+  const out = run.files["run/model.out"];
+  const r = readSlices(await create(), out, [
+    { key: "q", kind: "node", variable: "TOTAL_INFLOW" },
+    { key: "c", kind: "node", variable: "POLLUT:0" },
+    { key: "cum", kind: "node", variable: "CUMLOAD:0" },
+  ]);
+  const rows = networkStatRows(r.ids.node, networkStatColumns("node", r.flowUnits, r.pollutants, r.pollutantUnits), { TOTAL_INFLOW: r.slices[0].values, "POLLUT:0": r.slices[1].values }, r.seconds, r.step);
+  const j = r.ids.node.indexOf("J1"),
+    n = r.ids.node.length,
+    last = r.seconds.length - 1;
+  assert.equal(+r.slices[2].values[last * n + j].toPrecision(6), rows[j].load0, "the final cumulative load = the statistics' load (lb)");
+  const s = readSeries(await create(), out, [
+    { key: "rate", kind: "link", id: "C1", variable: "LOAD:0" },
+    { key: "tss", kind: "link", id: "C1", variable: "POLLUT:0" },
+    { key: "flow", kind: "link", id: "C1", variable: "FLOW" },
+    { key: "bad", kind: "subcatchment", id: "S1", variable: "LOAD:0" },
+  ]);
+  const [rate, tss, flow] = s.series;
+  rate.values.forEach((v, i) => close(v, flow.values[i] * tss.values[i] * loadUnits("CFS", "mg/L").factor * 86400));
+  assert.match(s.series[3].error, /No load for LOAD:0/);
+  assert.deepEqual([s.pollutants, s.pollutantUnits], [["TSS"], ["mg/L"]]);
 });
