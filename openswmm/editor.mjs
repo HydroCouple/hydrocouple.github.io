@@ -724,8 +724,7 @@ export class Editor {
           const r = await this.call("assignGages", scope(o));
           this.edits.push({ op: "gageassign", kind: $("objkind").value, key: null, before: r.before });
           this.closeDialog();
-          this.note();
-          this.show();
+          await this.refresh($("objkind").value, null); // generated gages and series change the lists
         },
         onCancel: () => this.closeDialog(),
       }),
@@ -1272,7 +1271,7 @@ export class Editor {
       } else if (edit.op === "sublinks") await this.call("setSubcatchLinks", edit.key, edit.before);
       else if (edit.op === "group") await this.call("setGroup", edit.kind, edit.key, edit.group, edit.before);
       else await this.call("set", edit.path, edit.key, edit.before);
-      if (["add", "rename", "delete"].includes(edit.op)) return this.refresh(edit.kind, edit.op === "add" ? null : edit.op === "rename" ? edit.before : edit.key);
+      if (["add", "rename", "delete", "gageassign"].includes(edit.op)) return this.refresh(edit.kind, edit.op === "add" ? null : edit.op === "rename" ? edit.before : edit.key);
       this.note();
     } catch (e) {
       this.fail(e);

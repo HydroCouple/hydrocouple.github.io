@@ -1,6 +1,6 @@
 /**
- * The Assign Rain Gages dialog (view, interaction phase A1a), as the desktop's (assignraingagesdialog.cpp):
- * the method, what to assign (subcatchments, RDII inflows), the scope (all objects or the map's
+ * The Assign Rain Gages dialog (view, interaction phases A1a/A1b), as the desktop's (assignraingagesdialog.cpp):
+ * the method (nearest gage; natural-neighbor interpolation, which creates gages), what to assign (subcatchments, RDII inflows), the scope (all objects or the map's
  * selection), the gage notes, Preview (the plan, nothing written) and Apply (one undo step). The session
  * computes the plan (model.mjs gageAssignPlan / assignGages); this view only gathers the choices.
  */
@@ -29,7 +29,18 @@ export function gageAssignView({ notes, selected, onPreview, onApply, onCancel }
     return [input, el("label", { className: "check" }, input, el("span", { textContent: label }))];
   };
   const group = Math.random().toString(36).slice(2, 8);
-  const [, nearest] = radio("method-" + group, "nearest", "Nearest gage (Thiessen area majority)", true);
+  const [nearestInput, nearest] = radio("method-" + group, "nearest", "Nearest gage (Thiessen area majority)", true);
+  const [interpInput, interp] = radio("method-" + group, "interpolated", "Natural-neighbor interpolation (creates gages)", false);
+  const variant = el("select", { ariaLabel: "Weighting" });
+  variant.add(new Option("Sibson (area stealing)", "sibson"));
+  variant.add(new Option("Laplace (Voronoi facet)", "laplace"));
+  const tolerance = el("input", { type: "number", min: 0.1, max: 10, step: 0.5, value: 1, ariaLabel: "Group weights within (%)" });
+  const interpOptions = el(
+    "div",
+    { hidden: true },
+    el("label", { className: "prop" }, el("span", { textContent: "Weighting" }), variant),
+    el("label", { className: "prop", title: "Objects whose interpolation weights agree within this tolerance share one generated gage." }, el("span", { textContent: "Group weights within (%)" }), tolerance),
+  );
   const [subs, subsRow] = check("Subcatchments", true);
   const [rdii, rdiiRow] = check("RDII inflows (" + notes.rdiiEntries + " node " + (notes.rdiiEntries === 1 ? "entry" : "entries") + ")", false, !notes.rdiiEntries);
   const [all, allRow] = radio("scope-" + group, "all", "All objects", true);
@@ -44,17 +55,30 @@ export function gageAssignView({ notes, selected, onPreview, onApply, onCancel }
   const preview = el("button", { type: "button", textContent: "Preview" });
   const apply = el("button", { type: "button", className: "primary", textContent: "Apply", disabled: true });
   const cancel = el("button", { type: "button", textContent: "Cancel" });
-  const options = () => ({ subcatchments: subs.checked, rdii: rdii.checked, selected: all.checked ? null : "map" });
+  const options = () => ({
+    method: interpInput.checked ? "interpolated" : "nearest",
+    laplace: variant.value === "laplace",
+    tolerance: Math.min(10, Math.max(0.1, Number(tolerance.value) || 1)) / 100,
+    subcatchments: subs.checked,
+    rdii: rdii.checked,
+    selected: all.checked ? null : "map",
+  });
   const stale = () => {
     apply.disabled = true;
     status.textContent = "Choose a method, then Preview.";
   };
-  for (const input of [subs, rdii, all, selRow.querySelector("input")]) input.addEventListener("change", stale);
+  for (const input of [subs, rdii, all, selRow.querySelector("input"), nearestInput, interpInput, variant, tolerance]) input.addEventListener("change", stale);
+  for (const input of [nearestInput, interpInput]) input.addEventListener("change", () => (interpOptions.hidden = !interpInput.checked));
   preview.onclick = async () => {
     preview.disabled = true;
     status.textContent = "Computing…";
     try {
       const { plan } = await onPreview(options());
+      if (plan.error) {
+        body.replaceChildren();
+        status.textContent = plan.error;
+        return;
+      }
       body.replaceChildren(
         ...plan.rows.slice(0, PREVIEW_ROWS).map((r) =>
           el(
@@ -69,11 +93,18 @@ export function gageAssignView({ notes, selected, onPreview, onApply, onCancel }
         ),
       );
       const lines = [plan.changed + " of " + plan.scanned + " object" + (plan.scanned === 1 ? "" : "s") + " would change."];
-      if (plan.skipped) lines.push(plan.skipped + " without a polygon or a gage left as they are.");
+      if (plan.generated?.length) {
+        const created = plan.generated.filter((g) => g.isNew).length,
+          reused = plan.generated.filter((g) => g.isUpdate).length,
+          worst = Math.max(...plan.generated.map((g) => g.relError));
+        lines.push(created + " gage(s) created, " + reused + " reused, " + plan.staleGages.length + " removed. Worst volume error " + +worst.toPrecision(3) + ".");
+      }
       if (Object.keys(plan.groupGages).length || plan.newGroups.length) lines.push(Object.keys(plan.groupGages).length + " unit hydrograph group(s) re-gaged, " + plan.newGroups.length + " created.");
+      lines.push(...(plan.warnings ?? []));
       if (plan.rows.length > PREVIEW_ROWS) lines.push("The first " + PREVIEW_ROWS + " rows are shown.");
-      status.textContent = plan.changed || plan.newGroups.length ? lines.join(" ") : "Nothing to assign.";
-      apply.disabled = !(plan.changed || plan.newGroups.length || Object.keys(plan.groupGages).length);
+      const any = plan.changed || plan.newGroups.length || Object.keys(plan.groupGages).length || plan.generated?.length || plan.staleGages?.length;
+      status.textContent = any ? lines.join(" ") : "Nothing to assign.";
+      apply.disabled = !any;
     } catch (e) {
       status.textContent = e.message || String(e);
     } finally {
@@ -92,7 +123,16 @@ export function gageAssignView({ notes, selected, onPreview, onApply, onCancel }
   return el(
     "div",
     { className: "record-editor gage-assign" },
-    el("fieldset", {}, el("legend", { textContent: "Method" }), nearest, el("p", { className: "hint", textContent: "Assign the gage whose Thiessen polygon covers the largest share of each subcatchment; an RDII node, a point, takes its nearest gage." })),
+    el(
+      "fieldset",
+      {},
+      el("legend", { textContent: "Method" }),
+      nearest,
+      el("p", { className: "hint", textContent: "Assign the gage whose Thiessen polygon covers the largest share of each subcatchment; an RDII node, a point, takes its nearest gage." }),
+      interp,
+      el("p", { className: "hint", textContent: "Area-average natural-neighbor weights over the gage network, group objects whose weights agree, and give each group a generated gage (NNG_###) whose series blends the gages' rainfall, volume conserved. Every gage must have a map location." }),
+      interpOptions,
+    ),
     el(
       "fieldset",
       {},

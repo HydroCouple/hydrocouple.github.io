@@ -14,6 +14,9 @@
  * Coordinates are the model's map units; areas their square.
  */
 
+import { naturalNeighbors, idwWeights, samplePolygon, quantizeWeights, dequantizeWeights, DEFAULT_CLUSTER_TOL } from "./nn-weights.mjs";
+import { prepare, blendPrepared, volumeOk } from "./gage-blend.mjs";
+
 /** Two sites closer than this (squared) are one site (the desktop's kSiteCoincidenceTol2). */
 const SITE_TOL2 = 1e-14;
 const dist2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2;
@@ -248,5 +251,180 @@ export function nearestPlan(input) {
     target.map((t) => (t ? "nearest gage" : "")),
     plan,
   );
+  return plan;
+}
+
+// ---- Interpolated (A1b) ----------------------------------------------------------------------------
+
+/** Generated gages: NNG_001, NNG_002, … (an earlier run's `NNG_###[_n]` names are recognized). */
+export const generatedGageName = (ordinal) => "NNG_" + String(ordinal).padStart(3, "0");
+export const isGeneratedName = (name) => /^NNG_\d{3,}(_\d+)?$/.test(name);
+/** The claim member of an RDII node, and of a unit-hydrograph group no node uses. */
+export const rdiiMember = (node) => "rdii:" + node;
+export const groupMember = (group) => "uh:" + group;
+
+/**
+ * The Interpolated plan (raingageassignment.cpp interpolatedPlan): area-averaged natural-neighbor weights
+ * per subcatchment (interior lattice samples; inverse-distance outside the network) and per RDII node,
+ * clustered by their quantized weights; each cluster becomes a generated gage whose INTENSITY series is
+ * the volume-conserving blend of the source gages under the cluster's weights. A cluster whose members
+ * an earlier run's generated gage serves reuses it (matched by member set); generated gages nothing uses
+ * any more go. `input` adds to nearestPlan's: `sources` (per site: `{name, points: [{t, value}],
+ * intervalSec, rainType, scaleFactor}`), `scfMin`, `scfMax`, `existingClaims` (`{gage: [members]}`),
+ * `gageNames`, `unlocated`, `options: {laplace, tolerance}`.
+ */
+export function interpolatedPlan(input) {
+  const plan = { rows: [], generated: [], staleGages: [], groupGages: {}, newGroups: [], warnings: [], splitGroups: 0, scanned: 0, skipped: 0, changed: 0, error: "" };
+  if (input.unlocated?.length) {
+    plan.error = "These rain gages have no map location: " + input.unlocated.join(", ") + ".\n\nInterpolation needs every gage placed. Give them coordinates, or delete them, and try again.";
+    return plan;
+  }
+  if (input.gages.length < 2) {
+    plan.error = "Interpolation needs at least two located rain gages. With one, use the nearest-gage method instead.";
+    return plan;
+  }
+  if (input.scfMax - input.scfMin > 1e-12)
+    plan.warnings.push("Snow catch factors differ across the gages (" + +input.scfMin.toPrecision(4) + " to " + +input.scfMax.toPrecision(4) + "); the generated gages use the average. SCF cannot be blended into a series because it applies only to snowfall.");
+  const blendedScf = 0.5 * (input.scfMin + input.scfMax);
+  const prepared = prepare(input.sources);
+  if (prepared.error) {
+    plan.error = prepared.error;
+    return plan;
+  }
+  const sites = input.gages.map((g) => [g.x, g.y]),
+    nGages = sites.length,
+    tol = input.options?.tolerance ?? DEFAULT_CLUSTER_TOL;
+  const nn = naturalNeighbors(sites, !!input.options?.laplace);
+  if (nn.error) plan.warnings.push("Natural-neighbor weighting is unavailable (" + nn.error + "); inverse-distance weighting was used throughout.");
+  // Weights per subcatchment (the mean over equal-area samples is the area average) and per RDII node.
+  let idwSamples = 0,
+    totalSamples = 0;
+  const weigh = (samples) => {
+    const dense = new Array(nGages).fill(0);
+    for (const p of samples) {
+      totalSamples++;
+      let w = nn.error ? null : nn.weightsAt(p);
+      if (!w) {
+        idwSamples++;
+        w = idwWeights(p, sites);
+      }
+      for (const [i, v] of w) if (i >= 0 && i < nGages) dense[i] += v;
+    }
+    return quantizeWeights(
+      dense.map((v) => v / samples.length),
+      tol,
+    );
+  };
+  const members = new Map(),
+    clusterWeights = new Map();
+  const addToCluster = (key, m) => {
+    if (!members.has(key.serialized)) members.set(key.serialized, []);
+    members.get(key.serialized).push(m);
+    if (!clusterWeights.has(key.serialized)) clusterWeights.set(key.serialized, dequantizeWeights(key, tol, nGages));
+  };
+  const describe = (key) => {
+    const byWeight = clusterWeights
+      .get(key)
+      .map((w, i) => [w, input.gages[i].name])
+      .filter(([w]) => w > 0)
+      .sort((a, b) => b[0] - a[0]);
+    const parts = byWeight.slice(0, 4).map(([w, name]) => name + " " + (w * 100).toFixed(0) + "%");
+    if (byWeight.length > 4) parts.push("…");
+    return parts.join(", ");
+  };
+  const rows = [];
+  for (const s of input.subcatchments) {
+    plan.scanned++;
+    const key = s.ring.length >= 3 ? weigh(samplePolygon(s.ring)) : { terms: [] };
+    if (!key.terms.length) {
+      plan.skipped++;
+      continue;
+    }
+    addToCluster(key, s.name);
+    rows.push({ kind: "subcatchment", object: s.name, oldGage: s.oldGage, key: key.serialized, detail: describe(key.serialized) });
+  }
+  const rdiiKey = input.rdii.map((r) => {
+    if (!r.inScope) return "";
+    const key = weigh([[r.x, r.y]]);
+    if (!key.terms.length) return "";
+    addToCluster(key, rdiiMember(r.node));
+    return key.serialized;
+  });
+  if (!members.size) {
+    plan.error = "Nothing in scope produced usable interpolation weights.";
+    return plan;
+  }
+  // Idempotency: a cluster whose member set an earlier generated gage serves reuses it.
+  const claimOwner = new Map();
+  for (const [gage, claim] of Object.entries(input.existingClaims ?? {})) claimOwner.set([...new Set(claim)].sort().join("\u001f"), gage);
+  const reused = new Set(),
+    keyToGage = new Map(),
+    names = new Set(input.gageNames ?? []);
+  let ordinal = 1;
+  const freshName = () => {
+    let name;
+    do name = generatedGageName(ordinal++);
+    while (names.has(name) || reused.has(name));
+    return name;
+  };
+  for (const key of [...members.keys()].sort()) {
+    const group = [...members.get(key)].sort();
+    const blended = blendPrepared(prepared, clusterWeights.get(key));
+    if (blended.error) {
+      plan.error = blended.error;
+      return plan;
+    }
+    if (!volumeOk(blended)) {
+      plan.error = "Volume check failed for a generated gage: the blended total is " + +blended.blendedDepth.toPrecision(8) + " against an expected " + +blended.referenceDepth.toPrecision(8) + " (relative error " + +blended.relativeError.toPrecision(3) + "). Nothing was changed.";
+      return plan;
+    }
+    const matched = claimOwner.get(group.join("\u001f"));
+    const gageName = matched ?? freshName();
+    if (matched) reused.add(matched);
+    keyToGage.set(key, gageName);
+    plan.generated.push({ gageName, seriesName: gageName + "_TS", key, members: group, points: blended.points, intervalSec: blended.intervalSec, snowFactor: blendedScf, relError: blended.relativeError, isNew: !matched, isUpdate: !!matched });
+  }
+  // Generated gages this run no longer needs, and which nothing else uses.
+  const inRun = new Set([...rows.map((r) => r.object), ...input.rdii.filter((r, i) => rdiiKey[i]).map((r) => rdiiMember(r.node))]);
+  for (const [gage, claim] of Object.entries(input.existingClaims ?? {})) {
+    if (reused.has(gage)) continue;
+    if (claim.every((m) => inRun.has(m))) plan.staleGages.push(gage);
+    else plan.warnings.push("Generated gage " + gage + " was kept — it is still assigned to objects outside this run.");
+  }
+  for (const r of rows) {
+    const { key, ...row } = r;
+    row.newGage = keyToGage.get(key);
+    row.changed = row.newGage !== row.oldGage;
+    if (row.changed) plan.changed++;
+    plan.rows.push(row);
+  }
+  planRdii(
+    input,
+    rdiiKey.map((k) => (k ? keyToGage.get(k) : "")),
+    rdiiKey.map((k) => (k ? describe(k) : "")),
+    plan,
+  );
+  if (idwSamples > 0 && totalSamples > 0) plan.warnings.push(((100 * idwSamples) / totalSamples).toFixed(1) + " % of sample points fell outside the gage network and used inverse-distance weighting.");
+  return plan;
+}
+
+/**
+ * Either method's plan with the desktop's common checks and notes (computePlan): nothing in scope or no
+ * located gage is an error; excluded gages, skipped subcatchments and split groups are warnings; generated
+ * gages are parked at the center of the gage network.
+ */
+export function computePlan(input) {
+  const rdiiInScope = input.rdii.filter((r) => r.inScope).length;
+  const fail = (error) => ({ rows: [], generated: [], staleGages: [], groupGages: {}, newGroups: [], warnings: [], splitGroups: 0, scanned: 0, skipped: 0, changed: 0, error });
+  if (!input.subcatchments.length && !rdiiInScope) return fail("Nothing is in scope: no subcatchments or RDII inflows were selected.");
+  if (!input.gages.length) return fail("No rain gage has a map location. Place the gages on the map (or give them [SYMBOLS] coordinates) first.");
+  const plan = input.options?.method === "interpolated" ? interpolatedPlan(input) : { generated: [], staleGages: [], warnings: [], error: "", ...nearestPlan(input) };
+  const pre = [];
+  if (input.unlocated?.length) pre.push(input.unlocated.length + " gage(s) have no map location and were excluded.");
+  if (input.coincident?.length) pre.push(input.coincident.length + " gage(s) share a location with another and were excluded: " + input.coincident.join(", ") + ".");
+  plan.warnings = [...pre, ...plan.warnings];
+  if (plan.skipped > 0) plan.warnings.push(plan.skipped + " subcatchment(s) were skipped for having no polygon.");
+  if (plan.splitGroups > 0) plan.warnings.push(plan.splitGroups + " unit hydrograph group(s) serve nodes under different gages and were split.");
+  plan.parkAt = [input.gages.reduce((s, g) => s + g.x, 0) / input.gages.length, input.gages.reduce((s, g) => s + g.y, 0) / input.gages.length];
   return plan;
 }

@@ -184,3 +184,45 @@ test("Assign Rain Gages on a model (A1a): the plan from the engine, applied as o
   s.restoreGageAssignment(before);
   assert.equal(decoder.decode(s.writeAll()["example1.inp"]), original);
 });
+
+test("Assign Rain Gages, Interpolated (A1b): generated gages and their blended series in the deck, reused on a re-run, undone exactly", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { default: create } = await import("../vendor/engine/openswmm_engine.js");
+  const { ModelSession } = await import("../model.mjs");
+  const decoder = new TextDecoder(),
+    encoder = new TextEncoder();
+  // Example 1 with two more gages (east, north-west); each reads the 2-yr series.
+  let deck = decoder.decode(await readFile(new URL("fixtures/example1.inp", import.meta.url)));
+  deck = deck.replace(/^(RainGage\s+VOLUME.*)$/m, "$1\nG2               VOLUME       0:05         1     TIMESERIES 2-yr\nG3               VOLUME       0:05         1     TIMESERIES 2-yr");
+  deck = deck.replace(/^(RainGage\s+-175\.841.*)$/m, "$1\nG2               1500               400\nG3               700                1500");
+  const open = async (inputs) => {
+    const s = new ModelSession(await create());
+    s.open({ name: "example1.inp", entry: "example1.inp", inputs, anchor: null, split: false });
+    return s;
+  };
+  const s = await open({ "example1.inp": encoder.encode(deck) });
+  const original = decoder.decode(s.writeAll()["example1.inp"]);
+  const options = { method: "interpolated", laplace: false, tolerance: 0.01, subcatchments: true, rdii: false, selected: null };
+  const { plan } = s.gageAssignPlan(options);
+  assert.equal(plan.error, "");
+  assert.ok(plan.generated.length >= 2, JSON.stringify(plan.generated.map((g) => g.gageName)));
+  assert.ok(plan.generated.every((g) => /^NNG_\d{3}$/.test(g.gageName) && g.isNew && g.relError <= 1e-9 && g.intervalSec === 300));
+  assert.equal(plan.rows.filter((r) => r.kind === "subcatchment").length, 7);
+  const { before } = s.assignGages(options);
+  assert.ok(before.token, "an Interpolated run is undone from the deck as it was");
+  const files = s.writeAll(),
+    text = decoder.decode(files["example1.inp"]);
+  for (const g of plan.generated) {
+    assert.match(text, new RegExp("^" + g.gageName + "\\s+INTENSITY\\s+0:05\\s+1(\\.0+)?\\s+TIMESERIES\\s+" + g.seriesName + "\\s*$", "m"), g.gageName);
+    assert.match(text, new RegExp("^" + g.seriesName + "\\s+\\d", "m"));
+  }
+  for (const r of plan.rows) assert.match(text, new RegExp("^" + r.object + "\\s+" + r.newGage + "\\s", "m"), r.object);
+  // A re-run reuses every generated gage and changes nothing.
+  const r = await open(files);
+  const again = r.gageAssignPlan(options).plan;
+  assert.equal(again.changed, 0);
+  assert.ok(again.generated.every((g) => g.isUpdate) && !again.staleGages.length, JSON.stringify(again.generated.map((g) => [g.gageName, g.isUpdate])));
+  // Undo: the deck as it was.
+  s.restoreGageAssignment(before);
+  assert.equal(decoder.decode(s.writeAll()["example1.inp"]), original);
+});

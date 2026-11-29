@@ -10,7 +10,7 @@ import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
 import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName, ensureHeatFile, heatState } from "./heat.mjs";
 import { ageTables, ageRows, setAgeRows } from "./age.mjs";
-import { eligibleGages, nearestPlan } from "./gage-assign.mjs";
+import { eligibleGages, computePlan, isGeneratedName, rdiiMember, groupMember } from "./gage-assign.mjs";
 import { rawOf as rawOfModule, withInt as withIntValue } from "./vendor/engine/mem.js";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
@@ -2537,10 +2537,12 @@ export class ModelSession {
   // ---- Assign rain gages (A1a): the desktop's Assign Rain Gages, nearest-gage method (gage-assign.mjs).
   // The plan is computed from a snapshot before anything is written; applying it is one undo step.
   /**
-   * The snapshot a plan needs and the gage notes. `options`: `{subcatchments, rdii, selected:
-   * {subcatchments, nodes} | null}` (null: all objects).
+   * The snapshot a plan needs and the gage notes. `options`: `{method: "nearest" | "interpolated",
+   * laplace, tolerance, subcatchments, rdii, selected: {subcatchments, nodes} | null}` (null: all objects).
+   * Interpolated adds the located gages' resolved rainfall (A1b), the snow catch factors and what earlier
+   * runs generated (`NNG_###` gages and the objects that use them).
    */
-  gageAssignInput({ subcatchments = true, rdii = false, selected = null } = {}) {
+  gageAssignInput({ method = "nearest", laplace = false, tolerance = 0.01, subcatchments = true, rdii = false, selected = null } = {}) {
     const s = this.solver,
       inf = s.inflows,
       raw = rawOfModule(s.module),
@@ -2586,15 +2588,38 @@ export class ModelSession {
       const { uhName, gageName } = inf.getHydrographGage(i);
       if (groups[uhName]) groups[uhName].gage = gageName;
     }
-    return {
-      input: { gages: sites, subcatchments: subs, rdii: rdiiRows, groups },
-      notes: { usable: sites.length, unlocated, coincident, rdiiEntries: entries.length },
-    };
+    const input = { gages: sites, subcatchments: subs, rdii: rdiiRows, groups, unlocated, coincident, options: { method, laplace, tolerance }, gageNames: gageIds, existingClaims: {}, sources: [], scfMin: 1, scfMax: 1 };
+    if (method === "interpolated") {
+      // What earlier runs generated, and who uses it: every subcatchment, RDII node and unused group.
+      for (const g of gageIds) if (isGeneratedName(g)) input.existingClaims[g] = [];
+      const claim = (gage, member) => input.existingClaims[gage]?.push(member);
+      s.subcatchments.ids.forEach((id, i) => {
+        const g = withIntValue(s.module, (p) => raw.swmm_subcatch_get_gage(h, i, p));
+        if (g >= 0) claim(gageIds[g], id);
+      });
+      const used = new Set(rdiiRows.map((r) => r.group));
+      for (const r of rdiiRows) claim(groups[r.group]?.gage, rdiiMember(r.node));
+      for (const [name, g] of Object.entries(groups)) if (!used.has(name)) claim(g.gage, groupMember(name));
+      // The sources' rainfall as the engine resolves it (rain type, units and scale applied), as intensity.
+      if (!unlocated.length && sites.length >= 2) {
+        s.gages.reloadRainFiles(); // a rain file edited this session is read again
+        sites.forEach((site, k) => {
+          const gage = s.gages.get(site.name),
+            rows = gage.rainfallSeries;
+          if (!rows.length) throw new Error("Rain gage \"" + site.name + "\" has no rainfall data" + (gage.dataSource === 1 ? ": its file could not be read, or is in a format the engine does not load." : "."));
+          input.sources.push({ name: site.name, points: rows.map(([t, value]) => ({ t: Math.round(t.getTime() / 1000), value })), intervalSec: Math.round(gage.rainInterval), rainType: 0, scaleFactor: 1 });
+          const scf = gage.snowFactor;
+          input.scfMin = k ? Math.min(input.scfMin, scf) : scf;
+          input.scfMax = k ? Math.max(input.scfMax, scf) : scf;
+        });
+      }
+    }
+    return { input, notes: { usable: sites.length, unlocated, coincident, rdiiEntries: entries.length } };
   }
   /** The plan (nothing written): `{plan, notes}`. */
   gageAssignPlan(options) {
     const { input, notes } = this.gageAssignInput(options);
-    return { plan: nearestPlan(input), notes };
+    return { plan: computePlan(input), notes };
   }
   /**
    * Apply the plan as the desktop's apply command does (new unit-hydrograph groups as copies of their
@@ -2605,7 +2630,23 @@ export class ModelSession {
     const s = this.solver,
       inf = s.inflows;
     const { input, notes } = this.gageAssignInput(options);
-    const plan = nearestPlan(input);
+    const plan = computePlan(input);
+    if (plan.error) throw new Error(plan.error);
+    // Interpolated creates and rewrites gages and series: the deck as it was is the undo (a reopen).
+    if (plan.generated.length || plan.staleGages.length) {
+      const token = this.entry.replace(/[^/]*$/, "") + ".undo-" + (this.undoSeq = (this.undoSeq || 0) + 1) + ".inp";
+      this.solver.write(token);
+      try {
+        // The desktop's order: series and gages exist before anything points at them; stale gages go last.
+        this.applyGenerated(plan);
+        this.applyGageGroups(plan, input);
+        this.removeStaleGages(plan);
+      } catch (e) {
+        this.restore(token);
+        throw e;
+      }
+      return { plan, notes, before: { token } };
+    }
     const before = {
       subcatchments: plan.rows.filter((r) => r.kind === "subcatchment" && r.changed).map((r) => [r.object, r.oldGage]),
       rdii: range(inf.rdiiCount).map((i) => {
@@ -2615,6 +2656,16 @@ export class ModelSession {
       groupGages: Object.keys(plan.groupGages).map((g) => [g, input.groups[g].gage]),
       newGroups: plan.newGroups.map((g) => g.name),
     };
+    this.applyGageGroups(plan, input);
+    return { plan, notes, before };
+  }
+  /**
+   * The plan's group copies (their source's responses and decay) and group gages, RDII entries moved to
+   * their new groups, and subcatchment gages (the desktop's AssignRdiiGages / AssignSubcatchGages).
+   */
+  applyGageGroups(plan, input) {
+    const s = this.solver,
+      inf = s.inflows;
     for (const g of plan.newGroups) {
       const src = input.groups[g.source];
       for (const r of src.rows) inf.addHydrograph(g.name, r.month, r.response, r.r, r.t, r.k, r);
@@ -2625,18 +2676,56 @@ export class ModelSession {
     const moves = plan.rows.filter((r) => r.kind === "rdii" && r.newGroup !== r.oldGroup);
     if (moves.length) {
       const nodes = s.nodes.ids,
-        rows = before.rdii.map(([n, uh, area]) => {
-          const m = moves.find((r) => same(r.object, nodes[n]) && same(r.oldGroup, uh));
-          return [n, m ? m.newGroup : uh, area];
+        rows = range(inf.rdiiCount).map((i) => {
+          const r = inf.getRdii(i),
+            m = moves.find((x) => same(x.object, nodes[r.nodeIndex]) && same(x.oldGroup, r.uhName));
+          return [r.nodeIndex, m ? m.newGroup : r.uhName, r.area];
         });
       for (let i = inf.rdiiCount - 1; i >= 0; i--) inf.removeRdii(i);
       for (const [n, uh, area] of rows) inf.addRdii(n, uh, area);
     }
     for (const r of plan.rows) if (r.kind === "subcatchment" && r.changed) s.subcatchments.get(r.object).gage = r.newGage;
-    return { plan, notes, before };
   }
-  /** Put a rain gage assignment back (its undo). */
+  /**
+   * The generated gages (A1b, the desktop's apply order): their INTENSITY series written (created or
+   * replaced), new gages parked at the network's center, each configured to read its series at the blend's
+   * interval with scale 1 (the sources' factors are in the series) and the averaged snow factor.
+   */
+  applyGenerated(plan) {
+    const s = this.solver;
+    for (const g of plan.generated) {
+      if (!s.tables.has(g.seriesName)) s.tables.addTimeseries(g.seriesName);
+      // As SWMM's parser encodes a date and a time: whole days, plus the time of day as a fraction (t / 86400
+      // + 25569 rounds differently, and the writer then prints 00:10:59.9999996 and the deck's spacing falls
+      // under the recording interval: ERROR 159 on reopening).
+      s.tables.asTimeseries(g.seriesName).replacePoints(g.points.map((p) => [Math.floor(p.t / 86400) + 25569 + (((p.t % 86400) + 86400) % 86400) / 86400, p.value]));
+    }
+    for (const g of plan.generated)
+      if (g.isNew) {
+        s.gages.add(g.gageName);
+        s.spatial.setGageCoord(g.gageName, plan.parkAt[0], plan.parkAt[1]);
+      }
+    for (const g of plan.generated) {
+      const gage = s.gages.get(g.gageName);
+      gage.dataSource = 0; // TIMESERIES
+      gage.timeseries = g.seriesName;
+      gage.rainType = 0; // INTENSITY: interval-independent
+      gage.rainInterval = g.intervalSec;
+      gage.scaleFactor = 1;
+      gage.snowFactor = g.snowFactor;
+    }
+  }
+  /** Generated gages no longer used, with their series (after the objects moved, so nothing points at them). */
+  removeStaleGages(plan) {
+    const s = this.solver;
+    for (const name of plan.staleGages) {
+      s.editor.deleteGage(name);
+      if (s.tables.has(name + "_TS")) s.editor.deleteTable(name + "_TS");
+    }
+  }
+  /** Put a rain gage assignment back (its undo): the deck as it was (Interpolated), or the recorded rows. */
   restoreGageAssignment(before) {
+    if (before.token) return this.restore(before.token);
     const s = this.solver,
       inf = s.inflows;
     for (const [id, gage] of before.subcatchments) if (gage) s.subcatchments.get(id).gage = gage;
