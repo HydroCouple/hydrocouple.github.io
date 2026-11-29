@@ -9,6 +9,7 @@ import { gwSourcesData, setGwSources } from "./gw-sources.mjs";
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
 import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName, ensureHeatFile } from "./heat.mjs";
+import { ageTables, ageRows, setAgeRows } from "./age.mjs";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
@@ -26,7 +27,7 @@ const subviews = {
   "link.orifice.": "ORIFICE",
   "link.outlet.": "OUTLET",
 };
-export const objectKinds = ["options", "model", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "heat", "reactions", "ueb", "components", "userflags", "node", "link", "subcatchment", "gage", "cell", "edge", "vertex", "pollutant", "landuse", "timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet", "controls", "events"];
+export const objectKinds = ["options", "model", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "heat", "age", "reactions", "ueb", "components", "userflags", "node", "link", "subcatchment", "gage", "cell", "edge", "vertex", "pollutant", "landuse", "timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet", "controls", "events"];
 /** Record kinds: edited as whole tables in the record editor rather than as property rows. */
 export const recordKinds = ["timeseries", "curve", "pattern", "hydrograph", "transect", "lid", "aquifer", "snowpack", "street", "inlet"];
 /** A new street cross-section (SWMM 5.2 [STREETS]); slopes in percent, gutter depression in in or mm. */
@@ -844,11 +845,11 @@ export class ModelSession {
   // ---- Scoped 2D section rows (surface-sections.mjs): all cells, a tag or one cell.
   /** A scoped 2D section's (or an ARD transport table's) columns and rows. */
   scopedRows(name) {
-    return transportTables.includes(name) ? transportRows(this, name) : heatTables.includes(name) ? heatRows(this, name) : scopedRows(this, name);
+    return transportTables.includes(name) ? transportRows(this, name) : heatTables.includes(name) ? heatRows(this, name) : ageTables.includes(name) ? ageRows(this, name) : scopedRows(this, name);
   }
   /** Replace a scoped 2D section's (or ARD table's) rows (checked first); returns the rows there were. */
   setScopedRows(name, rows) {
-    return transportTables.includes(name) ? setTransportRows(this, name, rows) : heatTables.includes(name) ? setHeatRows(this, name, rows) : setScopedRows(this, name, rows);
+    return transportTables.includes(name) ? setTransportRows(this, name, rows) : heatTables.includes(name) ? setHeatRows(this, name, rows) : ageTables.includes(name) ? setAgeRows(this, name, rows) : setScopedRows(this, name, rows);
   }
   /** The model's time series by name. */
   timeseriesIds() {

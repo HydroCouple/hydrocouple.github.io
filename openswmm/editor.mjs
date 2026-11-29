@@ -34,6 +34,7 @@ const kindLabels = {
   files: "Files",
   transport: "Transport (ARD)",
   heat: "Heat",
+  age: "Water age",
   reactions: "Reactions",
   ueb: "Snow (UEB)",
   components: "Process components",
@@ -68,9 +69,9 @@ const recordTitle = { timeseries: "Time series", curve: "Curve", pattern: "Time 
 /** Kinds the map can select (selection.mjs). */
 const pickKinds = ["node", "link", "subcatchment", "gage", "cell", "edge", "vertex"];
 /** Kinds edited as one whole (no object list). */
-const globalKinds = ["model", "options", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "heat", "reactions", "ueb", "components", "userflags", "controls", "events"];
+const globalKinds = ["model", "options", "options2d", "quality2d", "infil2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "heat", "age", "reactions", "ueb", "components", "userflags", "controls", "events"];
 /** Kinds that are one section card (sections.mjs). */
-const sectionKinds = ["options2d", "title", "report", "files", "transport", "heat", "ueb", "components"];
+const sectionKinds = ["options2d", "title", "report", "files", "transport", "heat", "age", "ueb", "components"];
 const node = (tag, props = {}, ...children) => {
   const n = Object.assign(document.createElement(tag), props);
   n.append(...children);
@@ -270,6 +271,7 @@ export class Editor {
     if (kind === "snow2d") return this.showScoped(kind, ["snow"], current, { groups: true });
     if (kind === "transport") return this.showScoped(kind, ["ardDispersion", "ardBoundaries", "ardSources"], current, { groups: true });
     if (kind === "heat") return this.showScoped(kind, ["heatSourceOverrides", "heatSpatial"], current, { groups: true });
+    if (kind === "age") return this.showScoped(kind, ["ageSourceOverrides"], current, { groups: true });
     if (kind === "gw2d") return this.showScoped(kind, ["aquifer", "nodeBeds", "aquiferLinks"], current, { groups: true, more: () => this.gwSourcesCard() });
     if (kind === "gwtransport2d") return this.showScoped(kind, ["gwParams", "gwSorption", "gwInitialQuality"], current, { groups: true });
     if (kind === "reactions") return this.showReactions();
