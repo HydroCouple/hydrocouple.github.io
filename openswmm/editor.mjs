@@ -19,6 +19,7 @@ import { groupCard } from "./groups-view.mjs";
 import { scopedTable } from "./scoped-table.mjs";
 import { gwSourcesView } from "./gw-sources-view.mjs";
 import { groupValues, undoValues } from "./properties.mjs";
+import { overviewLines } from "./heat.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
   options: "Simulation options",
@@ -89,7 +90,8 @@ export class Editor {
    * @param {{length: (points: number[][]) => number}} o.measure a polyline's length on the map in the
    *   model's units (a moved node's or reshaped link's conduits take it, as with the desktop's auto-length)
    */
-  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select }) {
+  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile }) {
+    this.runFile = runFile; // the current run's output ending in a suffix, or null (H5a: the heat overview)
     this.onApply = onApply;
     this.onModel = onModel; // the session's model was opened or edited (V4c: the map rereads its attributes)
     this.selected = selected; // the map's selection: "Convert to" acts on its objects of the shown kind
@@ -270,7 +272,7 @@ export class Editor {
     if (kind === "infil2d") return this.showScoped(kind, ["infilDefaults"], current);
     if (kind === "snow2d") return this.showScoped(kind, ["snow"], current, { groups: true });
     if (kind === "transport") return this.showScoped(kind, ["ardDispersion", "ardBoundaries", "ardSources"], current, { groups: true });
-    if (kind === "heat") return this.showScoped(kind, ["heatSourceOverrides", "heatSpatial"], current, { groups: true });
+    if (kind === "heat") return this.showScoped(kind, ["heatSourceOverrides", "heatSpatial"], current, { groups: true, after: () => this.heatOverviewCard() });
     if (kind === "age") return this.showScoped(kind, ["ageSourceOverrides"], current, { groups: true });
     if (kind === "gw2d") return this.showScoped(kind, ["aquifer", "nodeBeds", "aquiferLinks"], current, { groups: true, more: () => this.gwSourcesCard() });
     if (kind === "gwtransport2d") return this.showScoped(kind, ["gwParams", "gwSorption", "gwInitialQuality"], current, { groups: true });
@@ -647,7 +649,7 @@ export class Editor {
     );
   }
   /** Scoped 2D section tables (surface-sections.mjs): a line per section and its table dialog. */
-  async showScoped(kind, names, current, { groups = false, more = null } = {}) {
+  async showScoped(kind, names, current, { groups = false, more = null, after = null } = {}) {
     const props = $("props");
     let sections;
     try {
@@ -679,6 +681,30 @@ export class Editor {
       props.append(card);
     }
     if (groups) await this.showGroups(kind, null, props, current); // option cards of the same kind
+    if (after) {
+      const card = await after().catch((e) => node("div", { className: "record-card" }, node("p", { className: "hint", textContent: e.message || String(e) })));
+      if (current()) props.append(card);
+    }
+  }
+  /**
+   * The heat process overview (H5a, the desktop's "View saved and runtime process overview"): the saved
+   * state of the open model and, when the current run saved it, the domains' activation and receipts.
+   */
+  async heatOverviewCard() {
+    const saved = await this.call("heatOverview");
+    let run = null;
+    try {
+      const bytes = this.runFile?.(".heat.json");
+      run = bytes ? JSON.parse(new TextDecoder().decode(bytes)) : null;
+    } catch {
+      run = null; // an unreadable overview is no overview
+    }
+    return node(
+      "div",
+      { className: "record-card" },
+      node("h4", { className: "group-title", textContent: "Process overview" }),
+      ...overviewLines(saved, run).map((line) => node("p", { className: "hint", textContent: line })),
+    );
   }
   /** The groundwater sources card (E3d-8): how many, their names, and the dialog. */
   async gwSourcesCard() {

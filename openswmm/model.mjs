@@ -8,7 +8,7 @@ import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sect
 import { gwSourcesData, setGwSources } from "./gw-sources.mjs";
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
-import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName, ensureHeatFile } from "./heat.mjs";
+import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName, ensureHeatFile, heatState } from "./heat.mjs";
 import { ageTables, ageRows, setAgeRows } from "./age.mjs";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
@@ -2531,6 +2531,10 @@ export class ModelSession {
     if (kind === "edge") return applyEdgeGroup(this, id, key, values);
     if (kind === "vertex") return applyVertexGroup(this, id, key, values);
     return sectionKinds.includes(kind) ? applySection(this, kind, key, values) : applyGroup(this, kind, id, key, values);
+  }
+  /** The saved heat state and the thermal domains' pre-run statuses (H5a, the process overview). */
+  heatOverview() {
+    return heatState(this.solver);
   }
   /** Auto-couple nodes to the vertices they sit on (E3d-8, vertex-groups.mjs); `vertices` empty: all. */
   autoCouple(vertices) {

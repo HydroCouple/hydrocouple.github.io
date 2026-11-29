@@ -170,6 +170,11 @@ const editor = new Editor({
   // The editing session went with map edits not applied: the map shows the project's network again.
   onDiscard: () => project && showNetwork(deckNetwork(decoder.decode(project.inputs[project.entry])), null),
   onModel: () => attributesChanged(), // V4c: kinds colored by an attribute follow the model's edits
+  // H5a: the current run's output ending in `suffix` (the heat process overview), or null.
+  runFile: (suffix) => {
+    const path = run && Object.keys(run.files).find((p) => p.endsWith(suffix));
+    return path ? run.files[path] : null;
+  },
   onApply(files, count) {
     install({ ...project, inputs: { ...project.inputs, ...files } });
     persist();

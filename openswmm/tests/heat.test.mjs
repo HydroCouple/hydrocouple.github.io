@@ -301,7 +301,42 @@ test("heat results (H4): temperature named and in °C, the 2D heat fields labele
   assert.ok(Math.abs(sums[0] - all.reduce((t, c) => t + cell(c), 0)) <= 1e-6 * Math.abs(sums[0]), "all cells: " + sums[0]);
   assert.ok(Math.abs(sums[1] - cell(3)) <= 1e-6 * Math.abs(cell(3)), "cell 3");
   assert.ok(Math.abs(sums[0]) > 0, "radiation received");
+  // H5a: the run saved its heat process overview beside the output: the mesh domain active, and its
+  // cumulative radiation receipt is the budget file's domain total at the end of the run.
+  const overview = JSON.parse(decoder.decode(run.files["run/model.out.heat.json"]));
+  assert.equal(overview.format, "openswmm-heat-overview");
+  assert.deepEqual([overview.mesh.initialized, overview.mesh.surfaceActive, overview.mesh.radiativeActive, overview.mesh.bedActive], [true, true, true, true]);
+  const radiation = overview.receipts.find(([name]) => name === "mesh radiation")[1],
+    domain = all.reduce((t, c) => t + cell(c), 0);
+  assert.ok(Math.abs(radiation - domain) <= 1e-6 * Math.abs(domain), "receipt " + radiation + " vs the file's " + domain);
+  const { overviewLines } = await import("../heat.mjs");
+  const lines = overviewLines(overview, overview);
+  assert.ok(lines.includes("2D surface heat: active; radiation: active; bed: active (local bed storage)."), lines.join("\n"));
+  assert.ok(lines.some((l) => /^Measured cumulative signed receipts since initialization \(SI joules\): mesh atmosphere -?[\d.e+]+ J; mesh radiation /.test(l)), lines.join("\n"));
   // The network's temperature: the binary output's reserved column.
   const out = readSeries(await create(), run.files["run/model.out"], [{ kind: "node", id: "J1", variable: "POLLUT:0" }]);
   assert.deepEqual([out.pollutants, out.pollutantUnits], [["__TEMPERATURE__"], ["degC"]]);
+});
+
+test("heat process overview (H5a): the desktop's saved-state lines; a run without heat saves no overview", async () => {
+  const { simulate } = await import("../simulation.mjs");
+  const { overviewLines } = await import("../heat.mjs");
+  const s = await example1();
+  const saved = s.heatOverview();
+  const lines = overviewLines(saved, null);
+  assert.deepEqual(lines.slice(0, 6), [
+    "Saved network and lumped temperature transport: off.",
+    "Temperature transport is off; pollutant, reaction, MSX and water-age settings remain independent.",
+    "Water-surface heat exchange: saved off.",
+    "Radiation: saved off.",
+    "LID layer heat transfer: saved off.",
+    "1D channel-bed exchange: saved off.",
+  ]);
+  assert.equal(lines.at(-1), "Runtime activation and energy receipts are not available until the model is initialized: a run saves them.");
+  // A module saved on while heat is off is inactive for the network.
+  set(s, "Fluxes", { SURFACE_EXCHANGE: "YES" });
+  assert.ok(overviewLines(s.heatOverview(), null).includes("Water-surface heat exchange: saved on; inactive for network and lumped domains."));
+  const deck = await readFile(new URL("fixtures/example1.inp", import.meta.url));
+  const run = await simulate(await create(), { name: "example1.inp", entry: "example1.inp", inputs: { "example1.inp": new Uint8Array(deck) }, anchor: null, split: false });
+  assert.equal(Object.keys(run.files).some((p) => p.endsWith(".heat.json")), false);
 });

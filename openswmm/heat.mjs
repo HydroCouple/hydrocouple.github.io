@@ -371,6 +371,138 @@ export function applyHeat(session, key, values) {
   return heatGroups(session).find((g) => g.key === key);
 }
 
+// ---- process overview (H5a) -----------------------------------------------------------------------
+/** The desktop's runtime overview (heatconfigdialog.cpp runtimeOverviewText): modules, receipts. */
+const moduleNames = [
+  ["SURFACE_EXCHANGE", "Water-surface heat exchange"],
+  ["RADIATIVE_EXCHANGE", "Radiation"],
+  ["LAYER_CONDUCTION", "LID layer heat transfer"],
+  ["SEDIMENT_EXCHANGE", "1D channel-bed exchange"],
+];
+const meshReceipts = [
+  [4, "mesh atmosphere"],
+  [5, "mesh radiation"],
+  [7, "mesh latent heat"],
+  [9, "water to bed"],
+];
+const groundReceipts = [
+  [4, "soil advection"],
+  [6, "soil surface"],
+  [7, "soil deep boundary"],
+  [9, "soil lateral"],
+  [14, "channel contact"],
+  [15, "LID contact"],
+  [11, "soil residual"],
+];
+/**
+ * The saved heat state and the thermal domains' statuses of a model (`surface` the 2D instance of a split
+ * run), and with `receipts` the cumulative signed energy each process received since initialization, in J
+ * (summed over the cells; a receipt the engine refuses or that has no finite value is left out, as the
+ * desktop's).
+ */
+export function heatState(network, surface = null, receipts = false) {
+  const read = (f) => {
+    try {
+      return f();
+    } catch {
+      return null;
+    }
+  };
+  const h = network.heat,
+    mesh2d = surface ?? network;
+  const state = {
+    format: "openswmm-heat-overview",
+    version: 1,
+    enabled: h.enabled,
+    qualityIgnored: yes(network.options.get("IGNORE_QUALITY")),
+    modules: Object.fromEntries(moduleNames.map(([k]) => [k, h.modules.get(k)])),
+    mesh: read(() => mesh2d.heat.meshStatus),
+    ground: read(() => mesh2d.heat.groundStatus()),
+    channel: read(() => h.channelGroundStatus()),
+  };
+  if (receipts) {
+    const cells = read(() => mesh2d.surface2d.nCells) ?? 0;
+    const sum = (get, kind) => {
+      let total = 0,
+        found = false;
+      for (let first = 0; first < cells; first += 4096)
+        for (const v of get(kind, first, Math.min(4096, cells - first)))
+          if (Number.isFinite(v)) {
+            total += v;
+            found = true;
+          }
+      return found ? total : null;
+    };
+    state.receipts = [];
+    const add = (list, get) => {
+      for (const [kind, name] of list) {
+        const total = read(() => sum(get, kind));
+        if (total !== null) state.receipts.push([name, total]);
+      }
+    };
+    if (cells > 0 && state.mesh?.initialized) add(meshReceipts, (k, f, c) => mesh2d.heat.meshValues(k, f, c));
+    if (cells > 0 && state.ground?.initialized) add(groundReceipts, (k, f, c) => mesh2d.heat.groundValues(k, f, c));
+  }
+  return state;
+}
+/** Whether a model uses heat in any domain (then a run saves its overview). */
+export const heatRequested = (state) => !!(state.enabled || state.mesh?.requested || state.ground?.requested || state.channel?.requested);
+const onOff = (b) => (b ? "active" : "inactive");
+/** Eight significant digits, as the desktop's %g (1.8487729e+9; 0; 12.5). */
+const significant = (v) => {
+  const t = v.toPrecision(8);
+  return t.includes("e") ? t.replace(/\.?0+e/, "e") : String(Number(t));
+};
+const domainState = (requested, ready, active, reason) => {
+  const result = !requested ? "not requested" : !ready ? "requested; not initialized" : active ? "active" : "initialized; inactive";
+  const why = String(reason ?? "").trim();
+  return why ? result + " — " + why : result;
+};
+/**
+ * The overview's lines, in the desktop's words: the saved state (from the open model) and, when a run
+ * saved its overview, the domains' activation and receipts from that run.
+ */
+export function overviewLines(saved, run) {
+  const lines = ["Saved network and lumped temperature transport: " + (saved.enabled ? "on" : "off") + "."];
+  if (saved.qualityIgnored) lines.push("Network and lumped temperature transport is inactive while Water quality is off. Mesh temperature has a separate activation setting.");
+  else if (!saved.enabled) lines.push("Temperature transport is off; pollutant, reaction, MSX and water-age settings remain independent.");
+  for (const [k, name] of moduleNames) {
+    let state = saved.modules[k] ? "saved on" : "saved off";
+    if (saved.modules[k] && (!saved.enabled || saved.qualityIgnored)) state += "; inactive for network and lumped domains";
+    lines.push(name + ": " + state + ".");
+  }
+  const { mesh, ground, channel } = saved;
+  if (mesh) lines.push("2D heat: " + domainState(mesh.requested, false, false, mesh.reason) + ".");
+  if (ground) lines.push("Porous-soil heat: " + domainState(ground.requested, false, false, ground.reason) + ".");
+  if (channel) lines.push("Routed-channel/soil exchange: " + domainState(channel.requested, false, false, channel.reason) + ".");
+  if (!run) {
+    lines.push("Runtime activation and energy receipts are not available until the model is initialized: a run saves them.");
+    return lines;
+  }
+  lines.push("Last run:");
+  if (run.mesh) {
+    const bed = run.mesh.bedModel === 1 ? "local bed storage" : run.mesh.bedModel === 2 ? "ground-column bed" : "no bed model";
+    lines.push("2D surface heat: " + onOff(run.mesh.surfaceActive) + "; radiation: " + onOff(run.mesh.radiativeActive) + "; bed: " + onOff(run.mesh.bedActive) + " (" + bed + ").");
+    if (run.mesh.reason) lines.push("2D heat reason: " + run.mesh.reason);
+    if (run.mesh.experimental) lines.push("2D heat capability is marked experimental.");
+  }
+  if (run.ground) {
+    const g = run.ground;
+    lines.push("Porous-soil heat: " + domainState(g.requested, g.initialized, g.conductionActive || g.lateralActive, g.reason) + "; " + g.aquiferCells + " aquifer cells, " + g.standaloneCells + " standalone cells, " + g.thermalLayers + " thermal layers; lateral conduction " + onOff(g.lateralActive) + ".");
+    if (g.experimental) lines.push("Porous-soil heat capability is marked experimental.");
+  }
+  if (run.channel) {
+    const c = run.channel;
+    lines.push("Routed-channel/soil exchange: " + domainState(c.requested, c.initialized, c.exchangeActive, c.reason) + "; " + c.mappedLinks + " mapped links, " + c.contactCells + " contact cells and " + c.contactIntervals + " contact intervals.");
+    if (c.experimental) lines.push("Routed-channel/soil exchange is marked experimental.");
+  }
+  if (run.receipts?.length) {
+    lines.push("Measured cumulative signed receipts since initialization (SI joules): " + run.receipts.map(([name, j]) => name + " " + significant(j) + " J").join("; ") + ".");
+    lines.push("Activity is shown separately from receipt totals; a zero signed total does not mean that a process is disabled.");
+  } else if (run.mesh?.initialized || run.ground?.initialized) lines.push("No cumulative energy receipts are available for the initialized thermal domains.");
+  return lines;
+}
+
 // ---- tables -------------------------------------------------------------------------------------
 const nodeId = (x, id) => x.nodes.ids.find((n) => same(n, id));
 const linkId = (x, id) => x.links.ids.find((n) => same(n, id));

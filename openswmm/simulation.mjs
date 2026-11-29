@@ -1,4 +1,5 @@
 import { Solver, SplitRole, ForcingMode, ForcingTarget, EngineState } from "./vendor/engine/index.js";
+import { heatState, heatRequested } from "./heat.mjs";
 
 export function localPath(path) {
   if (
@@ -272,6 +273,14 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
       fs.writeFile(output + ".summary.json", summaryTablesJson(network));
     } catch (e) {
       warn("The report's summary tables were not saved: " + (e.message || String(e)));
+    }
+    // H5a: the heat process overview (the desktop's Heat Configuration overview) when the model uses heat:
+    // the domains' activation and the cumulative energy each process received, saved beside the output.
+    try {
+      const heat = heatState(network, surface, true);
+      if (heatRequested(heat)) fs.writeFile(output + ".heat.json", JSON.stringify(heat));
+    } catch (e) {
+      warn("The heat process overview was not saved: " + (e.message || String(e)));
     }
     if (session || checkpointed)
       for (const line of fs.readFile(report, { encoding: "utf8" }).split("\n"))
