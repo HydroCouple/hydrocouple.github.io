@@ -10,6 +10,8 @@ import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
 import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName, ensureHeatFile, heatState } from "./heat.mjs";
 import { ageTables, ageRows, setAgeRows } from "./age.mjs";
+import { eligibleGages, nearestPlan } from "./gage-assign.mjs";
+import { rawOf as rawOfModule, withInt as withIntValue } from "./vendor/engine/mem.js";
 import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
@@ -2531,6 +2533,117 @@ export class ModelSession {
     if (kind === "edge") return applyEdgeGroup(this, id, key, values);
     if (kind === "vertex") return applyVertexGroup(this, id, key, values);
     return sectionKinds.includes(kind) ? applySection(this, kind, key, values) : applyGroup(this, kind, id, key, values);
+  }
+  // ---- Assign rain gages (A1a): the desktop's Assign Rain Gages, nearest-gage method (gage-assign.mjs).
+  // The plan is computed from a snapshot before anything is written; applying it is one undo step.
+  /**
+   * The snapshot a plan needs and the gage notes. `options`: `{subcatchments, rdii, selected:
+   * {subcatchments, nodes} | null}` (null: all objects).
+   */
+  gageAssignInput({ subcatchments = true, rdii = false, selected = null } = {}) {
+    const s = this.solver,
+      inf = s.inflows,
+      raw = rawOfModule(s.module),
+      h = s.handle;
+    const gageIds = s.gages.ids,
+      nodes = s.nodes.ids;
+    const { sites, unlocated, coincident } = eligibleGages(
+      gageIds.map((name, index) => {
+        const [x, y] = s.spatial.gageCoord(name);
+        return { index, name, x, y };
+      }),
+    );
+    const picked = (list, id) => !selected || (list ?? []).some((x) => same(x, id));
+    const ring = (id) => {
+      const p = s.spatial.subcatchmentPolygon(id);
+      return Array.from({ length: p.shape[0] }, (_, k) => [p.data[2 * k], p.data[2 * k + 1]]);
+    };
+    // A subcatchment's gage read raw: a subcatchment view wraps every raw call (T1).
+    const subs = !subcatchments
+      ? []
+      : s.subcatchments.ids.flatMap((id, i) => {
+          if (!picked(selected?.subcatchments, id)) return [];
+          const g = withIntValue(s.module, (p) => raw.swmm_subcatch_get_gage(h, i, p));
+          return [{ name: id, oldGage: g >= 0 ? gageIds[g] : "", ring: ring(id) }];
+        });
+    const entries = range(inf.rdiiCount).map((i) => inf.getRdii(i));
+    const rdiiRows = entries.map((r) => {
+      const node = nodes[r.nodeIndex],
+        [x, y] = s.spatial.nodeCoord(node);
+      return { node, group: r.uhName, area: r.area, x, y, inScope: rdii && picked(selected?.nodes, node) };
+    });
+    const groups = {};
+    for (let i = 0; i < inf.hydrographGroupCount; i++) groups[inf.getHydrographGroupId(i)] = { gage: "", rows: [], decay: [] };
+    for (let i = 0; i < inf.hydrographCount; i++) {
+      const { uhName, ...row } = inf.getHydrograph(i);
+      groups[uhName]?.rows.push(row);
+    }
+    for (let i = 0; i < inf.rdiiDecayCount; i++) {
+      const { uhName, ...row } = inf.getRdiiDecay(i);
+      groups[uhName]?.decay.push(row);
+    }
+    for (let i = 0; i < inf.hydrographGageCount; i++) {
+      const { uhName, gageName } = inf.getHydrographGage(i);
+      if (groups[uhName]) groups[uhName].gage = gageName;
+    }
+    return {
+      input: { gages: sites, subcatchments: subs, rdii: rdiiRows, groups },
+      notes: { usable: sites.length, unlocated, coincident, rdiiEntries: entries.length },
+    };
+  }
+  /** The plan (nothing written): `{plan, notes}`. */
+  gageAssignPlan(options) {
+    const { input, notes } = this.gageAssignInput(options);
+    return { plan: nearestPlan(input), notes };
+  }
+  /**
+   * Apply the plan as the desktop's apply command does (new unit-hydrograph groups as copies of their
+   * source rows and decay, group gages, RDII entries moved to their new groups, subcatchment gages);
+   * returns the plan and what puts the model back (restoreGageAssignment).
+   */
+  assignGages(options) {
+    const s = this.solver,
+      inf = s.inflows;
+    const { input, notes } = this.gageAssignInput(options);
+    const plan = nearestPlan(input);
+    const before = {
+      subcatchments: plan.rows.filter((r) => r.kind === "subcatchment" && r.changed).map((r) => [r.object, r.oldGage]),
+      rdii: range(inf.rdiiCount).map((i) => {
+        const r = inf.getRdii(i);
+        return [r.nodeIndex, r.uhName, r.area];
+      }),
+      groupGages: Object.keys(plan.groupGages).map((g) => [g, input.groups[g].gage]),
+      newGroups: plan.newGroups.map((g) => g.name),
+    };
+    for (const g of plan.newGroups) {
+      const src = input.groups[g.source];
+      for (const r of src.rows) inf.addHydrograph(g.name, r.month, r.response, r.r, r.t, r.k, r);
+      for (const d of src.decay) inf.addRdiiDecay(g.name, d.response, d);
+      inf.setHydrographGage(g.name, g.gage);
+    }
+    for (const [group, gage] of Object.entries(plan.groupGages)) inf.setHydrographGage(group, gage);
+    const moves = plan.rows.filter((r) => r.kind === "rdii" && r.newGroup !== r.oldGroup);
+    if (moves.length) {
+      const nodes = s.nodes.ids,
+        rows = before.rdii.map(([n, uh, area]) => {
+          const m = moves.find((r) => same(r.object, nodes[n]) && same(r.oldGroup, uh));
+          return [n, m ? m.newGroup : uh, area];
+        });
+      for (let i = inf.rdiiCount - 1; i >= 0; i--) inf.removeRdii(i);
+      for (const [n, uh, area] of rows) inf.addRdii(n, uh, area);
+    }
+    for (const r of plan.rows) if (r.kind === "subcatchment" && r.changed) s.subcatchments.get(r.object).gage = r.newGage;
+    return { plan, notes, before };
+  }
+  /** Put a rain gage assignment back (its undo). */
+  restoreGageAssignment(before) {
+    const s = this.solver,
+      inf = s.inflows;
+    for (const [id, gage] of before.subcatchments) if (gage) s.subcatchments.get(id).gage = gage;
+    for (let i = inf.rdiiCount - 1; i >= 0; i--) inf.removeRdii(i);
+    for (const [n, uh, area] of before.rdii) inf.addRdii(n, uh, area);
+    for (const [group, gage] of before.groupGages) inf.setHydrographGage(group, gage);
+    for (const name of before.newGroups) inf.removeHydrographGroup(name);
   }
   /** The saved heat state and the thermal domains' pre-run statuses (H5a, the process overview). */
   heatOverview() {

@@ -366,7 +366,7 @@ button.link:disabled {
 /* Form controls */
 select,
 textarea,
-input:not([type="checkbox"], [type="range"], [type="file"]) {
+input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]) {
   width: 100%;
   height: 34px;
   padding: 0 10px;
@@ -386,7 +386,8 @@ input[type="file"] {
   color: var(--ink-soft);
   margin-top: 5px;
 }
-input[type="checkbox"] {
+input[type="checkbox"],
+input[type="radio"] {
   width: 16px;
   height: 16px;
   margin: 0;

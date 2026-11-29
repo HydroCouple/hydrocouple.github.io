@@ -20,6 +20,7 @@ import { scopedTable } from "./scoped-table.mjs";
 import { gwSourcesView } from "./gw-sources-view.mjs";
 import { groupValues, undoValues } from "./properties.mjs";
 import { overviewLines } from "./heat.mjs";
+import { gageAssignView } from "./gage-assign-view.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
   options: "Simulation options",
@@ -304,6 +305,7 @@ export class Editor {
       if (kind === "subcatchment") await this.showSubLinks(key, props, current);
       if (kind === "subcatchment") await this.showSubQuality(key, props, current);
       if (kind === "subcatchment") await this.showSubLids(key, props, current);
+      if ((kind === "gage" || kind === "subcatchment") && current()) props.append(this.gageAssignCard()); // A1a
       if (qualityKinds.includes(kind)) await this.showQuality(kind, key, props, current);
       if (kind === "model") await this.showClimate(props, current);
     } catch (e) {
@@ -685,6 +687,49 @@ export class Editor {
       const card = await after().catch((e) => node("div", { className: "record-card" }, node("p", { className: "hint", textContent: e.message || String(e) })));
       if (current()) props.append(card);
     }
+  }
+  /** The Assign rain gages card (A1a), on the Rain gages and Subcatchments kinds. */
+  gageAssignCard() {
+    const open = node("button", { type: "button", className: "tb ghost", textContent: "Assign rain gages…" });
+    open.onclick = () => this.openGageAssign();
+    return node(
+      "div",
+      { className: "record-card" },
+      node("h4", { className: "group-title", textContent: "Assign rain gages" }),
+      node("p", { className: "hint", textContent: "Bind rain gages to subcatchments and RDII inflows by location, as the desktop's Assign Rain Gages." }),
+      open,
+    );
+  }
+  /** The Assign Rain Gages dialog: a preview of the plan, then one undoable step. */
+  async openGageAssign() {
+    const selection = () => {
+      const items = this.selected?.() || [];
+      return { subcatchments: items.filter((i) => i.kind === "subcatchment").map((i) => i.id), nodes: items.filter((i) => i.kind === "node").map((i) => i.id) };
+    };
+    const scope = (o) => ({ ...o, selected: o.selected ? selection() : null });
+    let first;
+    try {
+      first = await this.call("gageAssignPlan", { subcatchments: true, rdii: false, selected: null });
+    } catch (e) {
+      return this.fail(e);
+    }
+    const picked = selection();
+    this.openDialog(
+      "Assign Rain Gages",
+      gageAssignView({
+        notes: first.notes,
+        selected: picked.subcatchments.length + picked.nodes.length,
+        onPreview: (o) => this.call("gageAssignPlan", scope(o)),
+        onApply: async (o) => {
+          const r = await this.call("assignGages", scope(o));
+          this.edits.push({ op: "gageassign", kind: $("objkind").value, key: null, before: r.before });
+          this.closeDialog();
+          this.note();
+          this.show();
+        },
+        onCancel: () => this.closeDialog(),
+      }),
+    );
   }
   /**
    * The heat process overview (H5a, the desktop's "View saved and runtime process overview"): the saved
@@ -1208,6 +1253,7 @@ export class Editor {
       else if (edit.op === "scoped") await this.call("setScopedRows", edit.name, edit.before);
       else if (edit.op === "gwsources") await this.call("setGwSources", edit.before);
       else if (edit.op === "autocouple") await this.call("restoreVertexCouplings", edit.before);
+      else if (edit.op === "gageassign") await this.call("restoreGageAssignment", edit.before);
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);
