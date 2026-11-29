@@ -142,7 +142,7 @@ test("the report's summary tables: the saved file, read as the desktop reads it 
   assert.deepEqual(t, { id: 10, title: "LID Performance Summary", columns: [{ name: "Total Inflow", units: "in" }], rows: [{ type: 2, index: 0, name: "S1", label: "GreenRoof", values: [1.25] }] });
   const shown = reportTable(t);
   assert.deepEqual([shown.name, shown.head, shown.columns.map((c) => c.label)], ["LID Performance", "Subcatchment", ["LID control", "Total Inflow"]]);
-  assert.deepEqual(shown.rows, [{ id: "S1", label: "GreenRoof", c0: 1.25 }]);
+  assert.deepEqual(shown.rows, [{ id: "S1", label: "GreenRoof", kind: "subcatchment", c0: 1.25 }], "each row says the object it is (V5g)");
   // An outfall table without labels, its System row, a time in days and a value the report leaves blank.
   const outfalls = reportTable(
     parseSummaryTables(
@@ -164,6 +164,7 @@ test("the report's summary tables: the saved file, read as the desktop reads it 
   );
   assert.deepEqual([outfalls.head, outfalls.columns.map((c) => [c.label, c.units, !!c.days])], ["Node", [["Max Flow", "CMS", false], ["Time of Max Occurrence", "days", true]]]);
   assert.ok(Number.isNaN(outfalls.rows[1].c1), "a blank is missing, never zero");
+  assert.deepEqual(outfalls.rows.map((r) => r.kind), ["node", null], "a System row is no object");
   assert.equal(elapsedDays(0.50357), "0 d 12:05");
   assert.equal(elapsedDays(1.5), "1 d 12:00");
   assert.equal(elapsedDays(2 / 1440), "0 d 00:02");

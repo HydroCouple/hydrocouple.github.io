@@ -41,13 +41,16 @@ const networkKinds = [
  *   surface?: {cells: number[], tags: string[]} | null,
  *   readSurface?: (requests: object[]) => Promise<any>,
  *   summary?: (() => object[]) | null,
+ *   selection?: {items: () => object[], select: (items: object[]) => void, zoom: (items: object[]) => void} | null,
  *   download: (blob: Blob, name: string) => void,
  *   onClose: () => void,
  * }} o  `surface`: the map's selected cells and the cells' tags when the run has a 2D results file;
  *   `summary`: the report's summary tables saved with the run (result-tables.mjs parseSummaryTables;
- *   throws when they cannot be read), null when the run has none.
+ *   throws when they cannot be read), null when the run has none; `selection` (V5g): the map's
+ *   selection — its objects are highlighted in the statistics and report tables, a row click selects
+ *   its object on the map (the desktop dashboard's), Zoom to selected shows them.
  */
-export function resultsView({ ids, read, readSeries, surface = null, readSurface, summary = null, download, onClose }) {
+export function resultsView({ ids, read, readSeries, surface = null, readSurface, summary = null, selection = null, download, onClose }) {
   const unitOf = (unit, flowUnits) => unitLabel(unit, /^(CMS|LPS|MLD)$/.test(flowUnits) ? "SI" : "US", flowUnits);
   const label = (kind, variable, flowUnits) => {
     const v = (plotVariables[kind] || []).find((x) => x[0] === variable);
@@ -96,7 +99,12 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     failOf = (tab) => (e) => say(tab, "Not read: " + (e.message || String(e)));
 
   /** A table with its first rows and columns shown, Export (CSV, TSV) and Copy of all of it. */
-  function tableBox(name) {
+  /**
+   * A table with its first rows and columns shown, Export (CSV, TSV) and Copy of all of it. A table
+   * whose rows are objects (`t.keys`, V5g) marks the picked ones (`t.picked`) and hands a row click to
+   * `onRow(index, event)`; `more` are further action buttons.
+   */
+  function tableBox(name, { onRow = null, more = [] } = {}) {
     const box = el("div", { className: "results-table" }),
       note = el("p", { className: "hint" }),
       csv = el("button", { type: "button", className: "tb ghost", textContent: "Export CSV…", disabled: true }),
@@ -106,23 +114,41 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     csv.onclick = () => download(new Blob([delimited(shown, ",")], { type: "text/csv" }), name() + ".csv");
     tsv.onclick = () => download(new Blob([delimited(shown, "\t")], { type: "text/tab-separated-values" }), name() + ".tsv");
     copy.onclick = () => navigator.clipboard?.writeText(delimited(shown, "\t")).then(() => (note.textContent = "Copied as tab-separated text."));
+    let body = null;
+    /** Mark the picked rows (no redraw). */
+    const mark = (picked) => {
+      if (!body || !shown?.keys) return;
+      for (const tr of body.rows) {
+        const on = !!shown.keys[tr.sectionRowIndex] && picked.has(shown.keys[tr.sectionRowIndex]);
+        tr.classList.toggle("picked", on);
+        if (shown.keys[tr.sectionRowIndex]) tr.setAttribute("aria-selected", String(on));
+      }
+    };
     const show = (t) => {
       shown = t;
       for (const b of [csv, tsv, copy]) b.disabled = !t;
+      body = null;
       if (!t) return box.replaceChildren();
       const cols = Math.min(t.head.length, SHOWN_COLUMNS + 1),
         rows = t.rows.slice(0, SHOWN_ROWS);
-      box.replaceChildren(
-        el(
-          "table",
-          { className: "record-table" },
-          el("thead", {}, el("tr", {}, ...t.head.slice(0, cols).map((h, i) => el("th", { textContent: h, title: t.tips?.[i] || "" })))),
-          el("tbody", {}, ...rows.map((r) => el("tr", {}, ...r.slice(0, cols).map((v) => el("td", { textContent: fmt(v) }))))),
-        ),
-      );
+      body = el("tbody", {}, ...rows.map((r, i) => el("tr", { className: t.keys?.[i] ? "selectable" : "" }, ...r.slice(0, cols).map((v) => el("td", { textContent: fmt(v) })))));
+      if (onRow) {
+        const objectRow = (e) => {
+          const tr = e.target.closest("tr");
+          return tr && shown?.keys?.[tr.sectionRowIndex] ? tr : null;
+        };
+        // Shift-click picks a range of rows, not text.
+        body.onmousedown = (e) => e.shiftKey && objectRow(e) && e.preventDefault();
+        body.onclick = (e) => {
+          const tr = objectRow(e);
+          if (tr) onRow(tr.sectionRowIndex, e);
+        };
+      }
+      box.replaceChildren(el("table", { className: "record-table" }, el("thead", {}, el("tr", {}, ...t.head.slice(0, cols).map((h, i) => el("th", { textContent: h, title: t.tips?.[i] || "" })))), body));
+      if (t.picked) mark(t.picked);
       note.textContent = t.rows.length > SHOWN_ROWS || t.head.length > cols ? "Showing " + rows.length + " of " + t.rows.length + " rows and " + (cols - 1) + " of " + (t.head.length - 1) + " columns; Export writes them all." : "";
     };
-    return { show, node: el("div", {}, el("div", { className: "results-actions" }, csv, tsv, copy), note, box) };
+    return { show, mark, node: el("div", {}, el("div", { className: "results-actions" }, csv, tsv, copy, ...more), note, box) };
   }
 
   // ---- Table: by object (one variable: a row per object, a column per time) or by variable.
@@ -258,7 +284,50 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     sColumn = select("Histogram of", []),
     sBins = el("input", { type: "number", min: 2, max: 50, step: 1, value: 10, ariaLabel: "Histogram bins" }),
     sCanvas = el("canvas", { className: "results-chart", width: 640, height: 220, ariaLabel: "Frequency distribution" });
-  const sTable = tableBox(() => "statistics-" + (stats?.name || names[sKind.value]));
+  // Row selection (V5g, the desktop dashboard's): the map's selected objects are highlighted; a click
+  // selects a row's object on the map (Ctrl or ⌘ adds or removes one, Shift a range), replacing the
+  // map's selection with this table's picked rows; Zoom to selected closes Results and shows them.
+  const objectKey = (kind, id) => kind + "|" + id;
+  let mapPicked = new Set((selection?.items() || []).filter((i) => ["node", "link", "subcatchment"].includes(i.kind)).map((i) => objectKey(i.kind, i.id)));
+  let rowKeys = [], // the shown statistics rows' objects (null: not an object)
+    anchor = -1,
+    statsText = "";
+  const sZoom = el("button", { type: "button", className: "tb ghost", textContent: "Zoom to selected", disabled: true });
+  const itemsOf = (keys) =>
+    [...keys].map((k) => {
+      const [kind, ...rest] = k.split("|");
+      return { kind, id: rest.join("|") };
+    });
+  sZoom.onclick = () => selection?.zoom(itemsOf(mapPicked));
+  const pickedHere = () => rowKeys.filter((k) => k && mapPicked.has(k));
+  const sayPicked = () => {
+    const n = pickedHere().length;
+    sZoom.disabled = !mapPicked.size;
+    sBusy(statsText + (n ? " " + n + " selected." : ""));
+  };
+  function pickRow(i, e) {
+    if (!selection) return;
+    const key = rowKeys[i],
+      here = new Set(pickedHere());
+    let next;
+    if (e.shiftKey && anchor >= 0) {
+      next = e.ctrlKey || e.metaKey ? here : new Set();
+      for (let j = Math.min(anchor, i); j <= Math.max(anchor, i); j++) if (rowKeys[j]) next.add(rowKeys[j]);
+    } else if (e.ctrlKey || e.metaKey) {
+      next = here;
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      anchor = i;
+    } else {
+      next = new Set([key]);
+      anchor = i;
+    }
+    mapPicked = next;
+    selection.select(itemsOf(next));
+    sTable.mark(next);
+    sayPicked();
+  }
+  const sTable = tableBox(() => "statistics-" + (stats?.name || names[sKind.value]), { onRow: selection ? pickRow : null, more: selection ? [sZoom] : [] });
   // The binary output's pollutants and flow units, read once: the network kinds' columns follow them.
   let output = null;
   const outputInfo = () => (output ??= read([]).catch((e) => ((output = null), Promise.reject(e))));
@@ -329,12 +398,18 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     // The desktop's rounding; a report time in days as "d hh:mm"; a text column as it is.
     const rows = stats.rows.filter(test),
       shown = (c, v) => (c.text ? v : !Number.isFinite(v) ? "" : c.days ? elapsedDays(v) : c.decimals !== undefined ? v.toFixed(c.decimals) : v);
+    // Each row's object (V5g): a network kind's rows are its objects; a report row says its kind (a System row is none); 2D regions are none.
+    rowKeys = rows.map((r) => (stats.kind === "region" ? null : stats.head ? (r.kind ? objectKey(r.kind, r.id) : null) : objectKey(stats.kind, r.id)));
+    anchor = -1;
     sTable.show({
       head: [stats.head || names[stats.kind], ...stats.columns.map((c) => c.label + (c.units ? " (" + c.units + ")" : ""))],
       tips: ["", ...stats.columns.map((c) => c.tip || "")],
       rows: rows.map((r) => [r.id, ...stats.columns.map((c) => shown(c, r[c.key]))]),
+      keys: rowKeys,
+      picked: mapPicked,
     });
-    sBusy(rows.length + " of " + stats.rows.length + " " + (stats.head ? "rows" : names[stats.kind].toLowerCase() + "s") + " · " + stats.title + ".");
+    statsText = rows.length + " of " + stats.rows.length + " " + (stats.head ? "rows" : names[stats.kind].toLowerCase() + "s") + " · " + stats.title + ".";
+    sayPicked();
     drawHistogram(rows);
   }
   function drawHistogram(rows = []) {

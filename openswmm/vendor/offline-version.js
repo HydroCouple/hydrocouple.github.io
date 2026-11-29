@@ -1,1 +1,1 @@
-self.workbenchVersion = "7a8c904778414638";
+self.workbenchVersion = "be3972b83a65ffc0";

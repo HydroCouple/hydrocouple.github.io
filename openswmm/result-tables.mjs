@@ -232,7 +232,8 @@ export function reportTable(table) {
     title: table.title,
     head: sub ? "Subcatchment" : link ? "Link" : "Node",
     columns,
-    rows: table.rows.map((r) => Object.fromEntries([["id", r.name], ["label", r.label], ...r.values.map((v, i) => ["c" + i, v])])),
+    // `kind`: the object a row is (a System row is none), for selecting it on the map (V5g).
+    rows: table.rows.map((r) => Object.fromEntries([["id", r.name], ["label", r.label], ["kind", ["node", "link", "subcatchment"][r.type] ?? null], ...r.values.map((v, i) => ["c" + i, v])])),
   };
 }
 

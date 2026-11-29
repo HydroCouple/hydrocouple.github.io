@@ -756,6 +756,66 @@ export class ModelView {
       this.map.fitBounds(this.lonLatBounds(), { padding: 55, duration: 0, maxZoom: 20 });
     this.draw();
   }
+  /**
+   * Zoom and pan so `items` (selection items) fill the view (V5g, the desktop dashboard's Zoom to
+   * Selected): their extent padded by a tenth, or a single point given a twentieth of the model's
+   * extent. Returns false when none of them has a shape on the map.
+   */
+  zoomTo(items) {
+    let l = Infinity,
+      b = Infinity,
+      r = -Infinity,
+      t = -Infinity;
+    const add = ([x, y]) => {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      [l, r, b, t] = [Math.min(l, x), Math.max(r, x), Math.min(b, y), Math.max(t, y)];
+    };
+    for (const item of items) {
+      const shape = this.shapeOf(item);
+      if (!shape) continue;
+      if (shape.point) add(shape.point);
+      for (const p of shape.line || shape.ring || []) add(p);
+    }
+    if (!(l <= r) || !this.bounds) return false;
+    const [L, B, R, T] = this.bounds,
+      w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight;
+    const buffer = Math.max(R - L, T - B) / 20,
+      padX = r - l > 0 ? (r - l) / 10 : buffer / 2,
+      padY = t - b > 0 ? (t - b) / 10 : buffer / 2;
+    [l, r, b, t] = [l - padX, r + padX, b - padY, t + padY];
+    if (this.map && this.placement) {
+      const corners = [
+        [l, b],
+        [r, t],
+        [l, t],
+        [r, b],
+      ].map(([x, y]) => this.placement.toLonLat(x, y));
+      const lons = corners.map((c) => c[0]),
+        lats = corners.map((c) => c[1]);
+      this.map.fitBounds(
+        [
+          [Math.min(...lons), Math.min(...lats)],
+          [Math.max(...lons), Math.max(...lats)],
+        ],
+        { padding: 55, duration: 0, maxZoom: 21 },
+      );
+    } else {
+      // As project(): the model's scale times the zoom, the selection's centre at the view's.
+      const base = Math.min(w / Math.max(1, R - L), h / Math.max(1, T - B)) * 0.76;
+      this.zoom = Math.min(100, Math.max(0.1, Math.min(w / (r - l), h / (t - b)) / base));
+      const sc = base * this.zoom;
+      this.pan = [-((l + r) / 2 - (R + L) / 2) * sc, ((b + t) / 2 - (B + T) / 2) * sc];
+    }
+    this.draw();
+    return true;
+  }
+  /** A network object as a selection item, typed as a map pick is ("J1 · junction"). */
+  itemOf(kind, id) {
+    const ids = this.network?.ids || {};
+    const leaf = { node: nodeKinds, link: linkKinds, subcatchment: ["subcatchments"] }[kind]?.find((k) => ids[k]?.includes(id));
+    return { kind, id, type: leaf ? typeNames[leaf] || (kind === "subcatchment" ? "subcatchment" : kind) : kind };
+  }
   scale(f) {
     if (this.map) this.map.zoomTo(this.map.getZoom() + Math.log2(f));
     else this.zoom = Math.min(100, Math.max(0.1, this.zoom * f));

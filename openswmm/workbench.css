@@ -1892,6 +1892,14 @@ dialog:has(.inflows-editor) {
   font-weight: 600;
   color: var(--ink-mute);
 }
+/* V5g: statistics rows that are objects can be selected; the map's selected ones are highlighted. */
+.results-table tr.selectable {
+  cursor: pointer;
+}
+.results-table tr.picked td {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
 /* E3d-8: the groundwater source whose species terms are shown. */
 .gw-sources tr.picked td {
   background: var(--accent-soft, rgba(47, 111, 176, 0.12));

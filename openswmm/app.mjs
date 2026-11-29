@@ -1302,6 +1302,15 @@ $("results").onclick = async () => {
       surface: h5 ? { cells: selection.items.filter((i) => i.kind === "cell").map((i) => Number(i.id)), tags } : null,
       readSurface: (requests) => readOutput("surface-results", { requests }, h5),
       summary: summary ? () => parseSummaryTables(decoder.decode(summary)) : null,
+      // V5g: the map's selection, highlighted in the statistics tables; a row click selects on the map.
+      selection: {
+        items: () => selection.items,
+        select: (items) => selection.set(items.map((i) => view.itemOf(i.kind, i.id)), "results"),
+        zoom: (items) => {
+          $("dialog").close();
+          view.zoomTo(items.map((i) => view.itemOf(i.kind, i.id)));
+        },
+      },
       download,
       onClose: () => $("dialog").close(),
     }),
