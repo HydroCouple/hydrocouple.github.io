@@ -13,9 +13,10 @@ import { options2dGroups, applyOptions2d } from "./options2d.mjs";
 import { frostFields, frostDefaults, frostValues } from "./properties.mjs";
 import { groundwaterGroups, applyGroundwater } from "./groundwater-options.mjs";
 import { restartGroups, applyRestart } from "./restart.mjs";
+import { heatGroups, applyHeat } from "./heat.mjs";
 
 /** Edit object kinds that are one section of the deck (E3c) or one settings card (E3d-1). */
-export const sectionKinds = ["options2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "ueb", "components"];
+export const sectionKinds = ["options2d", "snow2d", "gw2d", "gwtransport2d", "title", "report", "files", "transport", "heat", "ueb", "components"];
 /** The ARD transport component; its settings are saved only in its file ([PROCESS_COMPONENTS]). */
 const ARD = "org.hydrocouple.openswmm.transport.ard";
 /** The desktop's UEB parameters (openswmm.gui snowclimatesettings.h uebFields): key, label, group, range. */
@@ -108,6 +109,7 @@ export function sectionGroups(session, kind) {
   const x = session.solver;
   if (kind === "options2d") return options2dGroups(session);
   if (kind === "gw2d" || kind === "gwtransport2d") return groundwaterGroups(session, kind);
+  if (kind === "heat") return heatGroups(session); // H1
   if (kind === "snow2d") {
     if (!session.cells?.mannings?.length) return [{ key: "snow-none", title: "2D snow", fields: [], note: "This model has no 2D surface." }];
     const o = x.surface2d.snow.options,
@@ -215,7 +217,7 @@ export function sectionGroups(session, kind) {
           const args = x.processComponents.arguments(c.id).map(([n, v]) => n + "=" + v);
           return { name: "c" + i, label: c.id, type: "text", value: [c.config, ...args].filter(Boolean).join(" "), readonly: true };
         }),
-        note: rows.length ? "Components the model registers ([PROCESS_COMPONENTS]) and their files; the transport card registers its own." : "This model registers no process components ([PROCESS_COMPONENTS]).",
+        note: rows.length ? "Components the model registers ([PROCESS_COMPONENTS]) and their files; the transport and heat cards register their own." : "This model registers no process components ([PROCESS_COMPONENTS]).",
       },
     ];
   }
@@ -230,6 +232,7 @@ const ardRow = (x) => [...x.processComponents].find((c) => c.id === ARD) ?? null
 export function applySection(session, kind, key, values) {
   const x = session.solver;
   if (kind === "options2d") return applyOptions2d(session, key, values);
+  if (kind === "heat") return applyHeat(session, key, values);
   if (kind === "gw2d" || kind === "gwtransport2d") return applyGroundwater(session, kind, key, values);
   if (kind === "files" && (key === "restart" || key === "restartRecord")) {
     applyRestart(session, key, values);
@@ -345,7 +348,7 @@ export function applySection(session, kind, key, values) {
     for (const [k, n] of numbers) snow.setOption(k, n);
     snow.monthlyRanges = ranges;
   } else if (kind === "components") {
-    throw new Error("Process components are listed here; the transport card registers its own.");
+    throw new Error("Process components are listed here; the transport and heat cards register their own.");
   } else throw new Error("No section card " + key + " for " + kind + ".");
   return sectionGroups(session, kind).find((g) => g.key === key);
 }

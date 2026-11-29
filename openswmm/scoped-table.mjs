@@ -43,7 +43,8 @@ export function scopedTable(data, { onSave, onCancel }) {
             input.add(new Option(c.blankLabel ?? "— choose —", ""));
             for (const v of c.choices) input.add(new Option(c.labels?.[v] ?? v, v));
             input.value = row.values[c.key] ?? "";
-          } else input = el("input", { type: "number", step: "any", value: row.values[c.key] ?? "", ariaLabel: c.label + " of row " + n });
+          } else if (c.type === "text") input = el("input", { type: "text", value: row.values[c.key] ?? "", spellcheck: false, ariaLabel: c.label + " of row " + n });
+          else input = el("input", { type: "number", step: "any", value: row.values[c.key] ?? "", ariaLabel: c.label + " of row " + n });
           input.oninput = input.onchange = () => (row.values[c.key] = input.value === "" ? "" : c.type === "number" ? Number(input.value) : input.value);
           return el("td", {}, input);
         });

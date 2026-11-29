@@ -1,0 +1,160 @@
+// Heat configuration (interaction phase H1): the desktop's Heat Configuration cards and tables over the
+// engine's heat API — written in one transaction, the heat component registered as <model>.heat on the
+// first change, saved with the deck (writeAll) and reopened; the desktop's checks before the engine's
+// refusals; undo of the first change takes the registration back.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import create from "../vendor/engine/openswmm_engine.js";
+import { ModelSession } from "../model.mjs";
+import { groupValues } from "../properties.mjs";
+import { HEAT } from "../heat.mjs";
+
+const decoder = new TextDecoder(),
+  encoder = new TextEncoder();
+async function open(name, inputs) {
+  const session = new ModelSession(await create());
+  session.open({ name, entry: name, inputs, anchor: null, split: false });
+  return session;
+}
+const example1 = async (heat) => {
+  const deck = await readFile(new URL("fixtures/example1.inp", import.meta.url));
+  const inputs = { "example1.inp": new Uint8Array(deck) };
+  if (heat) {
+    inputs["example1.inp"] = encoder.encode(decoder.decode(deck) + '\n[PROCESS_COMPONENTS]\norg.hydrocouple.openswmm.heat config="example1.heat"\n');
+    inputs["example1.heat"] = encoder.encode(heat);
+  }
+  return open("example1.inp", inputs);
+};
+const coupled = async () => open("coupled.inp", { "coupled.inp": new Uint8Array(await readFile(new URL("../examples/coupled.inp", import.meta.url))) });
+const card = (s, title) => s.groups("heat", null).find((g) => g.title === title);
+const set = (s, title, changes) => s.setGroup("heat", null, card(s, title).key, { ...groupValues(card(s, title)), ...changes });
+const value = (g, name) => g.fields.find((f) => f.name === name).value;
+const heatFile = (files) => decoder.decode(files["example1.heat"] ?? files["coupled.heat"] ?? new Uint8Array());
+const registered = (s) => [...s.solver.processComponents].filter((c) => c.id === HEAT).map((c) => c.config);
+
+test("heat cards: the desktop's tabs, written on the first change into <model>.heat, saved and reopened", async () => {
+  const s = await example1();
+  assert.deepEqual(s.groups("heat", null).map((g) => g.title), ["Heat transport", "Sources", "Fluxes", "Radiative", "Solar", "Cloud", "Channel bed and ground"]);
+  assert.match(card(s, "Heat transport").note, /Heat transport is off/);
+  assert.match(card(s, "Heat transport").note, /registers the heat component with example1\.heat/);
+  // HEAT_TRANSPORT alone is a deck option: no component yet.
+  set(s, "Heat transport", { enabled: "YES" });
+  assert.equal(s.solver.options.get("HEAT_TRANSPORT"), "YES");
+  assert.deepEqual(registered(s), []);
+  // The first heat setting registers the component.
+  const after = set(s, "Sources", { "set:DWF": "YES", "t:DWF": 15, "set:INITIAL_STATE": "YES", "t:INITIAL_STATE": 12 });
+  assert.equal(value(after, "set:DWF"), "YES");
+  assert.deepEqual(registered(s), ["example1.heat"]);
+  set(s, "Fluxes", { SURFACE_EXCHANGE: "YES", RADIATIVE_EXCHANGE: "YES", dry: "1" });
+  set(s, "Solar", { site: "YES", LATITUDE: 41.7, LONGITUDE: -111.8, TIMEZONE: -7 });
+  set(s, "Radiative", { mode: "COMPUTED", ALBEDO: 0.08, SKY_VIEW: 0.9, lcSet: "YES", lc: 15 });
+  set(s, "Cloud", { on: "YES", from: "CONSTANT", fraction: 0.4 });
+  set(s, "Channel bed and ground", { BED_THICKNESS: 0.3, groundSet: "YES", groundFrom: "CONSTANT", ground: 10, initSet: "YES", init: 11, MESH_POROSITY: 0.35, GROUND_SOURCE: "1" });
+  const files = s.writeAll();
+  assert.deepEqual(Object.keys(files).sort(), ["example1.heat", "example1.inp"]);
+  assert.match(decoder.decode(files["example1.inp"]), /org\.hydrocouple\.openswmm\.heat\s+config="example1\.heat"/);
+  const text = heatFile(files);
+  for (const line of ["DWF GLOBAL 15", "INITIAL_STATE GLOBAL 12", "SURFACE_EXCHANGE ON", "RADIATIVE_EXCHANGE ON", "DRY_ELEMENT_TEMPERATURE AIR", "SHORTWAVE GLOBAL COMPUTED", "ALBEDO GLOBAL 0.08", "SKY_VIEW GLOBAL 0.9", "LANDCOVER_TEMPERATURE GLOBAL 15", "LATITUDE GLOBAL 41.7", "TIMEZONE GLOBAL -7", "FRACTION GLOBAL 0.4", "BED_THICKNESS GLOBAL 0.3", "GROUND_TEMPERATURE GLOBAL 10", "INITIAL_TEMPERATURE GLOBAL 11", "MESH_POROSITY GLOBAL 0.35", "GROUND_SOURCE GLOBAL MESH_CONTACTS"])
+    assert.ok(text.split("\n").some((l) => l.trim().split(/\s+/).join(" ") === line), line + " in\n" + text);
+  // An untouched default writes nothing: no elevation, no rainfall row.
+  assert.doesNotMatch(text, /ELEVATION|RAINFALL/);
+  const r = await open("example1.inp", files);
+  assert.equal(value(card(r, "Sources"), "t:DWF"), 15);
+  assert.equal(value(card(r, "Radiative"), "mode"), "COMPUTED");
+  assert.equal(value(card(r, "Radiative"), "lc"), 15);
+  assert.equal(value(card(r, "Solar"), "site"), "YES");
+  assert.equal(value(card(r, "Channel bed and ground"), "GROUND_SOURCE"), "1");
+  assert.equal(value(card(r, "Channel bed and ground"), "initSet"), "YES");
+  assert.equal(value(card(r, "Fluxes"), "dry"), "1");
+});
+
+test("heat cards: the desktop's checks before the engine's refusals; a refused card changes nothing", async () => {
+  const s = await example1();
+  assert.throws(() => set(s, "Radiative", { mode: "COMPUTED" }), /needs the site/);
+  assert.throws(() => set(s, "Radiative", { mode: "CONSTANT", shortwave: 1600 }), /between 0 and 1500/);
+  assert.throws(() => set(s, "Sources", { "set:GW": "YES", "t:GW": 120 }), /between -50 and 100/);
+  assert.throws(() => set(s, "Solar", { site: "YES", LATITUDE: 95, LONGITUDE: 0 }), /Latitude.*between -90 and 90/);
+  assert.throws(() => set(s, "Cloud", { on: "YES", from: "TIMESERIES", series: "" }), /cloud fraction time series/);
+  assert.throws(() => set(s, "Channel bed and ground", { THERMAL_DIFFUSIVITY: 0 }), /more than 0/);
+  assert.deepEqual(registered(s), [], "nothing refused registers the component");
+  // The site cannot go while the shortwave is computed from it.
+  set(s, "Solar", { site: "YES", LATITUDE: 40, LONGITUDE: -110 });
+  set(s, "Radiative", { mode: "COMPUTED" });
+  assert.throws(() => set(s, "Solar", { site: "NO" }), /choose a constant or a time series/);
+  assert.equal(value(card(s, "Solar"), "site"), "YES");
+});
+
+test("heat cards: shortwave and cloud series switch back to constants; ground series", async () => {
+  const s = await example1();
+  const ts = s.timeseriesIds()[0];
+  set(s, "Radiative", { mode: "TIMESERIES", swSeries: ts });
+  assert.equal(s.solver.heat.shortwaveTimeseries, ts);
+  set(s, "Radiative", { mode: "CONSTANT", shortwave: 300 });
+  assert.equal(value(card(s, "Radiative"), "mode"), "CONSTANT");
+  assert.equal(value(card(s, "Radiative"), "shortwave"), 300);
+  set(s, "Cloud", { on: "YES", from: "TIMESERIES", series: ts });
+  assert.equal(value(card(s, "Cloud"), "from"), "TIMESERIES");
+  set(s, "Cloud", { from: "CONSTANT", fraction: 0.25 });
+  assert.equal(value(card(s, "Cloud"), "from"), "CONSTANT", "the series is unbound");
+  assert.equal(value(card(s, "Cloud"), "fraction"), 0.25);
+  set(s, "Cloud", { on: "NO" });
+  assert.equal(value(card(s, "Cloud"), "on"), "NO");
+  set(s, "Channel bed and ground", { groundSet: "YES", groundFrom: "TIMESERIES", groundSeries: ts });
+  assert.match(heatFile(s.writeAll()), new RegExp("GROUND_TEMPERATURE GLOBAL TIMESERIES " + ts));
+  set(s, "Channel bed and ground", { groundSet: "NO" });
+  assert.equal(value(card(s, "Channel bed and ground"), "groundSet"), "NO");
+});
+
+test("heat cards: an existing heat file is read; undo of the first change takes the registration back", async () => {
+  const s = await example1("[HEAT_SOURCES]\nEXTERNAL_INFLOW GLOBAL 18\n\n[HEAT_FLUXES]\nSURFACE_EXCHANGE ON\n\n[RADIATIVE_FLUXES]\nALBEDO GLOBAL 0.08\n");
+  assert.equal(value(card(s, "Sources"), "t:EXTERNAL_INFLOW"), 18);
+  assert.equal(value(card(s, "Fluxes"), "SURFACE_EXCHANGE"), "YES");
+  assert.equal(value(card(s, "Radiative"), "ALBEDO"), 0.08);
+  assert.match(card(s, "Heat transport").note, /saved in example1\.heat/);
+  // A model without the component: the card's undo values say so, and undo removes it again.
+  const t = await example1();
+  const before = card(t, "Fluxes");
+  assert.equal(before.restore.registered, false);
+  set(t, "Fluxes", { SEDIMENT_EXCHANGE: "YES" });
+  assert.deepEqual(registered(t), ["example1.heat"]);
+  t.setGroup("heat", null, "fluxes", { restore: before.restore });
+  assert.deepEqual(registered(t), []);
+  assert.equal(value(card(t, "Fluxes"), "SEDIMENT_EXCHANGE"), "NO");
+  assert.deepEqual(Object.keys(t.writeAll()), ["example1.inp"]);
+});
+
+test("heat tables: source overrides and spatial properties, the desktop's rules, saved and reopened", async () => {
+  const s = await coupled();
+  const node = s.solver.nodes.ids[0],
+    link = s.solver.links.ids[0];
+  assert.deepEqual(s.scopedRows("heatSourceOverrides").rows, []);
+  assert.throws(() => s.setScopedRows("heatSourceOverrides", [{ values: { source: "GW", node, value: 15 } }]), /dry weather flow or external inflow/);
+  assert.throws(() => s.setScopedRows("heatSourceOverrides", [{ values: { source: "DWF", node, value: 15 } }, { values: { source: "DWF", node: node.toLowerCase(), value: 16 } }]), /repeats/);
+  s.setScopedRows("heatSourceOverrides", [{ values: { source: "DWF", node, value: 15 } }]);
+  assert.deepEqual(s.scopedRows("heatSourceOverrides").rows, [{ values: { source: "DWF", node, value: 15 } }]);
+  const spatial = (rows) => s.setScopedRows("heatSpatial", rows.map((values) => ({ values })));
+  assert.throws(() => spatial([{ property: "BED_THICKNESS", scope: "NODE", element: node, value: 0.3 }]), /cannot target nodes/);
+  assert.throws(() => spatial([{ property: "GROUND_SOURCE", scope: "CELL2D", element: "1", value: 1 }]), /link or a network tag only/);
+  assert.throws(() => spatial([{ property: "ALBEDO", scope: "CELL2D", element: "0", value: 0.2 }]), /number from 1 to 8/);
+  assert.throws(() => spatial([{ property: "ALBEDO", scope: "TAG", element: "nosuch", value: 0.2 }]), /tagged nosuch/);
+  assert.throws(() => spatial([{ property: "SKY_VIEW", scope: "NODE", element: node, value: 1.5 }]), /between 0 and 1/);
+  assert.throws(() => spatial([{ property: "GROUND_SOURCE", scope: "LINK", element: link, value: 0.5 }]), /0 \(prescribed\) or 1/);
+  const rows = [
+    { property: "SKY_VIEW", scope: "NODE", element: node.toLowerCase(), value: 0.4 },
+    { property: "BED_THICKNESS", scope: "LINK", element: link, value: 0.3 },
+    { property: "ALBEDO", scope: "CELL2D", element: "2", value: 0.2 },
+    { property: "ALBEDO", scope: "MESH_TAG", element: "vault", value: 0.1 },
+  ];
+  const before = spatial(rows);
+  assert.deepEqual(before, []);
+  assert.deepEqual(s.scopedRows("heatSpatial").rows.map((r) => r.values.element), [node, link, "2", "vault"], "the model's spelling");
+  const text = heatFile(s.writeAll());
+  for (const line of ["DWF NODE " + node + " 15", "SKY_VIEW NODE " + node + " 0.4", "BED_THICKNESS LINK " + link + " 0.3", "ALBEDO CELL2D 2 0.2", "ALBEDO MESH_TAG vault 0.1"]) assert.ok(text.includes(line), line + " in\n" + text);
+  const r = await open("coupled.inp", s.writeAll());
+  assert.equal(r.scopedRows("heatSpatial").rows.length, 4);
+  assert.equal(r.solver.heat.effectiveElement("ALBEDO", "CELL2D", "2").value, 0.2);
+  // Undo puts the rows back.
+  s.setScopedRows("heatSpatial", before);
+  assert.deepEqual(s.scopedRows("heatSpatial").rows, []);
+});
