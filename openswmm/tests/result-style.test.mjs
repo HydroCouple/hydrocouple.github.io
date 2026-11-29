@@ -8,7 +8,7 @@ import { readFile } from "node:fs/promises";
 import create from "../vendor/engine/openswmm_engine.js";
 import { simulate } from "../simulation.mjs";
 import { readSlices } from "../series.mjs";
-import { ResultStyle, resultDefaults, classify, categoryColor, sampleCategories, categorize, ruleColors, ruleFields } from "../result-style.mjs";
+import { ResultStyle, resultDefaults, classify, categoryColor, sampleCategories, categorize, ruleColors, ruleFields, sizePixels } from "../result-style.mjs";
 import { ModelSession } from "../model.mjs";
 
 const memory = () => {
@@ -22,7 +22,7 @@ test("the result style: the desktop's defaults per kind, values in range, rememb
   assert.deepEqual([s.of("junctions").variable, s.of("conduits").variable, s.of("subcatchments").variable], ["DEPTH", "FLOW", "RUNOFF"]);
   assert.deepEqual([s.of("conduits").mode, s.of("conduits").classes, s.of("conduits").method, s.of("conduits").ramp, s.of("conduits").range], ["none", 5, "equal", "viridis", "run"]);
   s.set("conduits", { mode: "graduated", variable: "VELOCITY", classes: 40, ramp: "nope", sizeMax: 500 });
-  assert.deepEqual([s.of("conduits").classes, s.of("conduits").ramp, s.of("conduits").sizeMax], [12, "viridis", 64]);
+  assert.deepEqual([s.of("conduits").classes, s.of("conduits").ramp, s.of("conduits").sizeMax], [12, "viridis", 256], "px as the desktop's 0–256");
   s.set("junctions", { variable: "FLOW" }); // not a node variable
   assert.equal(s.of("junctions").variable, "DEPTH");
   s.set("junctions", { mode: "graduated", variable: "POLLUT:0" });
@@ -33,13 +33,12 @@ test("the result style: the desktop's defaults per kind, values in range, rememb
   assert.deepEqual(again.of("conduits"), resultDefaults("conduits"));
 });
 
-test("classes: equal intervals over the whole run, the frame's own range, or a custom one; colors and sizes", () => {
+test("classes: equal intervals over the whole run, the frame's own range, or a custom one; colors", () => {
   const style = { ...resultDefaults("conduits"), mode: "graduated", classes: 4, size: true };
   const c = classify(style, [0, 1, 2, 3, NaN], [0, 4]);
   assert.deepEqual(c.breaks, [0, 1, 2, 3, 4]);
   assert.equal(c.colors.length, 4);
   assert.deepEqual([c.color(0.5), c.color(3.9), c.color(99), c.color(NaN)], [c.colors[0], c.colors[3], c.colors[3], null]);
-  assert.deepEqual([c.size(0), c.size(4), c.size(2)], [4, 18, 11]);
   assert.deepEqual(classify({ ...style, range: "frame" }, [10, 20], [0, 4]).breaks, [10, 12.5, 15, 17.5, 20]);
   assert.deepEqual(classify({ ...style, range: "custom", min: -2, max: 2 }, [0], [0, 4]).breaks, [-2, -1, 0, 1, 2]);
 });
@@ -116,4 +115,33 @@ test("a model's attributes: catalog fields by their path, cross-sections, user f
   s.setUserFlags([{ name: "zone", type: "STRING", description: "" }], [["LINK", "C1", "zone", "north"]]);
   assert.deepEqual(s.attributeFields("conduits").find((f) => f.name === "ZONE"), { name: "ZONE", label: "ZONE (user flag)", type: "text", unit: "", flag: true });
   assert.deepEqual(s.attributeValues("conduits", "ZONE", ["C1", "C2"]), ["north", null]);
+});
+
+test("the size channel (V4e): the desktop's SizeChannel — scales, start at zero, area for markers; a style saved before it", () => {
+  const st = { ...resultDefaults("conduits"), size: true, sizeMin: 2, sizeMax: 14, sizeZero: false };
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-12, a + " vs " + b);
+  // Linear widths over [10, 20].
+  assert.deepEqual([10, 15, 20, 25, 5].map((v) => sizePixels(st, v, 10, 20)), [2, 8, 14, 14, 2], "clamped to the range");
+  // Start at zero: [0, 20], so 10 is halfway.
+  assert.equal(sizePixels({ ...st, sizeZero: true }, 10, 10, 20), 8);
+  assert.equal(sizePixels({ ...st, sizeZero: true }, -5, -10, 10), 5, "a negative lower end is kept");
+  // Square root: t = (√v − √lo) / (√hi − √lo); logarithmic: log 1 + value; negatives floored at 0.
+  close(sizePixels({ ...st, sizeScale: "sqrt" }, 4, 0, 16), 2 + 12 * 0.5);
+  close(sizePixels({ ...st, sizeScale: "log" }, Math.E - 1, 0, Math.E ** 2 - 1), 2 + 12 * 0.5);
+  close(sizePixels({ ...st, sizeScale: "sqrt" }, -9, -9, 16), 2, "the floored lower end");
+  // A marker's AREA follows the value: √(min² + t(max² − min²)).
+  close(sizePixels(st, 15, 10, 20, true), Math.sqrt(4 + 0.5 * (196 - 4)));
+  assert.equal(sizePixels(st, 7, 7, 7), 8, "a range of no width: the middle");
+  assert.equal(sizePixels(st, NaN, 0, 1), null);
+  // An area is not sized; a style saved before the channel keeps sizing by its color's variable (or attribute).
+  const storage = memory();
+  storage.setItem("openswmm.resultStyle", JSON.stringify({ conduits: { mode: "graduated", variable: "VELOCITY", size: true }, junctions: { mode: "attribute", field: "max_depth", size: true }, subcatchments: { size: true } }));
+  const s = new ResultStyle({ storage });
+  assert.deepEqual([s.of("conduits").sizeBy, s.of("conduits").sizeZero, s.of("junctions").sizeBy, s.of("subcatchments").size], ["VELOCITY", false, "attr:max_depth", false]);
+  // The variables a leaf reads: its color's and its size's.
+  s.set("conduits", { sizeBy: "DEPTH" });
+  assert.deepEqual(s.results("conduits"), ["VELOCITY", "DEPTH"]);
+  s.set("conduits", { mode: "none" });
+  assert.deepEqual([s.results("conduits"), s.themed.includes("conduits")], [["DEPTH"], true], "a single symbol sized by a result");
+  assert.deepEqual(s.attributed, ["junctions"]);
 });

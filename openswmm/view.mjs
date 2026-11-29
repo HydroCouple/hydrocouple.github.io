@@ -1671,7 +1671,7 @@ export class ModelView {
           c.strokeStyle = s.outline;
           c.lineWidth = s.outlineWidth;
           for (const [i, ring] of (n.subcatchments || []).entries()) {
-            if (th) c.fillStyle = th.colors[i] ?? s.fill;
+            if (th) c.fillStyle = th.colors?.[i] ?? s.fill;
             line(ring);
             c.closePath();
             c.globalAlpha = base * s.fillOpacity;
@@ -1703,7 +1703,7 @@ export class ModelView {
           c.lineWidth = s.width;
           for (const [i, points] of (n[kind] || []).entries()) {
             if (th) {
-              c.strokeStyle = th.colors[i] ?? s.color;
+              c.strokeStyle = th.colors?.[i] ?? s.color;
               c.lineWidth = th.sizes?.[i] ?? s.width;
             }
             line(points);
@@ -1731,7 +1731,7 @@ export class ModelView {
             th = this.resultTheme[kind]; // V4b: each node's fill (and size) by a result
           c.strokeStyle = s.outline;
           c.lineWidth = s.outlineWidth;
-          for (const [i, p] of (n[kind] || []).entries()) marker(th ? { ...s, fill: th.colors[i] ?? s.fill, size: th.sizes?.[i] ?? s.size } : s, p);
+          for (const [i, p] of (n[kind] || []).entries()) marker(th ? { ...s, fill: th.colors?.[i] ?? s.fill, size: th.sizes?.[i] ?? s.size } : s, p);
         }
         this.drawIdLabels(c, n);
         c.strokeStyle = markerOutline.stroke;

@@ -18,7 +18,7 @@ import { StreakStyle } from "./streak-style.mjs";
 import { streakStyleForm } from "./streak-style-view.mjs";
 import { SymbolStyle, styledLeaves } from "./symbol-style.mjs";
 import { symbolStyleForm } from "./symbol-style-view.mjs";
-import { ResultStyle, resultLeaves, resultVariables, classify, categorize, ruleColors, ruleFields } from "./result-style.mjs";
+import { ResultStyle, resultLeaves, resultVariables, classify, categorize, ruleColors, ruleFields, sizePixels } from "./result-style.mjs";
 import { resultStyleParts } from "./result-style-view.mjs";
 import { resultsView } from "./results-view.mjs";
 import { surfaceOutputPath } from "./surface-results.mjs";
@@ -1631,11 +1631,11 @@ function themeNote() {
   if (!run || !Object.keys(run.files).some((p) => p.endsWith("/model.out"))) return "Run the model to color by a result.";
   return "";
 }
-const themeKey = (leaf) => resultLeaves[leaf] + ":" + resultStyle.of(leaf).variable;
 /** Read the slices the themed kinds need (one reader at a time, as the plots and profiles do). */
 function readThemes() {
   applyThemes();
-  const wanted = [...new Set(resultStyle.themed.map(themeKey))].filter((k) => !themeData.has(k));
+  // Each kind's color and size variables (V4e: the size channel reads its own).
+  const wanted = [...new Set(resultStyle.themed.flatMap((leaf) => resultStyle.results(leaf).map((v) => resultLeaves[leaf] + ":" + v)))].filter((k) => !themeData.has(k));
   if (!wanted.length || themeRead || plotRead || profileRead || job) return;
   const output = run && Object.keys(run.files).find((p) => p.endsWith("/model.out"));
   if (!output) return;
@@ -1666,59 +1666,95 @@ function readThemes() {
   };
   themeRead.postMessage({ type: "result-slices", bytes: run.files[output], requests: wanted.map((key) => ({ key, kind: key.slice(0, key.indexOf(":")), variable: key.slice(key.indexOf(":") + 1) })) });
 }
-/** The themed kinds' colors (and sizes) and legends at the time bar's time. */
+/**
+ * A result's values for a leaf's objects at the time bar's time (the last report period not after it),
+ * with the whole run's [lo, hi] over those objects (cached); null while it is read, or {error}.
+ */
+function resultAt(leaf, variable) {
+  const key = resultLeaves[leaf] + ":" + variable,
+    data = run && !timeline.live ? themeData.get(key) : null,
+    ids = view.network?.ids?.[leaf] || [];
+  if (!data || !ids.length) return null;
+  if (data.error) return { error: data.error };
+  const count = data.ids.length,
+    at = new Map(data.ids.map((id, k) => [id, k])),
+    t = timeline.seconds;
+  let lo = 0,
+    hi = data.seconds.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (data.seconds[mid] <= t) lo = mid;
+    else hi = mid - 1;
+  }
+  const period = lo,
+    slots = ids.map((id) => at.get(id) ?? -1),
+    values = slots.map((k) => (k < 0 ? NaN : data.values[period * count + k]));
+  const rangeKey = leaf + "|" + key;
+  if (!themeRange.has(rangeKey)) {
+    let a = Infinity,
+      b = -Infinity;
+    for (let p = 0; p < data.seconds.length; p++)
+      for (const k of slots)
+        if (k >= 0) {
+          const v = data.values[p * count + k];
+          if (v < a) a = v;
+          if (v > b) b = v;
+        }
+    themeRange.set(rangeKey, a <= b ? [a, b] : [0, 1]);
+  }
+  return { values, run: themeRange.get(rangeKey), flowUnits: data.flowUnits };
+}
+/**
+ * A node or link kind's sizes by its size channel (V4e, the desktop's Size tab): a result at the time
+ * bar's time or a model attribute, over the whole run (all objects, for an attribute), this time or a
+ * custom range; markers by area, links by width. Null when the kind is not sized or its values are read.
+ */
+function sizesOf(leaf, st) {
+  if (!st.size || resultLeaves[leaf] === "subcatchment") return null;
+  let values, whole;
+  if (st.sizeBy.startsWith("attr:")) {
+    const d = attrData.get(leaf + "|" + st.sizeBy.slice(5).toLowerCase());
+    if (!d?.values) return null;
+    values = d.values.map((v) => (typeof v === "number" ? v : NaN));
+  } else {
+    const r = resultAt(leaf, st.sizeBy);
+    if (!r || r.error) return null;
+    [values, whole] = [r.values, r.run];
+  }
+  const finite = values.filter(Number.isFinite);
+  if (!finite.length) return values.map(() => null);
+  const [lo, hi] = st.sizeRange === "custom" ? [st.sizeLo, st.sizeHi] : st.sizeRange === "run" && whole ? whole : [Math.min(...finite), Math.max(...finite)];
+  const area = resultLeaves[leaf] === "node";
+  return values.map((v) => sizePixels(st, v, lo, hi, area));
+}
+/** The themed kinds' colors and sizes, and legends, at the time bar's time. */
 function applyThemes() {
   const themes = {};
   for (const leaf of Object.keys(resultLeaves)) {
-    const st = resultStyle.of(leaf);
-    if (["attribute", "categorized", "rules"].includes(st.mode)) {
-      const ids = view.network?.ids?.[leaf] || [],
-        t = ids.length ? attributeTheme(leaf, st, ids) : null;
-      if (t?.colors) themes[leaf] = { colors: t.colors, sizes: t.sizes || null };
-      setThemeLegend(leaf, t?.legend || null);
-      continue;
-    }
-    const key = themeKey(leaf),
-      data = st.mode === "graduated" && run && !timeline.live ? themeData.get(key) : null,
+    const st = resultStyle.of(leaf),
       ids = view.network?.ids?.[leaf] || [];
-    if (!data || data.error || !ids.length) {
-      setThemeLegend(leaf, data?.error ? { error: data.error } : null);
-      continue;
+    let colors = null,
+      legend = null;
+    if (["attribute", "categorized", "rules"].includes(st.mode)) {
+      const t = ids.length ? attributeTheme(leaf, st, ids) : null;
+      [colors, legend] = [t?.colors || null, t?.legend || null];
+    } else if (st.mode === "graduated") {
+      const r = resultAt(leaf, st.variable);
+      if (r?.error) legend = { error: r.error };
+      else if (r) {
+        const c = classify(st, r.values, r.run);
+        colors = r.values.map(c.color);
+        const kind = resultLeaves[leaf],
+          def = resultVariables[kind].find(([v]) => v === st.variable),
+          si = /^(CMS|LPS|MLD)$/.test(r.flowUnits) ? "SI" : "US";
+        const unit = def?.[2] ? catalog.unitLabel(def[2], si, r.flowUnits) || "" : "";
+        legend = { title: def ? def[1] : themePollutants[Number(st.variable.split(":")[1])] || st.variable, unit, classes: c.colors.map((color, i) => ({ color, from: c.breaks[i], to: c.breaks[i + 1] })) };
+      }
     }
-    const count = data.ids.length,
-      at = new Map(data.ids.map((id, k) => [id, k])),
-      t = timeline.seconds;
-    // The report period at the time bar's time: the last one not after it.
-    let lo = 0,
-      hi = data.seconds.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (data.seconds[mid] <= t) lo = mid;
-      else hi = mid - 1;
-    }
-    const period = lo,
-      slots = ids.map((id) => at.get(id) ?? -1),
-      values = slots.map((k) => (k < 0 ? NaN : data.values[period * count + k]));
-    const rangeKey = leaf + "|" + key;
-    if (!themeRange.has(rangeKey)) {
-      let a = Infinity,
-        b = -Infinity;
-      for (let p = 0; p < data.seconds.length; p++)
-        for (const k of slots)
-          if (k >= 0) {
-            const v = data.values[p * count + k];
-            if (v < a) a = v;
-            if (v > b) b = v;
-          }
-      themeRange.set(rangeKey, a <= b ? [a, b] : [0, 1]);
-    }
-    const c = classify(st, values, themeRange.get(rangeKey));
-    themes[leaf] = { colors: values.map(c.color), sizes: st.size && resultLeaves[leaf] !== "subcatchment" ? values.map(c.size) : null };
-    const kind = resultLeaves[leaf],
-      def = resultVariables[kind].find(([v]) => v === st.variable),
-      si = /^(CMS|LPS|MLD)$/.test(data.flowUnits) ? "SI" : "US";
-    const unit = def?.[2] ? catalog.unitLabel(def[2], si, data.flowUnits) || "" : "";
-    setThemeLegend(leaf, { title: def ? def[1] : themePollutants[Number(st.variable.split(":")[1])] || st.variable, unit, classes: c.colors.map((color, i) => ({ color, from: c.breaks[i], to: c.breaks[i + 1] })) });
+    // The size channel sizes the kind whatever colors it (a single symbol too), as the desktop's.
+    const sizes = ids.length ? sizesOf(leaf, st) : null;
+    if (colors || sizes) themes[leaf] = { colors, sizes };
+    setThemeLegend(leaf, legend);
   }
   view.setResultThemes(themes);
 }
@@ -1745,7 +1781,10 @@ function attributesChanged() {
 /** The attributes a leaf's style reads (lower case). */
 function attributeNames(leaf) {
   const st = resultStyle.of(leaf);
-  return st.mode === "rules" ? ruleFields(st) : st.field ? [st.field.toLowerCase()] : [];
+  const names = st.mode === "rules" ? ruleFields(st) : ["attribute", "categorized"].includes(st.mode) && st.field ? [st.field.toLowerCase()] : [];
+  // V4e: the size channel's attribute.
+  if (st.size && st.sizeBy.startsWith("attr:") && !names.includes(st.sizeBy.slice(5).toLowerCase())) names.push(st.sizeBy.slice(5).toLowerCase());
+  return names;
 }
 /** Read the attribute values the attribute-colored kinds need from the editing session; a closed session is retried when it reopens. */
 async function readAttributes() {
@@ -1802,7 +1841,6 @@ function attributeTheme(leaf, st, ids) {
   const c = classify({ ...st, range: st.range === "custom" ? "custom" : "frame" }, values, finite.length ? [Math.min(...finite), Math.max(...finite)] : [0, 1]);
   return {
     colors: values.map(c.color),
-    sizes: st.size && resultLeaves[leaf] !== "subcatchment" ? values.map(c.size) : null,
     legend: { title, unit: d.field?.unit || "", classes: c.colors.map((color, i) => ({ color, from: c.breaks[i], to: c.breaks[i + 1] })) },
   };
 }

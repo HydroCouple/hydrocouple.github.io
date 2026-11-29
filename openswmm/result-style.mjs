@@ -58,7 +58,42 @@ export const renderModes = [
   ["categorized", "Categorized by an attribute"],
   ["rules", "Rule-based"],
 ];
-export const resultDefaults = (leaf) => ({ mode: "none", variable: defaultVariable[resultLeaves[leaf]], method: "equal", classes: 5, ramp: "viridis", invert: false, range: "run", min: 0, max: 1, size: false, sizeMin: 4, sizeMax: 18, field: "", categories: [], rules: [], other: "" });
+/** The size channel's scales and ranges (V4e, the desktop's Size tab). */
+export const sizeScales = [
+  ["linear", "Linear"],
+  ["sqrt", "Square root"],
+  ["log", "Logarithmic (log 1 + value)"],
+];
+export const sizeRanges = [
+  ["run", "Whole run"],
+  ["frame", "Each time"],
+  ["custom", "Custom"],
+];
+export const resultDefaults = (leaf) => ({
+  mode: "none",
+  variable: defaultVariable[resultLeaves[leaf]],
+  method: "equal",
+  classes: 5,
+  ramp: "viridis",
+  invert: false,
+  range: "run",
+  min: 0,
+  max: 1,
+  // V4e: the size channel (nodes and links), independent of the color: a result variable or "attr:<name>".
+  size: false,
+  sizeBy: defaultVariable[resultLeaves[leaf]],
+  sizeScale: "linear",
+  sizeRange: "run",
+  sizeLo: 0,
+  sizeHi: 1,
+  sizeZero: true,
+  sizeMin: 4,
+  sizeMax: 18,
+  field: "",
+  categories: [],
+  rules: [],
+  other: "",
+});
 const clamp = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
 const hexColor = (c) => (/^#[0-9a-f]{6}$/i.test(String(c)) ? String(c).toLowerCase() : null);
 /** A leaf's settings brought into range. A pollutant's variable is `POLLUT:<k>` and is kept as given. */
@@ -76,9 +111,15 @@ function check(leaf, s) {
     range: resultRanges.some(([r]) => r === s.range) ? s.range : d.range,
     min: clamp(s.min, -1e12, 1e12, d.min),
     max: clamp(s.max, -1e12, 1e12, d.max),
-    size: !!s.size,
-    sizeMin: clamp(s.sizeMin, 0.5, 64, d.sizeMin),
-    sizeMax: clamp(s.sizeMax, 0.5, 64, d.sizeMax),
+    size: !!s.size && kind !== "subcatchment", // an area is not sized (as the desktop's)
+    sizeBy: resultVariables[kind].some(([v]) => v === s.sizeBy) || /^POLLUT:\d+$/.test(s.sizeBy) || /^attr:.+/.test(s.sizeBy) ? s.sizeBy : d.sizeBy,
+    sizeScale: sizeScales.some(([v]) => v === s.sizeScale) ? s.sizeScale : d.sizeScale,
+    sizeRange: sizeRanges.some(([v]) => v === s.sizeRange) ? s.sizeRange : d.sizeRange,
+    sizeLo: clamp(s.sizeLo, -1e9, 1e9, d.sizeLo),
+    sizeHi: clamp(s.sizeHi, -1e9, 1e9, d.sizeHi),
+    sizeZero: s.sizeZero === undefined ? d.sizeZero : !!s.sizeZero,
+    sizeMin: clamp(s.sizeMin, 0, 256, d.sizeMin),
+    sizeMax: clamp(s.sizeMax, 0, 256, d.sizeMax),
     // V4c: the attribute (graduated or categorized), the categories, the rules, the color of every other object ("" keeps the symbol's).
     field: typeof s.field === "string" ? s.field : "",
     categories: (Array.isArray(s.categories) ? s.categories : []).slice(0, 200).map((c) => ({ value: String(c?.value ?? ""), label: String(c?.label ?? c?.value ?? ""), color: hexColor(c?.color) || "#888888" })),
@@ -101,19 +142,30 @@ export class ResultStyle extends EventTarget {
     try {
       saved = JSON.parse(this.storage?.getItem(key) || "{}") || {};
     } catch {}
+    // A style saved before the size channel (V4e) sized by its color's variable or attribute, from its own value.
+    for (const s of Object.values(saved))
+      if (s && s.size && s.sizeBy === undefined) Object.assign(s, { sizeBy: s.mode === "attribute" ? "attr:" + s.field : s.variable, sizeZero: false });
     this.state = Object.fromEntries(Object.keys(resultLeaves).map((leaf) => [leaf, check(leaf, { ...resultDefaults(leaf), ...(saved[leaf] || {}) })]));
   }
   /** A leaf's settings (its own copy). */
   of(leaf) {
     return { ...this.state[leaf] };
   }
-  /** The leaves colored by a result. */
+  /** The leaves colored or sized by a result. */
   get themed() {
-    return Object.keys(this.state).filter((leaf) => this.state[leaf].mode === "graduated");
+    return Object.keys(this.state).filter((leaf) => this.results(leaf).length);
   }
-  /** The leaves colored by a model attribute (V4c). */
+  /** The leaves colored or sized by a model attribute (V4c, V4e). */
   get attributed() {
-    return Object.keys(this.state).filter((leaf) => ["attribute", "categorized", "rules"].includes(this.state[leaf].mode));
+    return Object.keys(this.state).filter((leaf) => ["attribute", "categorized", "rules"].includes(this.state[leaf].mode) || (this.state[leaf].size && this.state[leaf].sizeBy.startsWith("attr:")));
+  }
+  /** The result variables a leaf's color and size read. */
+  results(leaf) {
+    const st = this.state[leaf],
+      out = [];
+    if (st.mode === "graduated") out.push(st.variable);
+    if (st.size && !st.sizeBy.startsWith("attr:") && !out.includes(st.sizeBy)) out.push(st.sizeBy);
+    return out;
   }
   /** Change some of a leaf's settings; values out of range are brought into it. */
   set(leaf, changes) {
@@ -138,8 +190,24 @@ export class ResultStyle extends EventTarget {
 }
 
 /**
+ * A value's size in px (V4e, the desktop's SizeChannel::pixels): its place t in the range [lo, hi] (from
+ * 0 when "start at zero" lowers a positive lo) after the scale (square root or log 1 + value of the value
+ * floored at 0), t = 0.5 for a range of no width; a marker's AREA follows t (`area`), a line's width.
+ * Null for a missing value.
+ */
+export function sizePixels(style, v, lo, hi, area = false) {
+  if (!Number.isFinite(v)) return null;
+  const T = (x) => (style.sizeScale === "sqrt" ? Math.sqrt(Math.max(0, x)) : style.sizeScale === "log" ? Math.log1p(Math.max(0, x)) : x);
+  const a = T(style.sizeZero ? Math.min(0, lo) : lo),
+    b = T(hi);
+  const t = b > a ? Math.min(1, Math.max(0, (T(v) - a) / (b - a))) : 0.5;
+  const [p, q] = style.sizeMin <= style.sizeMax ? [style.sizeMin, style.sizeMax] : [style.sizeMax, style.sizeMin];
+  return area ? Math.sqrt(p * p + t * (q * q - p * p)) : p + t * (q - p);
+}
+
+/**
  * Classes for a leaf's values at one time: `values` (this time's, NaN for none), `run` the whole run's
- * [lo, hi] (for range "run"). Returns the breaks, each class's color, and the color and size of a value.
+ * [lo, hi] (for range "run"). Returns the breaks, each class's color, and the color of a value.
  */
 export function classify(style, values, run) {
   const finite = values.filter(Number.isFinite);
@@ -160,7 +228,6 @@ export function classify(style, values, run) {
     breaks,
     colors,
     color: (v) => (Number.isFinite(v) ? colors[classOf(Math.min(hi, Math.max(lo, v)))] : null),
-    size: (v) => (Number.isFinite(v) ? style.sizeMin + ((style.sizeMax - style.sizeMin) * (Math.min(hi, Math.max(lo, v)) - lo)) / (hi - lo) : null),
   };
 }
 

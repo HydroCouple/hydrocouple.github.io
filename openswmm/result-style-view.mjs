@@ -6,7 +6,7 @@
  * "All other values"); rule-based (the first rule whose expression holds; Move up/down; "Everything
  * else"). Changes go to the model at once; the map follows.
  */
-import { resultLeaves, resultVariables, resultMethods, resultRanges, rampNames, renderModes, sampleCategories, categoryColor } from "./result-style.mjs";
+import { resultLeaves, resultVariables, resultMethods, resultRanges, rampNames, renderModes, sampleCategories, categoryColor, sizeScales, sizeRanges } from "./result-style.mjs";
 import { rampColor } from "./depth-style.mjs";
 import { parseRule } from "./rules-expr.mjs";
 
@@ -280,16 +280,58 @@ export function resultStyleParts(style, leaf, { label, pollutants = [], note = "
     when(() => mode() === "graduated", choice("range", "range", resultRanges)),
     when(() => mode() === "attribute", attributeRange),
     when(() => graduated() && st().range === "custom", number("min", "range minimum"), number("max", "range maximum")),
-    when(
-      graduated,
-      check("size", "size by value", kind === "subcatchment" ? "Size by value (not for areas)" : kind === "node" ? "Size markers by value" : "Width by value"),
-      when(() => st().size && kind !== "subcatchment", number("sizeMin", "smallest size", { min: 0.5, max: 64 }), number("sizeMax", "largest size", { min: 0.5, max: 64 })),
-    ),
     when(() => mode() === "categorized", categorized),
     when(() => mode() === "rules", ruled),
     when(() => mode() === "graduated", el("p", { className: "hint", textContent: (note ? note + " " : "") + "The map shows the time bar's time; the whole run's range keeps the classes still while it plays (as the desktop's default)." })),
     el("p", { className: "hint", textContent: "The legend is under this layer's row." }),
   );
+  // ---- Size (V4e, the desktop's Size tab): a node's marker area or a link's width by a value of its own,
+  // whatever colors the kind; an area is not sized.
+  const parts = [part];
+  if (kind !== "subcatchment") {
+    const sizeBy = el("select", { ariaLabel: name("size by") });
+    sizeBy.onchange = () => set({ sizeBy: sizeBy.value });
+    syncs.push(() => {
+      const groups = [
+        ["Results", variables],
+        ["Attributes", (attributes || []).filter((f) => f.type === "number").map((f) => ["attr:" + f.name, f.label + (f.unit ? " (" + f.unit + ")" : "")])],
+      ];
+      const want = groups.flatMap(([, list]) => list.map(([v]) => v)).join("|");
+      if (sizeBy.dataset.options !== want) {
+        sizeBy.replaceChildren(...groups.filter(([, list]) => list.length).map(([label, list]) => el("optgroup", { label }, ...list.map(([v, t]) => new Option(t, v)))));
+        sizeBy.dataset.options = want;
+      }
+      if (![...sizeBy.options].some((o) => o.value === st().sizeBy)) sizeBy.add(new Option(st().sizeBy.replace(/^attr:/, "") + " (not in this model)", st().sizeBy));
+      sizeBy.value = st().sizeBy;
+    });
+    const unit = kind === "node" ? "Diameter" : "Width";
+    parts.push(
+      el(
+        "fieldset",
+        { className: "quality-part" },
+        el("legend", { textContent: "Size" }),
+        check("size", "size by value", kind === "node" ? "Size markers by value" : "Width by value"),
+        when(
+          () => st().size,
+          field("Size by", sizeBy),
+          choice("sizeScale", "size scale", sizeScales),
+          choice("sizeRange", "size range", sizeRanges),
+          when(() => st().sizeRange === "custom", number("sizeLo", "size range minimum"), number("sizeHi", "size range maximum")),
+          check("sizeZero", "size start at zero", "Start at zero"),
+          number("sizeMin", "smallest size", { min: 0, max: 256, step: 0.5, title: unit + " in px" }),
+          number("sizeMax", "largest size", { min: 0, max: 256, step: 0.5, title: unit + " in px" }),
+          el("p", {
+            className: "hint",
+            textContent:
+              (kind === "node" ? "The marker's area" : "The line's width") +
+              " follows the value (" +
+              unit.toLowerCase() +
+              "s from the smallest to the largest size, in px), whatever colors the kind; Start at zero sizes from 0 rather than from the smallest value, so sizes stay proportional. An attribute's whole run is all the kind's objects.",
+          }),
+        ),
+      ),
+    );
+  }
   sync();
-  return [part];
+  return parts;
 }
