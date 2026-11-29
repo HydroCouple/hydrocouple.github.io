@@ -257,3 +257,51 @@ test("climate humidity and radiation (H3): the desktop's ranges, the shared site
   const now = s.climate();
   assert.deepEqual([now.humidity, now.radiation.site, now.radiation.shortwave, now.radiation.metFile, now.radiation.cloud.mode], [before.humidity, false, "", "", "DEFAULT"]);
 });
+
+test("heat results (H4): temperature named and in °C, the 2D heat fields labeled, the heat budgets per term and summed over a region", async () => {
+  const { simulate } = await import("../simulation.mjs");
+  const { readSurface, readSeries } = await import("../series.mjs");
+  const { speciesLabel, speciesUnits } = await import("../result-tables.mjs");
+  const { Output2DReader } = await import("../vendor/engine/index.js");
+  assert.deepEqual([speciesLabel("__TEMPERATURE__"), speciesUnits("__TEMPERATURE__", "degC"), speciesLabel("__WATER_AGE__"), speciesUnits("__WATER_AGE__", "h"), speciesLabel("TSS"), speciesUnits("TSS", "mg/L")], ["Temperature", "°C", "Water age", "h", "TSS", "mg/L"]);
+  // The coupled example with heat on the mesh: rain at 12 °C, surface and radiative exchange, a local bed.
+  let deck = decoder.decode(await readFile(new URL("../examples/coupled.inp", import.meta.url)));
+  deck = deck.replace(/^\[OPTIONS\]\n/m, "[OPTIONS]\nHEAT_TRANSPORT       YES\n");
+  deck = deck.replace(/^\[2D_OPTIONS\]\n/m, "[2D_OPTIONS]\nTRANSPORT_TEMPERATURE YES\nHEAT_MODEL COUPLED\nBED_HEAT_MODEL LOCAL_STORAGE\nREPORT_2D_VARIABLES DEFAULT,HEAT\n");
+  deck = deck.replace(/^\[TIMESERIES\]\n/m, "[TEMPERATURE]\nTIMESERIES AIRT\n\n[TIMESERIES]\nAIRT 01/01/2024 00:00 10\nAIRT 01/01/2024 06:00 22\n");
+  deck += '\n[PROCESS_COMPONENTS]\norg.hydrocouple.openswmm.heat config="coupled.heat"\n';
+  const heat = "[HEAT_SOURCES]\nRAINFALL GLOBAL 12\nINITIAL_STATE GLOBAL 15\n\n[HEAT_FLUXES]\nSURFACE_EXCHANGE ON\nRADIATIVE_EXCHANGE ON\n\n[RADIATIVE_FLUXES]\nSHORTWAVE GLOBAL 300\n";
+  const run = await simulate(await create(), { name: "coupled.inp", entry: "coupled.inp", inputs: { "coupled.inp": encoder.encode(deck), "coupled.heat": encoder.encode(heat) }, anchor: null, split: false });
+  const h5 = run.files["2d_complete_example.h5"];
+  const all = [...Array(8).keys()];
+  const r = readSurface(await create(), h5, [
+    { key: "sum", type: "regions", variable: "heatbudget:mesh_heat_budget:radiation_j", regions: [all, [3]], aggregate: "sum" },
+    { key: "t", type: "cells", variable: "water_temperature", cells: all },
+  ]);
+  const find = (v) => r.variables.find(([x]) => x === v);
+  assert.deepEqual(r.variables.slice(0, 3).map(([v]) => v), ["depth", "head", "speed"], "depth, water surface and speed first");
+  assert.deepEqual(find("water_temperature"), ["water_temperature", "Overland water temperature", "°C"]);
+  assert.deepEqual(find("bed_heat_capacity"), ["bed_heat_capacity", "Mesh bed heat capacity", "J/K"]);
+  const temperature = r.variables.find(([, l]) => l === "Temperature");
+  assert.deepEqual(temperature.slice(1), ["Temperature", "°C", false], "a species row, no concentration and no mass");
+  const budget = r.variables.filter(([v]) => v.startsWith("heatbudget:mesh_heat_budget:"));
+  assert.deepEqual(
+    budget.map(([, l, u]) => l + " " + u),
+    ["radiation_j", "sensible_j", "latent_j", "deep_boundary_j", "water_to_bed_j", "water_thermal_increment_j"].map((t) => "Surface heat budget — " + t + ", cumulative J"),
+  );
+  // A region's sum of a term is the cells' values of that term in the file.
+  const module = await create();
+  module.FS.writeFile("/h.h5", h5);
+  const file = new Output2DReader(module, "/h.h5");
+  const periods = r.seconds.length,
+    last = file.read("/mesh_heat_budget", [periods - 1]).data;
+  file.close();
+  const cell = (c) => last[c * 6];
+  const sums = r.results[0].values.slice((periods - 1) * 2);
+  assert.ok(Math.abs(sums[0] - all.reduce((t, c) => t + cell(c), 0)) <= 1e-6 * Math.abs(sums[0]), "all cells: " + sums[0]);
+  assert.ok(Math.abs(sums[1] - cell(3)) <= 1e-6 * Math.abs(cell(3)), "cell 3");
+  assert.ok(Math.abs(sums[0]) > 0, "radiation received");
+  // The network's temperature: the binary output's reserved column.
+  const out = readSeries(await create(), run.files["run/model.out"], [{ kind: "node", id: "J1", variable: "POLLUT:0" }]);
+  assert.deepEqual([out.pollutants, out.pollutantUnits], [["__TEMPERATURE__"], ["degC"]]);
+});

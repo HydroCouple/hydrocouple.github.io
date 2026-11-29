@@ -22,7 +22,7 @@ import { ResultStyle, resultLeaves, resultVariables, classify, categorize, ruleC
 import { resultStyleParts } from "./result-style-view.mjs";
 import { resultsView } from "./results-view.mjs";
 import { surfaceOutputPath } from "./surface-results.mjs";
-import { parseSummaryTables } from "./result-tables.mjs";
+import { parseSummaryTables, speciesLabel } from "./result-tables.mjs";
 import { catalog } from "./vendor/engine/index.js";
 import { basemapPicker } from "./basemaps-view.mjs";
 import { ProfileSet, networkOf, route, pipeProfile, peakIndex, lineSamples, atSamples } from "./profiles.mjs";
@@ -1658,7 +1658,7 @@ function readThemes() {
     if (data.type === "error") fail(data.message);
     else {
       const r = data.result;
-      themePollutants = r.pollutants || [];
+      themePollutants = (r.pollutants || []).map(speciesLabel); // H4: "Temperature", not __TEMPERATURE__
       for (const sl of r.slices) themeData.set(sl.key, sl.error ? { error: sl.error } : { seconds: r.seconds, ids: r.ids[sl.kind], values: sl.values, flowUnits: r.flowUnits });
       timeline.loadTimes(r.seconds); // a run without surface frames plays its report times
     }

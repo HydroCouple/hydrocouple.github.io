@@ -1,5 +1,5 @@
 import { aggregate, massFactor, regionStats, surfaceStatSets } from "./surface-results.mjs";
-import { loadSeries, loadVariable } from "./result-tables.mjs";
+import { loadSeries, loadVariable, speciesLabel, speciesUnits } from "./result-tables.mjs";
 import {
   OutputReader,
   Output2DReader,
@@ -139,10 +139,22 @@ export function readSlices(module, bytes, requests) {
 
 // The 2D results file's per-time cell datasets by short name, with the labels the Results dialog shows.
 const surfaceLabels = { depth: "Depth", head: "Water surface", speed: "Speed", vx: "Velocity X", vy: "Velocity Y", infil_rate: "Infiltration rate", infil_cum: "Cumulative infiltration", rainfall: "Rainfall intensity", rain_cum: "Cumulative rainfall" };
-const unitText = (u) => String(u || "").replace(/\bm3\b/g, "m³").replace(/\bm2\b/g, "m²").replace(/ s-1$/, "/s");
+const unitText = (u) =>
+  String(u || "")
+    .replace(/\bm3\b/g, "m³")
+    .replace(/\bm2\b/g, "m²")
+    .replace(/ s-1$/, "/s")
+    .replace(/ K-1$/, "/K")
+    .replace(/^(degree_Celsius|degC)$/, "°C");
 // A surface concentration's units as the binary output's reader writes them (mg/L, ug/L, count/L).
 const concentrationText = (u) => ({ "MG/L": "mg/L", "UG/L": "ug/L", "#/L": "count/L" })[String(u || "").trim().toUpperCase()] ?? unitText(String(u || "").trim());
-const speciesLabels = { __WATER_AGE__: "Water age", __TEMPERATURE__: "Temperature" };
+/** The saved run's per-cell heat budgets (the desktop's kHeatBudgets): dataset and label stem. */
+const heatBudgets = [
+  ["mesh_heat_budget", "Surface heat budget"],
+  ["ground_heat_budget", "Ground heat budget"],
+];
+/** The cell datasets shown first, in this order (the rest as the file lists them). */
+const firstVariables = ["depth", "head", "speed"];
 
 /**
  * The run's 2D results file for the Results dialog (interaction phase V5c). `requests`:
@@ -151,7 +163,8 @@ const speciesLabels = { __WATER_AGE__: "Water age", __TEMPERATURE__: "Temperatur
  * "stats", regions}` → the engine's per-cell statistics combined over each region (regionStats). Returns
  * the start (the file's time origin, 1899-12-30), the report times as seconds after it, the cell count,
  * the variables `[[name, label, units, mass?]]` ("speed" is |(vx, vy)| at each report time; "conc:<k>"
- * the k-th row of Mesh2_face_species_conc, V5e, with `mass` true when its units have a mass) and, per
+ * the k-th row of Mesh2_face_species_conc, V5e, with `mass` true when its units have a mass — temperature
+ * and water age by name, no mass; "heatbudget:<dataset>:<term>" a heat budget term, H4) and, per
  * request, its values or rows, or why not. A region of a concentration is masked by the depth and can
  * be aggregated as a mass (surface-results.mjs aggregate).
  */
@@ -172,9 +185,12 @@ export function readSurface(module, bytes, requests) {
     const variables = series.map((d) => {
       const name = d.slice("/Mesh2_face_".length),
         a = reader.attributes(d);
-      return [name, surfaceLabels[name] || a.long_name || name, unitText(a.units)];
+      return [name, surfaceLabels[name] || (a.long_name ? a.long_name[0].toUpperCase() + a.long_name.slice(1) : name), unitText(a.units)];
     });
-    if (sets.has("/Mesh2_face_vx") && sets.has("/Mesh2_face_vy")) variables.splice(Math.min(2, variables.length), 0, ["speed", "Speed", "m/s"]);
+    if (sets.has("/Mesh2_face_vx") && sets.has("/Mesh2_face_vy")) variables.push(["speed", "Speed", "m/s"]);
+    // Depth, water surface and speed first (a heat run's bed_* datasets sort before depth).
+    const rank = ([v]) => (firstVariables.includes(v) ? firstVariables.indexOf(v) : firstVariables.length);
+    variables.sort((a, b) => rank(a) - rank(b));
     // Surface concentrations: [time, species, face], one variable per species row.
     const conc = "/Mesh2_face_species_conc",
       species = new Map();
@@ -188,13 +204,37 @@ export function readSurface(module, bytes, requests) {
           const n = name.trim(),
             u = units.length === names.length ? concentrationText(units[k]) : "";
           species.set("conc:" + k, { k, units: u });
-          variables.push(["conc:" + k, (speciesLabels[n] || n) + " concentration", u, !!massFactor(u)]);
+          // Temperature and water age are no concentrations: "Temperature (°C)" (H4).
+          if (speciesLabel(n) !== n) variables.push(["conc:" + k, speciesLabel(n), speciesUnits(n, u), false]);
+          else variables.push(["conc:" + k, n + " concentration", u, !!massFactor(u)]);
         });
+    }
+    // H4: the heat budgets ([time, face, term], cumulative J), one variable per term, as the desktop's
+    // heatbudget:<dataset>:<term> descriptors; summed over a region they are its total.
+    const budgets = new Map();
+    for (const [dataset, stem] of heatBudgets) {
+      if (!sets.has("/" + dataset)) continue;
+      const [shape] = reader.shape("/" + dataset),
+        a = reader.attributes("/" + dataset),
+        terms = String(a.terms || "")
+          .split(",")
+          .map((t) => t.trim());
+      if (shape.length !== 3 || shape[0] !== periods || shape[1] !== count || terms.length !== shape[2]) continue;
+      terms.forEach((term, k) => {
+        const v = "heatbudget:" + dataset + ":" + term;
+        budgets.set(v, { path: "/" + dataset, k, n: terms.length });
+        variables.push([v, stem + " — " + term + ", cumulative", unitText(a.units)]);
+      });
     }
     const known = new Set(variables.map(([v]) => v));
     const depthAt = (p) => (sets.has("/Mesh2_face_depth") ? reader.read("/Mesh2_face_depth", [p]).data : null);
     const row = (variable, p) => {
       if (species.has(variable)) return reader.read(conc, [p, species.get(variable).k]).data;
+      if (budgets.has(variable)) {
+        const b = budgets.get(variable),
+          d = reader.read(b.path, [p]).data;
+        return Float64Array.from({ length: count }, (_, c) => d[c * b.n + b.k]);
+      }
       if (variable !== "speed") return reader.read("/Mesh2_face_" + variable, [p]).data;
       const u = reader.read("/Mesh2_face_vx", [p]).data,
         v = reader.read("/Mesh2_face_vy", [p]).data;

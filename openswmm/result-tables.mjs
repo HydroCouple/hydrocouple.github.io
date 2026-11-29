@@ -133,6 +133,12 @@ export function loadSeries(flow, conc, seconds, step, factor, cumulative = false
   let total = 0;
   return Array.from(flow, (q, i) => (total = Number.isFinite(q) && Number.isFinite(conc[i]) && Number.isFinite(total) ? total + q * conc[i] * factor * dt[i] : NaN));
 }
+/** The reserved species as the desktop names them (speciesattributes.cpp): the binary output calls them __TEMPERATURE__ (degC) and __WATER_AGE__ (h). */
+const reservedSpecies = { __WATER_AGE__: ["Water age", "h"], __TEMPERATURE__: ["Temperature", "°C"] };
+/** A species' (pollutant's) label: temperature and water age by name (H4), the others as named. */
+export const speciesLabel = (name) => reservedSpecies[name]?.[0] ?? name;
+/** A species' units as shown: °C and h for the reserved ones, the others as the reader gives them. */
+export const speciesUnits = (name, units) => reservedSpecies[name]?.[1] ?? units ?? "";
 /** A load variable's label and units (`LOAD:k` the rate, `CUMLOAD:k` the cumulative), as the desktop's descriptors. */
 export function loadVariable(variable, kind, flowUnits, pollutants, pollutantUnits) {
   const m = /^(LOAD|CUMLOAD):(\d+)$/.exec(variable),

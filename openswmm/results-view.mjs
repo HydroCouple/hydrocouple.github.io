@@ -9,7 +9,7 @@
  * whole.
  */
 import { plotVariables, kindNames, unitLabel, niceTicks } from "./plots.mjs";
-import { tableByObject, tableByVariable, delimited, networkStatColumns, networkStatRows, reportTable, elapsedDays, statQuery, histogram, fitLine, timeLabel, pairByTime, loadVariable } from "./result-tables.mjs";
+import { tableByObject, tableByVariable, delimited, networkStatColumns, networkStatRows, reportTable, elapsedDays, statQuery, histogram, fitLine, timeLabel, pairByTime, loadVariable, speciesLabel, speciesUnits } from "./result-tables.mjs";
 import { meshRegions, aggregates, massFactor, surfaceStatNames } from "./surface-results.mjs";
 
 const el = (tag, props = {}, ...children) => {
@@ -56,8 +56,9 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
   const label = (kind, variable, r) => {
     const pollutant = /^POLLUT:(\d+)$/.exec(variable);
     if (pollutant && r.pollutants?.[+pollutant[1]] !== undefined) {
-      const u = r.pollutantUnits?.[+pollutant[1]];
-      return r.pollutants[+pollutant[1]] + (u ? " (" + u + ")" : "");
+      const name = r.pollutants[+pollutant[1]],
+        u = speciesUnits(name, r.pollutantUnits?.[+pollutant[1]]);
+      return speciesLabel(name) + (u ? " (" + u + ")" : "");
     }
     const load = r.pollutants && loadVariable(variable, kind, r.flowUnits, r.pollutants, r.pollutantUnits || []);
     if (load) return load.label + " (" + load.units + ")";
@@ -79,7 +80,7 @@ export function resultsView({ ids, read, readSeries, surface = null, readSurface
     if (!info?.pollutants?.length) return base;
     const out = [...base];
     info.pollutants.forEach((p, k) => {
-      out.push(["POLLUT:" + k, p]);
+      out.push(["POLLUT:" + k, speciesLabel(p)]);
       for (const v of ["LOAD:" + k, "CUMLOAD:" + k]) {
         const d = loadVariable(v, kind, info.flowUnits, info.pollutants, info.pollutantUnits || []);
         if (d) out.push([v, d.label]);
