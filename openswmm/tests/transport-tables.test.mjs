@@ -78,3 +78,14 @@ test("ARD tables: dispersion, boundaries and sources of reaction species; <model
   s.setScopedRows("ardDispersion", before); // undo
   assert.deepEqual(s.scopedRows("ardDispersion").rows, []);
 });
+
+test("conduitIds (T1): the conduits read without link views, in the model's order, as the views list them", async () => {
+  const { conduitIds } = await import("../transport-tables.mjs");
+  for (const name of ["lid-nodes.inp", "transects.inp", "example1.inp"]) {
+    const s = await open(await readFile(new URL("./fixtures/" + name, import.meta.url), "utf8"));
+    const x = s.solver,
+      byViews = x.links.ids.filter((id) => x.links.get(id).type === 0);
+    assert.deepEqual(conduitIds(x), byViews, name);
+    assert.ok(byViews.length < x.links.ids.length || name === "example1.inp", name + " has other links too");
+  }
+});

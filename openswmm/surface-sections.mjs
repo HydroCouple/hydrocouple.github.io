@@ -7,6 +7,7 @@
  * The session (model.mjs) owns the engine; these functions take it.
  */
 import { CellScope } from "./vendor/engine/index.js";
+import { conduitIds } from "./transport-tables.mjs";
 
 const scopes = { GLOBAL: "All cells", TAG: "Tag", CELL: "Cell" };
 const yes = (v) => String(v ?? "").toUpperCase() === "YES";
@@ -340,7 +341,7 @@ sections.aquiferLinks = {
   columns: (session) => {
     const u = unitsOf(session);
     return [
-      { key: "link", label: "Conduit", type: "choice", choices: session.solver.links.ids.filter((id) => session.solver.links.get(id).type === 0) },
+      { key: "link", label: "Conduit", type: "choice", choices: conduitIds(session.solver) },
       { key: "kc", label: "Kc (" + u.rate + ")", type: "number" },
       { key: "dc", label: "Thickness (" + u.len + ")", type: "number" },
       { key: "exchange", label: "Exchange", type: "choice", choices: ["YES", "NO"] },

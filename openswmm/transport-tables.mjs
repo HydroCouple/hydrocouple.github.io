@@ -5,11 +5,23 @@
  * desktop does). Boundaries and sources apply to reaction species only (the engine's resolver). Read as
  * `{columns, rows}` without scopes (scoped-table.mjs) and replaced whole, checked here first.
  */
+import { rawOf, withInt } from "./vendor/engine/mem.js";
+
 export const ARD = "org.hydrocouple.openswmm.transport.ard";
 const same = (a, b) => String(a).toUpperCase() === String(b).toUpperCase();
 const blankish = (v) => v === "" || v === null || v === undefined;
 const stem = (session) => session.entry.replace(/^.*\//, "").replace(/\.[^.]*$/, "");
-const conduits = (s) => s.links.ids.filter((id) => s.links.get(id).type === 0);
+/**
+ * The conduits' ids, each link's type read with the engine's raw call (T1): a link view wraps every raw
+ * engine function (~0.4–1.3 ms each), so listing Bellinge's 1,044 links through views took ~0.4–1.3 s
+ * per table dialog. `links.ids` is in the engine's index order.
+ */
+export function conduitIds(s) {
+  const raw = rawOf(s.module),
+    h = s.handle;
+  return s.links.ids.filter((_, i) => withInt(s.module, (p) => raw.swmm_link_get_type(h, i, p)) === 0);
+}
+const conduits = conduitIds;
 // One row's element, found without building the conduit list (a link view costs ~1 ms: Bellinge has 1,044).
 const conduitId = (s, id) => {
   const c = s.links.ids.find((x) => same(x, id));
