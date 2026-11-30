@@ -702,6 +702,19 @@ export class Editor {
     );
   }
   /** The Assign Rain Gages dialog: a preview of the plan, then one undoable step. */
+  /** What Use in model offers (A3): the model's units and objects (refused while the editor is not open). */
+  observationTargets() {
+    return this.call("observationTargets");
+  }
+  /**
+   * Use in model (A3): a prepared observation copy as a new time series, bound as asked; one edit,
+   * undone from the deck as it was. The lists refresh (the series is new).
+   */
+  async useObservations(prepared) {
+    const r = await this.call("useObservations", prepared);
+    this.edits.push({ op: "useseries", kind: $("objkind").value, key: null, before: r.before });
+    await this.refresh($("objkind").value, null);
+  }
   async openGageAssign() {
     const selection = () => {
       const items = this.selected?.() || [];
@@ -1286,6 +1299,7 @@ export class Editor {
       else if (edit.op === "gwsources") await this.call("setGwSources", edit.before);
       else if (edit.op === "autocouple") await this.call("restoreVertexCouplings", edit.before);
       else if (edit.op === "gageassign") await this.call("restoreGageAssignment", edit.before);
+      else if (edit.op === "useseries") await this.call("restore", edit.before.token); // A3: the deck as it was
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);
@@ -1304,7 +1318,7 @@ export class Editor {
       } else if (edit.op === "sublinks") await this.call("setSubcatchLinks", edit.key, edit.before);
       else if (edit.op === "group") await this.call("setGroup", edit.kind, edit.key, edit.group, edit.before);
       else await this.call("set", edit.path, edit.key, edit.before);
-      if (["add", "rename", "delete", "gageassign"].includes(edit.op)) return this.refresh(edit.kind, edit.op === "add" ? null : edit.op === "rename" ? edit.before : edit.key);
+      if (["add", "rename", "delete", "gageassign", "useseries"].includes(edit.op)) return this.refresh(edit.kind, edit.op === "add" ? null : edit.op === "rename" ? edit.before : edit.key);
       this.note();
     } catch (e) {
       this.fail(e);

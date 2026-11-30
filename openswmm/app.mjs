@@ -32,6 +32,7 @@ import { scenarioPanel } from "./scenarios.mjs";
 import { dataPanel } from "./data-panel.mjs";
 import { readCollections } from "./observations.mjs";
 import { observationsView } from "./observations-view.mjs";
+import { assignmentView } from "./assignment-view.mjs";
 const $ = (id) => document.getElementById(id),
   decoder = new TextDecoder(),
   encoder = new TextEncoder();
@@ -503,6 +504,30 @@ function openObservations(initial) {
         if (l && view.placement) view.zoomTo([{ at: view.placement.fromLonLat(l.lon, l.lat) }]);
       },
       onExport: (name, text) => download(new Blob([text], { type: "text/csv" }), name),
+      onUse: (series, rows) => useInModel(series, rows),
+    }),
+  );
+}
+/** The desktop's "Use in model…" (A3): a model-owned copy of one observation series, bound as chosen. */
+async function useInModel(series, rows) {
+  let targets;
+  try {
+    targets = await editor.observationTargets();
+  } catch (e) {
+    return status("Open the model in the editor first: " + (e.message || e));
+  }
+  dialog(
+    "Use time series in model",
+    assignmentView({
+      series,
+      rows,
+      targets,
+      onApply: async (prepared) => {
+        await editor.useObservations(prepared);
+        $("dialog").close();
+        status(prepared.name + " created from " + series.siteId + " (" + prepared.times.length.toLocaleString() + " points): one edit, not yet applied.");
+      },
+      onCancel: () => $("dialog").close(),
     }),
   );
 }

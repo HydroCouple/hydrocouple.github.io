@@ -2726,6 +2726,68 @@ export class ModelSession {
       gage.snowFactor = g.snowFactor;
     }
   }
+  /** What Use in model offers (A3): the model's units, its nodes, outfalls and rain gages, and the series names taken. */
+  observationTargets() {
+    const s = this.solver,
+      raw = rawOfModule(s.module),
+      h = s.handle,
+      int = (call) => withIntValue(s.module, call);
+    const nodes = s.nodes.ids;
+    return {
+      flowUnits: FlowUnits[this.flowUnits],
+      si: this.unitSystem === "SI",
+      nodes,
+      outfalls: nodes.filter((id, i) => NodeType[int((p) => raw.swmm_node_get_type(h, i, p))] === "OUTFALL"),
+      gages: s.gages.ids,
+      series: range(s.tables.length)
+        .filter((i) => s.tables.getType(i) === TableType.TIMESERIES)
+        .map((i) => s.tables.getId(i)),
+    };
+  }
+  /**
+   * Use in model (A3, the desktop's applyPreparedTimeSeries): a prepared observation copy `p` {name,
+   * target ("series" | "flow" | "stage" | "rain"), object, times (model clock, epoch seconds), values,
+   * rainFormat, rainIntervalSeconds} as a new [TIMESERIES], bound as asked: a node's FLOW inflow (refused
+   * where one exists), an outfall's TIMESERIES stage or a rain gage's TIMESERIES source. The deck as it
+   * was is the undo (`{before: {token}}`); a refusal leaves the model as it was.
+   */
+  useObservations(p) {
+    const s = this.solver,
+      name = validName(p.name);
+    if (range(s.tables.length).some((i) => s.tables.getType(i) === TableType.TIMESERIES && same(s.tables.getId(i), name))) throw new Error("The model refused the new series: " + name + " already exists.");
+    if (!p.times?.length || p.times.length !== p.values?.length) throw new Error("The prepared series is empty.");
+    const t = this.observationTargets(),
+      object = String(p.object ?? "");
+    if (p.target === "flow") {
+      if (!t.nodes.includes(object)) throw new Error("No node " + object + ".");
+      const n = t.nodes.indexOf(object);
+      for (let i = 0; i < s.inflows.externalCount; i++) {
+        const [node, constituent] = s.inflows.getExternal(i);
+        if (node === n && same(constituent, "FLOW")) throw new Error("This node already has a FLOW inflow. Create the time series only, then choose it in the node's inflow editor.");
+      }
+    } else if (p.target === "stage" && !t.outfalls.includes(object)) throw new Error("No outfall " + object + ".");
+    else if (p.target === "rain" && !t.gages.includes(object)) throw new Error("No rain gage " + object + ".");
+    else if (!["series", "flow", "stage", "rain"].includes(p.target)) throw new Error("Choose how the series is used.");
+    const token = this.entry.replace(/[^/]*$/, "") + ".undo-" + (this.undoSeq = (this.undoSeq || 0) + 1) + ".inp";
+    this.solver.write(token);
+    try {
+      s.tables.addTimeseries(name);
+      s.tables.asTimeseries(name).replacePoints(p.times.map((sec, k) => [oadate(new Date(sec * 1000)), p.values[k]]));
+      if (p.target === "flow") s.inflows.addExternal(object, "FLOW", { tsName: name, type: "FLOW", mFactor: 1, sFactor: 1, baseline: 0 });
+      else if (p.target === "stage") s.nodes.get(object).outfall.setTimeseries(s.tables.getIndex(name));
+      else if (p.target === "rain") {
+        const gage = s.gages.get(object);
+        gage.dataSource = 0; // TIMESERIES
+        gage.timeseries = name;
+        gage.rainType = p.rainFormat;
+        gage.rainInterval = p.rainIntervalSeconds;
+      }
+    } catch (e) {
+      this.restore(token);
+      throw new Error("The model refused the selected binding; no changes were retained. " + (e.message || e));
+    }
+    return { before: { token } };
+  }
   /** Generated gages no longer used, with their series (after the objects moved, so nothing points at them). */
   removeStaleGages(plan) {
     const s = this.solver;

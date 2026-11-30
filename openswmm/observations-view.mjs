@@ -2,8 +2,8 @@
  * The time series browser (interaction phase O1b), as the desktop's TimeSeriesLayerBrowser: the
  * project's observation series (site, measurement, statistic, units, samples, usable, period, location)
  * with a filter; the selected series drawn over calendar time (a gap where a value is missing, a
- * crosshair and tooltip on hover) above its samples, a page at a time; Zoom to location and Export
- * (its samples as CSV). Reads collections from observations.mjs; draws nothing on the map.
+ * crosshair and tooltip on hover) above its samples, a page at a time; Use in model… (A3), Zoom to
+ * location and Export (its samples as CSV). Reads collections from observations.mjs; draws nothing on the map.
  */
 import { periodText, seriesCsv, dateTicks } from "./observations.mjs";
 import { niceTicks } from "./plots.mjs";
@@ -144,9 +144,10 @@ export function drawSeries(canvas, rows, { title, hover = null } = {}) {
  * @param {string[]} o.problems collections that could not be read
  * @param {(locationId: string, collection) => void} o.onZoom
  * @param {(name: string, text: string) => void} o.onExport
+ * @param {(series, rows) => void} [o.onUse] the desktop's "Use in model…" (A3)
  * @param {string} [o.initial] a series id to select first
  */
-export function observationsView({ collections, problems, onZoom, onExport, initial }) {
+export function observationsView({ collections, problems, onZoom, onExport, onUse, initial }) {
   const all = collections.flatMap((c) => c.series.map((s) => ({ s, c })));
   let current = all.find((x) => x.s.id === initial) ?? all[0] ?? null,
     page = 0,
@@ -158,7 +159,8 @@ export function observationsView({ collections, problems, onZoom, onExport, init
   const canvas = el("canvas", { className: "obs-chart", ariaLabel: "Observations chart" }),
     tip = el("div", { className: "plot-tip", hidden: true, role: "status" });
   const status = el("p", { className: "hint", role: "status" });
-  const zoom = el("button", { type: "button", className: "tb ghost", textContent: "Zoom to location" }),
+  const useBtn = el("button", { type: "button", className: "tb ghost", textContent: "Use in model…", hidden: !onUse }),
+    zoom = el("button", { type: "button", className: "tb ghost", textContent: "Zoom to location" }),
     exportBtn = el("button", { type: "button", className: "tb ghost", textContent: "Export…" }),
     prev = el("button", { type: "button", className: "tb ghost", textContent: "Previous" }),
     next = el("button", { type: "button", className: "tb ghost", textContent: "Next" }),
@@ -192,7 +194,7 @@ export function observationsView({ collections, problems, onZoom, onExport, init
   };
   const rowsOf = (x) => x.c.samples.get(x.s.id) ?? [];
   const renderSamples = () => {
-    zoom.disabled = exportBtn.disabled = !current;
+    zoom.disabled = exportBtn.disabled = useBtn.disabled = !current;
     const rows = current ? rowsOf(current) : [];
     const pages = Math.max(1, Math.ceil(rows.length / PAGE));
     page = Math.min(page, pages - 1);
@@ -241,6 +243,7 @@ export function observationsView({ collections, problems, onZoom, onExport, init
     page++;
     renderSamples();
   };
+  useBtn.onclick = () => current && onUse?.(current.s, rowsOf(current));
   zoom.onclick = () => current && onZoom(current.s.locationId, current.c);
   exportBtn.onclick = () => current && onExport((current.s.siteId || "series") + "-" + (current.s.parameter || "") + "-" + (current.s.statistic || "") + ".csv", seriesCsv(current.s, rowsOf(current)));
   const root = el(
@@ -249,7 +252,7 @@ export function observationsView({ collections, problems, onZoom, onExport, init
     filter,
     el("div", { className: "scoped-scroll obs-series" }, el("table", { className: "events-table" }, el("thead", {}, el("tr", {}, ...["Site", "Measurement", "Statistic", "Units", "Samples", "Usable", "Period", "Location"].map((h) => el("th", { textContent: h })))), seriesBody)),
     status,
-    el("div", { className: "actions" }, zoom, exportBtn),
+    el("div", { className: "actions" }, useBtn, zoom, exportBtn),
     el("div", { className: "obs-plot" }, canvas, tip),
     el("div", { className: "scoped-scroll obs-samples" }, el("table", { className: "events-table" }, el("thead", {}, el("tr", {}, ...["Source time / date", "Value", "Approval", "Qualifier"].map((h) => el("th", { textContent: h })))), sampleBody)),
     el("div", { className: "actions" }, prev, pageNote, next),
