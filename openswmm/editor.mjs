@@ -22,6 +22,8 @@ import { groupValues, undoValues } from "./properties.mjs";
 import { overviewLines } from "./heat.mjs";
 import { gageAssignView } from "./gage-assign-view.mjs";
 import { infilAssignView } from "./infil-assign-view.mjs";
+import { heatRasterView } from "./heat-raster-view.mjs";
+import { rasterProperties, objectScopes } from "./heat-raster.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
   options: "Simulation options",
@@ -92,8 +94,10 @@ export class Editor {
    * @param {{length: (points: number[][]) => number}} o.measure a polyline's length on the map in the
    *   model's units (a moved node's or reshaped link's conduits take it, as with the desktop's auto-length)
    */
-  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile }) {
+  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, place }) {
     this.runFile = runFile; // the current run's output ending in a suffix, or null (H5a: the heat overview)
+    this.rasters = rasters; // R1: the project's raster layers [{id, name, bands, bytes}]
+    this.place = place; // R1: where the model sits ({crs, anchor}), for sampling a raster in the session
     this.onApply = onApply;
     this.onModel = onModel; // the session's model was opened or edited (V4c: the map rereads its attributes)
     this.selected = selected; // the map's selection: "Convert to" acts on its objects of the shown kind
@@ -274,7 +278,7 @@ export class Editor {
     if (kind === "infil2d") return this.showScoped(kind, ["infilDefaults"], current);
     if (kind === "snow2d") return this.showScoped(kind, ["snow"], current, { groups: true });
     if (kind === "transport") return this.showScoped(kind, ["ardDispersion", "ardBoundaries", "ardSources"], current, { groups: true });
-    if (kind === "heat") return this.showScoped(kind, ["heatSourceOverrides", "heatSpatial"], current, { groups: true, after: () => this.heatOverviewCard() });
+    if (kind === "heat") return this.showScoped(kind, ["heatSourceOverrides", "heatSpatial"], current, { groups: true, more: () => this.heatRasterCard(), after: () => this.heatOverviewCard() });
     if (kind === "age") return this.showScoped(kind, ["ageSourceOverrides"], current, { groups: true });
     if (kind === "gw2d") return this.showScoped(kind, ["aquifer", "nodeBeds", "aquiferLinks"], current, { groups: true, more: () => this.gwSourcesCard() });
     if (kind === "gwtransport2d") return this.showScoped(kind, ["gwParams", "gwSorption", "gwInitialQuality"], current, { groups: true });
@@ -748,6 +752,39 @@ export class Editor {
    * The heat process overview (H5a, the desktop's "View saved and runtime process overview"): the saved
    * state of the open model and, when the current run saved it, the domains' activation and receipts.
    */
+  /** R1: the desktop's "Assign heat properties from raster" — a raster layer's band into Spatial properties rows. */
+  async heatRasterCard() {
+    const rasters = this.rasters?.() || [];
+    const open = node("button", { type: "button", className: "tb ghost", textContent: "Assign heat properties from raster…", disabled: !rasters.length });
+    open.onclick = () => this.openHeatRaster();
+    const text = rasters.length ? "Sample a raster layer's band at nodes, along conduits or over 2D cells into Spatial properties rows." : "Add a raster layer (File › Add raster layer…) to assign heat properties from it.";
+    return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "From a raster layer" }), node("p", { className: "hint", textContent: text }), open);
+  }
+  openHeatRaster() {
+    const rasters = this.rasters?.() || [];
+    const options = (o) => {
+      const r = rasters.find((x) => x.id === o.rasterId);
+      return { ...o, raster: { name: r.name, bytes: r.bytes }, place: this.place?.() };
+    };
+    this.openDialog(
+      "Assign heat properties from raster",
+      heatRasterView({
+        rasters: rasters.map((r) => [r.id, r.name, r.bands]),
+        properties: rasterProperties,
+        scopes: objectScopes,
+        onPreview: (o) => this.call("heatRasterPlan", options(o)),
+        onApply: async (o) => {
+          const r = await this.call("assignHeatRaster", options(o));
+          this.edits.push({ op: "scoped", kind: "heat", name: "heatSpatial", before: r.before });
+          this.closeDialog();
+          this.note();
+          this.show();
+          return r;
+        },
+        onCancel: () => this.closeDialog(),
+      }),
+    );
+  }
   async heatOverviewCard() {
     const saved = await this.call("heatOverview");
     let run = null;

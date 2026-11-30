@@ -13,6 +13,7 @@ import { ageTables, ageRows, setAgeRows } from "./age.mjs";
 import { eligibleGages, computePlan, isGeneratedName, rdiiMember, groupMember } from "./gage-assign.mjs";
 import { rawOf as rawOfModule, withInt as withIntValue } from "./vendor/engine/mem.js";
 import { cellGroups, applyCellGroup, copyCellGroup, infiltrationAssignData, assignInfiltration } from "./cell-groups.mjs";
+import { heatRasterPlan, assignHeatRaster } from "./heat-raster.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
@@ -2725,6 +2726,14 @@ export class ModelSession {
       gage.scaleFactor = 1;
       gage.snowFactor = g.snowFactor;
     }
+  }
+  /** Heat properties from a raster layer (R1, heat-raster.mjs): the changes, nothing written. */
+  heatRasterPlan(options) {
+    return heatRasterPlan(this, options);
+  }
+  /** Heat properties from a raster layer written as Spatial properties rows (one edit); returns `{before, changed}`. */
+  assignHeatRaster(options) {
+    return assignHeatRaster(this, options);
   }
   /** What Use in model offers (A3): the model's units, its nodes, outfalls and rain gages, and the series names taken. */
   observationTargets() {

@@ -183,6 +183,9 @@ const editor = new Editor({
   onDiscard: () => project && showNetwork(deckNetwork(decoder.decode(project.inputs[project.entry])), null),
   onModel: () => attributesChanged(), // V4c: kinds colored by an attribute follow the model's edits
   // H5a: the current run's output ending in `suffix` (the heat process overview), or null.
+  // R1: the raster layers the session samples, and where the model sits.
+  rasters: () => rasterLayers.map((L) => ({ id: L.id, name: L.raster.name, bands: L.raster.bands.length, bytes: project.inputs[L.path] })),
+  place: () => ({ crs: preview.crs || null, anchor: project?.anchor || null }),
   runFile: (suffix) => {
     const path = run && Object.keys(run.files).find((p) => p.endsWith(suffix));
     return path ? run.files[path] : null;
