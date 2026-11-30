@@ -111,7 +111,7 @@ test("groundwater species follow the transport switches; initial quality's sign 
   s.setReactions("[REACTION_OPTIONS]\nAREA_UNITS M2\n[REACTION_SPECIES]\nBULK X MG\nWALL W UG\n[REACTION_PIPES]\nRATE X -0.1*X\nRATE W 0\n[REACTION_TANKS]\nRATE X 0\n");
   s.solver.options.set("WATER_AGE", "YES");
   const choices = (name) => s.scopedRows(name).columns.find((c) => c.key === "species").choices;
-  assert.deepEqual(gwSpecies(s), [{ id: "TSS", units: "mg/L", signed: false }, { id: "X", units: "MG", signed: false }, { id: "__WATER_AGE__", units: "s", signed: true }]);
+  assert.deepEqual(gwSpecies(s), [{ id: "TSS", units: "mg/L", signed: false, massUnits: "mg/s" }, { id: "X", units: "MG", signed: false, massUnits: "" }, { id: "__WATER_AGE__", units: "s", signed: true, massUnits: "" }]);
   assert.deepEqual([choices("gwSorption"), choices("gwInitialQuality")], [["TSS", "X", "__WATER_AGE__"], ["TSS", "X", "__WATER_AGE__"]]);
   assert.equal(s.scopedRows("gwSorption").columns[0].labels.__WATER_AGE__, "Water age");
   const tr = s.solver.surface2d.groundwater.transport.options;

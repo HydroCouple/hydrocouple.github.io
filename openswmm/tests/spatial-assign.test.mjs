@@ -10,13 +10,16 @@
 // the class lookup, buildup's integrated mass, the lock; Qt's number texts. R3c: the groundwater initial
 // concentration ([GW_INITIAL_QUALITY]): the species the aquifer carries with their units, CELL rows by the
 // desktop's per-cell transport path (active aquifer, SIGMA soil layers, upserts), Automatic and one GW_IQ_n
-// TAG row by the row service, the engine's sign rule, the FILE refusals, the groundwater lock.
+// TAG row by the row service, the engine's sign rule, the FILE refusals, the groundwater lock. R3d: injection /
+// extraction sources ([GW_SOURCES]) appended per cell, as a region total split by area, or as one TAG source; species
+// terms and series with the desktop's checks; one source per point feature (CELL, XY, names, unplaced points
+// listed); a raster's water flux density integrated over the exact pixel ∩ cell overlap.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import create from "../vendor/engine/openswmm_engine.js";
 import { ModelSession } from "../model.mjs";
-import { parsePolygonWkt, resolveScope, sourceValues, cellRing, parseClassLookup, sharesToPercents, gText } from "../spatial-assign.mjs";
+import { parsePolygonWkt, resolveScope, sourceValues, cellRing, parseClassLookup, sharesToPercents, gText, polygonArea, pointInPolygonOrEdge } from "../spatial-assign.mjs";
 import { zonalCellAreas, convexCell } from "../rasters.mjs";
 import { cellCentroid } from "../vector-sample.mjs";
 
@@ -307,9 +310,9 @@ test("groundwater initial concentration: species with units, CELL rows by the pe
   const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
   s.setReactions(reactions);
   const info = s.spatialAssignInfo();
-  assert.deepEqual(info.targets.map((x) => x.key).slice(10, 13), ["L", "INITIAL_QUALITY", "SQ_COVERAGE"], "after the aquifer properties, as the desktop's list");
+  assert.deepEqual(info.targets.map((x) => x.key).slice(10, 14), ["L", "INITIAL_QUALITY", "FLOW", "SQ_COVERAGE"], "after the aquifer properties, as the desktop's list");
   assert.deepEqual(info.targets.find((x) => x.key === "INITIAL_QUALITY"), { key: "INITIAL_QUALITY", label: "Initial species concentration", kind: "gwquality", units: "", lock: null });
-  assert.deepEqual(info.gwSpecies, [{ id: "TSS", units: "mg/L" }, { id: "X", units: "MG" }], "no wall species");
+  assert.deepEqual(info.gwSpecies, [{ id: "TSS", units: "mg/L", massUnits: "mg/s" }, { id: "X", units: "MG", massUnits: "" }], "no wall species");
   const tags0 = [...s.cells.tag];
   // CELL rows: the per-cell transport path, each cell's own row.
   const cell = await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { strategy: "CELL" }));
@@ -347,7 +350,7 @@ test("groundwater initial concentration: the sign, the species, soil layers, an 
   assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1" }, { strategy: "CELL", value: -1 }))).error, "This species does not accept negative initial concentrations.");
   assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { value: -1 }))).error, "Cell 1 has a nonfinite or negative value.");
   s.solver.options.set("WATER_AGE", "YES");
-  assert.deepEqual(s.spatialAssignInfo().gwSpecies.at(-1), { id: "__WATER_AGE__", units: "s" });
+  assert.deepEqual(s.spatialAssignInfo().gwSpecies.at(-1), { id: "__WATER_AGE__", units: "s", massUnits: "" });
   assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1" }, { strategy: "CELL", value: -1, species: "__WATER_AGE__" }))).rows[0].after, "-1");
   assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { value: -1, species: "__WATER_AGE__" }))).tagRow, true);
   // A species the aquifer carries, with units: not a wall species, nor one its transport switches leave out.
@@ -392,5 +395,157 @@ test("groundwater initial concentration: the sign, the species, soil layers, an 
   s.solver.options.ext.set("GROUNDWATER", "NO");
   assert.match((await s.rowAssignPlan(iq({ mode: "all" }))).error, /^2D groundwater is off\./);
   assert.match(s.spatialAssignInfo().targets.find((x) => x.key === "INITIAL_QUALITY").lock, /^2D groundwater is off\./);
+  s.close();
+});
+
+const src = (scope, more = {}) => ({ target: "FLOW", route: "manual", value: 0.01, scope, strategy: "CELL", sourceName: "Assigned", distribution: "cell", flowSeries: "", pointPlacement: "CELL", pointName: "", terms: [], ...more });
+const conc = { species: "TSS", kind: "CONC", value: 5, series: "", field: "" };
+
+test("injection / extraction sources: per cell, a region total, one TAG source, terms and series, written and put back", async () => {
+  const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
+  s.setReactions(reactions);
+  const info = s.spatialAssignInfo();
+  assert.deepEqual(info.targets.find((x) => x.key === "FLOW"), { key: "FLOW", label: "Add injection / extraction sources", kind: "sources", units: "Flow: m³/s, independent of project length units. Series values keep their authored times; preview lists only the currently authored constant or series reference.", lock: null });
+  assert.deepEqual(info.series, ["RAIN_TS", "TIDAL_TS"]);
+  const tags0 = [...s.cells.tag];
+  // One source per cell, with a concentration term.
+  const cell = await s.sourceAssignPlan(src({ mode: "cells", text: "1,2" }, { terms: [conc] }));
+  assert.equal(cell.error, undefined, cell.error);
+  assert.deepEqual([cell.kind, cell.cells, cell.rows[0], cell.skipped, cell.summary, cell.changed], ["sources", [0, 1], { cell: 1, before: "Preserved / checked upsert", after: "0.01 × 1" }, [], " Total authored constant flow: 0.02 m³/s.", true]);
+  const term = { species: "TSS", kind: "CONC", value: 5, series: "" };
+  assert.deepEqual(cell.after.map((r) => [r.name, r.scope, r.target, r.flow, r.scale, r.terms]), [["Assigned_cell_1", "CELL", "1", 0.01, 1, [term]], ["Assigned_cell_2", "CELL", "2", 0.01, 1, [term]]]);
+  const w = await s.assignSources(src({ mode: "cells", text: "1,2" }, { terms: [conc] }));
+  assert.deepEqual([w.changed, s.gwSources().rows.map((r) => [r.name, r.target, r.flow, r.terms.length])], [2, [["Assigned_cell_1", "1", 0.01, 1], ["Assigned_cell_2", "2", 0.01, 1]]]);
+  assert.equal((await s.sourceAssignPlan(src({ mode: "cells", text: "1" }))).after.at(-1).name, "Assigned_cell_1_2", "a later batch does not clash");
+  s.restoreSources(w.before);
+  assert.deepEqual(s.gwSources().rows, []);
+  // A cell adding no water and no mass is left out; a MASS term keeps it, and its total is reported.
+  assert.deepEqual((await s.sourceAssignPlan(src({ mode: "cells", text: "1,2" }, { value: 0 }))).cells, []);
+  await assert.rejects(s.assignSources(src({ mode: "cells", text: "1,2" }, { value: 0 })), /Nothing changes/);
+  const mass = await s.sourceAssignPlan(src({ mode: "cells", text: "1,2" }, { value: 0, terms: [{ ...conc, kind: "MASS", value: 2 }] }));
+  assert.deepEqual([mass.cells, mass.summary], [[0, 1], " Total authored constant flow: 0 m³/s. Total TSS MASS rate: 4 (species mass units per second)."]);
+  // A region total: each cell's SCALE is its share of the area; the split sums back.
+  const areas = [0, 1].map((c) => polygonArea(cellRing(s, c)));
+  const total = await s.sourceAssignPlan(src({ mode: "cells", text: "1,2" }, { value: 1, distribution: "total" }));
+  assert.deepEqual(total.after.map((r) => [r.flow, r.scale]), areas.map((a) => [1, a / (areas[0] + areas[1])]));
+  assert.match(total.summary, /^ Total authored constant flow: 1 m³\/s\. The split sums to the requested total\.$/);
+  // One TAG source carries the total; its cells are tagged for it.
+  assert.equal((await s.sourceAssignPlan(src({ mode: "cells", text: "1,2" }, { strategy: "TAG" }))).error, "A TAG source carries one total flow; choose the total across selected cells.");
+  const tagged = src({ mode: "cells", text: "1,2" }, { strategy: "TAG", distribution: "total", value: 1 });
+  const tag = await s.sourceAssignPlan(tagged);
+  assert.deepEqual([tag.cells, tag.retag, tag.rows[0].after, tag.summary], [[0, 1], [[0, "", "SOURCE_1"], [1, "", "SOURCE_1"]], "TAG SOURCE_1 source Assigned: 1 × 1 m³/s total, area-weighted", " Total authored constant flow: 1 m³/s. The split sums to the requested total. 2 cell(s) are tagged for the TAG source."]);
+  const t = await s.assignSources(tagged);
+  assert.deepEqual([s.cells.tag.slice(0, 2), s.gwSources().rows.map((r) => [r.name, r.scope, r.target, r.flow])], [["SOURCE_1", "SOURCE_1"], [["Assigned", "TAG", "SOURCE_1", 1]]]);
+  s.restoreSources(t.before);
+  assert.deepEqual([[...s.cells.tag], s.gwSources().rows], [tags0, []]);
+  assert.equal((await s.sourceAssignPlan(src({ mode: "all" }, { strategy: "TAG", distribution: "total" }))).error, "Selected cells carry other tags (vault). Allow retagging to move them, or write CELL rows.");
+  assert.equal((await s.sourceAssignPlan(src({ mode: "cells", text: "1,2" }, { strategy: "TAG", distribution: "total", tag: "vault" }))).error, "Tag vault is also carried by 1 cell(s) outside the selection; the TAG source would reach them too. Choose a new tag.");
+  assert.equal((await s.sourceAssignPlan(src({ mode: "all" }, { strategy: "TAG", distribution: "total", allowRetag: true }))).retag.length, 8);
+  // A flow series: its name stands for the flow, and no single total is implied.
+  const series = await s.sourceAssignPlan(src({ mode: "cells", text: "1" }, { flowSeries: "RAIN_TS" }));
+  assert.deepEqual([series.rows[0].after, series.summary, series.after.at(-1).series, series.after.at(-1).flow], ["RAIN_TS × 1", " Flow series and area scales are preserved; no single instantaneous total is implied.", "RAIN_TS", ""]);
+  // Refusals, in the desktop's words.
+  const why = async (more) => (await s.sourceAssignPlan(src({ mode: "cells", text: "1,2" }, more))).error;
+  assert.equal(await why({ route: "raster", distribution: "total" }), "Region-total or time-series flow requires the manual input method. Use per-cell distribution with raster density integration; it already computes each cell’s m³/s without further area weighting.");
+  assert.equal(await why({ sourceName: "a b" }), "Use a nonempty source name without whitespace, quotes or section delimiters (maximum 60 characters).");
+  assert.equal(await why({ terms: [{ ...conc, value: "" }] }), "Enter a finite constant for each species term.");
+  assert.equal(await why({ terms: [{ ...conc, value: -1 }] }), "A species term has a nonfinite or disallowed negative value.");
+  assert.equal(await why({ terms: [conc, conc] }), "Each source may have only one term per species.");
+  assert.equal(await why({ terms: [{ ...conc, species: "X", kind: "MASS" }] }), "Mass-rate units are not established for X. Use a supported concentration term.");
+  assert.equal(await why({ terms: [{ ...conc, species: "W" }] }), "The groundwater species is unavailable: W");
+  assert.equal(await why({ flowSeries: "NOPE" }), "The named time series is missing or has no readable samples: NOPE");
+  // Water age may not start a source negative; a temperature concentration may (the engine's source rule).
+  s.solver.options.set("WATER_AGE", "YES");
+  assert.equal(await why({ terms: [{ ...conc, species: "__WATER_AGE__", value: -1 }] }), "A species term has a nonfinite or disallowed negative value.");
+  s.solver.options.set("HEAT_TRANSPORT", "YES");
+  assert.equal(await why({ terms: [{ ...conc, species: "__TEMPERATURE__", value: -1 }] }), undefined);
+  // An active aquifer in every cell; 2D groundwater off locks the target.
+  s.setScopedRows("aquifer", [{ ...s.scopedRows("aquifer").rows[0], scope: "TAG", target: "vault" }]);
+  assert.equal(await why({}), "A selected cell has no active authored aquifer. Define aquifer properties before assigning transport.");
+  s.solver.options.ext.set("GROUNDWATER", "NO");
+  assert.match(await why({}), /^2D groundwater is off\./);
+  s.close();
+});
+
+test("sources from point features (CELL and XY, names, unplaced points listed) and from a raster's water flux density", async () => {
+  const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
+  const n = s.cells.mannings.length,
+    rings = [...Array(n).keys()].map((c) => cellRing(s, c)),
+    centroids = rings.map(cellCentroid),
+    closed = (r) => [[...r, r[0]]];
+  // Two cells (from cell 4 on, apart from the other points' cells) sharing an edge, and that edge's midpoint.
+  const shared = (a, b) => s.cells.verts[a].filter((v) => s.cells.verts[b].includes(v));
+  let pair = null;
+  for (let a = 3; a < n && !pair; a++) for (let b = a + 1; b < n && !pair; b++) if (shared(a, b).length === 2) pair = [a, b];
+  const [ea, eb] = shared(...pair).map((v) => [s.cells.vx[v], s.cells.vy[v]]),
+    mid = [(ea[0] + eb[0]) / 2, (ea[1] + eb[1]) / 2];
+  const pt = (id, [x, y], properties) => ({ id, parts: { points: [[x, y]], lines: [], polygons: [] }, properties });
+  const layer = (features) => ({ name: "wells.geojson", fields: [{ name: "q", numeric: true }, { name: "id", numeric: false }, { name: "c", numeric: true }], features });
+  const wells = layer([pt(1, centroids[0], { q: 0.5, id: "W 1", c: 3 }), pt(2, [1e9, 1e9], { q: 1, id: "far", c: 0 }), pt(3, centroids[1], { q: 1, id: "W3", c: 0 }), pt(4, centroids[2], { q: "abc", c: 0 }), pt(5, centroids[2], { q: 0.25, c: 2 }), pt(6, mid, { q: 0.1, c: 1 })]);
+  const notTwo = { mode: "cells", text: [...Array(n).keys()].filter((c) => c !== 1).map((c) => c + 1).join(",") };
+  const points = (more = {}) => src(notTwo, { route: "vector", vector: wells, field: "q", pointName: "id", terms: [{ ...conc, value: 1, field: "c" }], ...more });
+  const p = await s.sourceAssignPlan(points());
+  assert.equal(p.error, undefined, p.error);
+  assert.deepEqual([p.cells, p.rows[0]], [[0, 2, pair[0]], { cell: 1, before: "Preserved / checked upsert", after: "W_1: 0.5 × 1 m³/s" }]);
+  assert.deepEqual(p.after.map((r) => [r.name, r.scope, r.target, r.flow, r.terms[0].value]), [["W_1", "CELL", "1", 0.5, 3], ["Assigned_pt5", "CELL", "3", 0.25, 2], ["Assigned_pt6", "CELL", String(pair[0] + 1), 0.1, 1]]);
+  assert.equal(p.summary, " Total authored constant flow: " + gText(0.5 + 0.25 + 0.1, 15) + " m³/s. 3 point feature(s) not assigned: feature 2: outside the mesh; feature 3: outside the assignment scope (cell 2); feature 4: flow field is not a number. Feature 6 lies on a shared cell edge; it is placed in cell " + (pair[0] + 1) + ".");
+  // XY: at the point, in the nearest cell centroid (the engine's rule); a point inside one cell may resolve to another.
+  const near = (q) => centroids.reduce((best, c, k) => ((c[0] - q[0]) ** 2 + (c[1] - q[1]) ** 2 < (centroids[best][0] - q[0]) ** 2 + (centroids[best][1] - q[1]) ** 2 ? k : best), 0);
+  const xs0 = rings.flat().map((q) => q[0]),
+    ys0 = rings.flat().map((q) => q[1]);
+  let off = null;
+  for (let i = 1; i < 50 && !off; i++)
+    for (let j = 1; j < 50 && !off; j++) {
+      const q = [Math.min(...xs0) + (i / 50) * (Math.max(...xs0) - Math.min(...xs0)), Math.min(...ys0) + (j / 50) * (Math.max(...ys0) - Math.min(...ys0))],
+        a = rings.findIndex((r) => pointInPolygonOrEdge(q[0], q[1], closed(r)));
+      if (a >= 0 && rings.filter((r) => pointInPolygonOrEdge(q[0], q[1], closed(r))).length === 1 && near(q) !== a) off = { a, q, b: near(q) };
+    }
+  assert.ok(off, "a point inside one cell nearer another's centroid");
+  const xy = await s.sourceAssignPlan(src({ mode: "all" }, { route: "vector", vector: layer([pt(1, centroids[0], { q: 0.5, id: "A" }), pt(7, off.q, { q: 0.2, id: "B" })]), field: "q", pointName: "id", pointPlacement: "XY" }));
+  assert.deepEqual(xy.after.map((r) => [r.name, r.scope, r.x, r.y]), [["A", "XY", ...centroids[0]], ["B", "XY", ...off.q]]);
+  assert.deepEqual([xy.rows[0].after, xy.summary.endsWith(" Feature 7 lies in cell " + (off.a + 1) + "; its XY row resolves to the nearest centroid, cell " + (off.b + 1) + ".")], ["A (XY): 0.5 × 1 m³/s", true]);
+  const wx = await s.assignSources(src({ mode: "all" }, { route: "vector", vector: layer([pt(1, centroids[0], { q: 0.5, id: "A" })]), field: "q", pointName: "id", pointPlacement: "XY" }));
+  assert.deepEqual(s.gwSources().rows.map((r) => [r.name, r.scope, r.x, r.y, r.cell]), [["A", "XY", ...centroids[0], 1]]);
+  s.restoreSources(wx.before);
+  // Point refusals, in the desktop's words.
+  assert.equal((await s.sourceAssignPlan(points({ field: "nope" }))).error, 'Flow field "nope" is not in the point layer.');
+  assert.equal((await s.sourceAssignPlan(points({ pointName: "nope" }))).error, 'Name field "nope" is not in the point layer.');
+  assert.equal((await s.sourceAssignPlan(points({ terms: [{ ...conc, field: "nope" }] }))).error, 'Species field "nope" is not in the point layer.');
+  assert.equal((await s.sourceAssignPlan(src({ mode: "cells", text: "1" }, { route: "vector", vector: layer([wells.features[1]]), field: "q" }))).error, "No point features fall in the assignment scope.");
+  // A raster's water flux density (36 mm/h = 1e-5 m/s), integrated over each cell's exact overlap in m².
+  const G = await import("../vendor/geotiff/geotiff.js").then((m) => m.default ?? m);
+  const xs = rings.flat().map((q) => q[0]),
+    ys = rings.flat().map((q) => q[1]),
+    size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / 6,
+    x0 = Math.min(...xs) - size,
+    y0 = Math.max(...ys) + size;
+  const tif = (name, edit = () => {}) => {
+    const v = new Float32Array(64).fill(36);
+    edit(v);
+    return { name, bytes: new Uint8Array(G.writeArrayBuffer(v, { width: 8, height: 8, ModelPixelScale: [size, size, 0], ModelTiepoint: [0, 0, 0, x0, y0, 0], GTModelTypeGeoKey: 1, ProjectedCSTypeGeoKey: 32616 })) };
+  };
+  const pixel = (c) => Math.floor((y0 - centroids[c][1]) / size) * 8 + Math.floor((centroids[c][0] - x0) / size);
+  const flux = (more = {}) => src({ mode: "all" }, { route: "raster", raster: tif("flux.tif"), band: 1, place: { crs: "EPSG:32616" }, rasterMeaning: "flux-density", densityUnits: "mm/h", coverage: "complete", scale: 1, offset: 0, ...more });
+  const f = await s.sourceAssignPlan(flux());
+  assert.equal(f.error, undefined, f.error);
+  const cellAreas = rings.map(polygonArea),
+    flows = f.after.map((r) => r.flow);
+  assert.equal(f.cells.length, n);
+  assert.ok(flows.every((q, c) => Math.abs(q - 1e-5 * cellAreas[c]) <= 1e-9 * q), JSON.stringify(flows));
+  assert.ok(f.rows[0].after.startsWith(gText(flows[0], 15) + " × 1 m³/s; ") && / m² valid, \S+ m² uncovered$/.test(f.rows[0].after), f.rows[0].after);
+  assert.ok(Math.abs(Number(/; (\S+) m² valid/.exec(f.rows[0].after)[1]) - cellAreas[0]) <= 1e-9 * cellAreas[0]);
+  assert.match(f.summary, /^ Total authored constant flow: \S+ m³\/s\. Raster coverage: \S+ m² valid, \S+ m² uncovered; 0 partial cells\. Integrated water flow: \S+ m³\/s\.$/);
+  // Missing coverage refuses unless valid-area integration is chosen; a cell meeting both signs refuses.
+  const hole = tif("hole.tif", (v) => (v[pixel(0)] = NaN));
+  assert.match((await s.sourceAssignPlan(flux({ raster: hole }))).error, /^Cell \d+ has \S+ m² without valid raster coverage\. Choose valid-area integration explicitly or provide complete coverage\.$/);
+  assert.match((await s.sourceAssignPlan(flux({ raster: hole, coverage: "valid-area" }))).summary, / [1-9]\d* partial cells\./);
+  assert.match((await s.sourceAssignPlan(flux({ raster: tif("signs.tif", (v) => (v[pixel(0)] = -36)) }))).error, /^Cell \d+ intersects both injection and extraction flux\. Netting them would lose water-quality exchange\. Split or reprocess the source into separate same-sign assignments\.$/);
+  assert.equal((await s.sourceAssignPlan(flux({ densityUnits: "" }))).error, "Choose explicit water flux density units before preview.");
+  assert.match((await s.sourceAssignPlan(flux({ place: { crs: "EPSG:32617" } }))).error, /^Area integration requires the raster and mesh to share an equivalent projected CRS\./);
+  assert.equal((await s.sourceAssignPlan(flux({ band: 2 }))).error, "The flux raster has no band 2.");
+  const wf = await s.assignSources(flux());
+  assert.deepEqual([wf.changed, s.gwSources().rows[0].name], [n, "Assigned_cell_1"]);
+  s.restoreSources(wf.before);
+  assert.deepEqual(s.gwSources().rows, []);
   s.close();
 });

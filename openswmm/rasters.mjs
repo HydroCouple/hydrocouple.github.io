@@ -383,6 +383,79 @@ export function zonalCellAreas(r, band, rings, { scale = 1, offset = 0, categori
 }
 
 /**
+ * Each cell's water flow from a flux-density band, as the desktop's integrateRasterFlux: over the cell's
+ * exact overlap with each valid pixel, (value × scale + offset) × `factor` (the density unit in m/s) × the
+ * overlap in m² (`squareMeters` per squared raster unit). Refuses a cell that meets both injection and
+ * extraction, a cell short of valid coverage when `complete`, and nonfinite values; `text` writes the
+ * uncovered area. Returns {flows (NaN without valid area), validAreas, uncoveredAreas (m²), selectedArea,
+ * validArea, uncoveredArea, totalFlow, partialCells, emptyCells} or {error}. Cells must be convex (checked
+ * first by the caller, as the desktop does before it opens the raster).
+ */
+export function fluxCellFlows(r, band, rings, { scale = 1, offset = 0, factor, complete, squareMeters, cellIds = null, text = String }) {
+  const pixelArea = Math.abs(r.resolution[0] * r.resolution[1]) * squareMeters,
+    data = r.bands[band],
+    out = { flows: [], validAreas: [], uncoveredAreas: [], partialCells: 0, emptyCells: 0 },
+    name = (i) => (cellIds ? cellIds[i] : i) + 1;
+  const selected = new Sum(),
+    valid = new Sum(),
+    missing = new Sum(),
+    flow = new Sum();
+  if (!Number.isFinite(pixelArea) || pixelArea <= 0) return { error: "The raster pixel area cannot be represented in square meters." };
+  for (let i = 0; i < rings.length; i++) {
+    const cell = rings[i].map(([x, y]) => pixelOf(r, x, y));
+    if (!cell.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]))) return { error: "A cell cannot be represented in raster pixel coordinates." };
+    const cellArea = fanArea(cell) * pixelArea;
+    if (!Number.isFinite(cellArea) || cellArea <= 0) return { error: "A cell area cannot be represented in square meters." };
+    const xs = cell.map((p) => p[0]),
+      ys = cell.map((p) => p[1]);
+    const clamp = (v, hi) => Math.min(Math.max(v, 0), hi);
+    const x0 = clamp(Math.floor(Math.min(...xs)), r.width),
+      x1 = clamp(Math.ceil(Math.max(...xs)), r.width),
+      y0 = clamp(Math.floor(Math.min(...ys)), r.height),
+      y1 = clamp(Math.ceil(Math.max(...ys)), r.height);
+    const cellValid = new Sum(),
+      cellFlow = new Sum();
+    let injection = false,
+      extraction = false;
+    for (let y = y0; y < y1; y++) {
+      const band0 = clipAxis(clipAxis(cell, 1, y, true), 1, y + 1, false);
+      if (band0.length < 3) continue; // no overlap in this row
+      for (let x = x0; x < x1; x++) {
+        const v = data[y * r.width + x];
+        if (!Number.isFinite(v) || v === r.nodata) continue;
+        const a = fanArea(clipAxis(clipAxis(band0, 0, x, true), 0, x + 1, false)) * pixelArea;
+        if (!(a > 0)) continue;
+        const density = (v * scale + offset) * factor,
+          contribution = density * a;
+        if (!Number.isFinite(a) || !Number.isFinite(density) || !Number.isFinite(contribution)) return { error: "A flux value or integrated flow is not finite; review source scale, offset and units." };
+        injection ||= density > 0;
+        extraction ||= density < 0;
+        if (injection && extraction) return { error: "Cell " + name(i) + " intersects both injection and extraction flux. Netting them would lose water-quality exchange. Split or reprocess the source into separate same-sign assignments." };
+        cellValid.add(a);
+        cellFlow.add(contribution);
+      }
+    }
+    const tolerance = cellArea * 1e-10;
+    if (!Number.isFinite(cellValid.value) || !Number.isFinite(cellFlow.value) || cellValid.value > cellArea + tolerance) return { error: "Integrated area or flow is numerically invalid." };
+    const uncovered = Math.max(0, cellArea - cellValid.value),
+      incomplete = uncovered > tolerance;
+    if (complete && incomplete) return { error: "Cell " + name(i) + " has " + text(uncovered) + " m² without valid raster coverage. Choose valid-area integration explicitly or provide complete coverage." };
+    if (cellValid.value <= 0) out.emptyCells++;
+    else if (incomplete) out.partialCells++;
+    out.flows.push(cellValid.value > 0 ? cellFlow.value : NaN);
+    out.validAreas.push(Math.min(cellArea, cellValid.value));
+    out.uncoveredAreas.push(uncovered);
+    selected.add(cellArea);
+    valid.add(out.validAreas.at(-1));
+    missing.add(uncovered);
+    flow.add(cellFlow.value);
+  }
+  [out.selectedArea, out.validArea, out.uncoveredArea, out.totalFlow] = [selected.value, valid.value, missing.value, flow.value];
+  if (![out.selectedArea, out.validArea, out.uncoveredArea, out.totalFlow].every(Number.isFinite)) return { error: "The selected area or total flow exceeds the supported numeric range." };
+  return out;
+}
+
+/**
  * `band` at a fractional pixel position, bilinear between the four nearest pixel centers (as the
  * desktop's centroid sampling); a no-data neighbor falls back to the pixel under the point. Null outside.
  */

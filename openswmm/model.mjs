@@ -16,6 +16,7 @@ import { cellGroups, applyCellGroup, copyCellGroup, infiltrationAssignData, assi
 import { heatRasterPlan, assignHeatRaster } from "./heat-raster.mjs";
 import { meshAssignPlan, assignMeshData, restoreMeshData, infilLookupPlan, assignInfilLookup } from "./mesh-assign.mjs";
 import { aquiferTargets, surfaceTargets, gwQualityTarget, unitText, groundwaterLock, qualityLock, aquiferAssignPlan, assignAquifer, restoreAquifer, rowAssignPlan, assignRows, restoreRows } from "./spatial-assign.mjs";
+import { sourceTarget, sourceUnits, seriesNames, sourceAssignPlan, assignSources, restoreSources } from "./source-assign.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
@@ -3162,10 +3163,11 @@ export class ModelSession {
     restoreMeshData(this, before);
   }
   /**
-   * Assign spatial values (R3a-R3c, spatial-assign.mjs): the targets (aquifer properties, the groundwater
-   * initial concentration, then the surface-quality rows) with their unit texts and locks, the mesh's tags,
-   * the land uses, the species of [2D_LOADINGS] and [2D_INITIAL_QUALITY] ([value, label]) and the
-   * groundwater species with their units ({id, units}; units "" when unresolved).
+   * Assign spatial values (R3a-R3d, spatial-assign.mjs, source-assign.mjs): the targets (aquifer properties,
+   * the groundwater initial concentration, injection / extraction sources, then the surface-quality rows)
+   * with their unit texts and locks, the mesh's tags, the land uses, the species of [2D_LOADINGS] and
+   * [2D_INITIAL_QUALITY] ([value, label]), the groundwater species with their units ({id, units, massUnits};
+   * "" when unresolved or no mass rate) and the time series a source may follow.
    */
   spatialAssignInfo() {
     const gw = groundwaterLock(this),
@@ -3174,13 +3176,15 @@ export class ModelSession {
       targets: [
         ...aquiferTargets.map((t) => ({ key: t.key, label: t.label, kind: "aquifer", units: unitText(this, t.key), lock: gw })),
         { key: gwQualityTarget.key, label: gwQualityTarget.label, kind: "gwquality", units: "", lock: gw }, // units follow the species (the view)
+        { key: sourceTarget.key, label: sourceTarget.label, kind: "sources", units: sourceUnits, lock: gw },
         ...surfaceTargets.map((t) => ({ key: t.key, label: t.label, kind: "rows", units: unitText(this, t.key), lock: sq })),
       ],
       tags: [...new Set(this.cells.tag.filter(Boolean))].sort(),
       landUses: this.landuseIds(),
       loadingSpecies: surfaceSpecies(this, false),
       surfaceSpecies: surfaceSpecies(this, true),
-      gwSpecies: gwSpecies(this).map(({ id, units }) => ({ id, units })),
+      gwSpecies: gwSpecies(this).map(({ id, units, massUnits }) => ({ id, units, massUnits })),
+      series: seriesNames(this),
     };
   }
   /** Assign spatial values to aquifer properties: the reviewed changes, nothing written. */
@@ -3206,6 +3210,18 @@ export class ModelSession {
   /** Put the section's rows and the tags back (the `before` of assignRows). */
   restoreRows(before) {
     restoreRows(this, before);
+  }
+  /** Assign spatial values › injection / extraction sources (R3d): the reviewed sources, nothing written. */
+  sourceAssignPlan(options) {
+    return sourceAssignPlan(this, options);
+  }
+  /** The sources appended (tags, then every source; one edit); returns `{before, changed}`. */
+  assignSources(options) {
+    return assignSources(this, options);
+  }
+  /** Put the sources and the tags back (the `before` of assignSources). */
+  restoreSources(before) {
+    restoreSources(this, before);
   }
   /** Put the given cells' values back (the `before` of `setCells`). */
   restoreCells(path, cells, values) {

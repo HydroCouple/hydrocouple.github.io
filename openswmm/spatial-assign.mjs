@@ -153,7 +153,7 @@ export function resolveScope(session, scope) {
 
 // ---- Source values --------------------------------------------------------------------------------
 let cache = null;
-async function rasterOf({ name, bytes }) {
+export async function rasterOf({ name, bytes }) {
   if (cache?.name === name && cache.size === bytes.byteLength) return cache.raster;
   const raster = await openRaster(name, bytes);
   cache = { name, size: bytes.byteLength, raster };
@@ -449,7 +449,7 @@ const samePercents = (a, b) => !!a && !!b && a.size === b.size && [...a].every((
 /** "Urban 60 %, Grass 40 %" (the desktop's coverageText), or "(none)". */
 const coverageText = (percents) => (percents.size ? [...sorted(percents)].map(([k, v]) => k + " " + gText(v) + " %").join(", ") : "(none)");
 /** A polygon's area (open ring), as MeshKit cellSignedArea's magnitude. */
-const polygonArea = (ring) => Math.abs(ring.reduce((s, p, i) => s + p[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * p[1], 0) / 2);
+export const polygonArea = (ring) => Math.abs(ring.reduce((s, p, i) => s + p[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * p[1], 0) / 2);
 const validTagName = (tag) => tag.length <= 60 && /^[^\s";[\]]+$/.test(tag);
 
 /**
@@ -719,7 +719,7 @@ function previewRows(r) {
 
 // ---- Groundwater initial quality (R3c) ------------------------------------------------------------
 /** Each cell's aquifer is active when its effective row (CELL, else its tag's, else *; the last of each) has Ks and zs above 0 and θs above θr (the desktop's activeCellsFor). */
-function activeCells(aquifers, tags) {
+export function activeCells(aquifers, tags) {
   let global = -1;
   const byTag = new Map(),
     byCell = new Map();
@@ -744,7 +744,7 @@ function validLayer(s, cell, layer) {
   return sigma && layer <= layers;
 }
 /** What the groundwater initial-quality checks read (the desktop's readGroundwaterTransportSnapshot), or {error}. */
-function gwSnapshot(session) {
+export function gwSnapshot(session) {
   const aquifers = aquiferSnapshot(session);
   if (aquifers.error) return aquifers;
   const g = session.solver.surface2d.groundwater,

@@ -51,6 +51,7 @@ export function surfaceSpecies(session, reserved) {
  * species that are not wall species when TRANSPORT_MSX is YES (their own units); water age (s) when WATER_AGE
  * and TRANSPORT_AGE are YES, temperature (degC) when HEAT_TRANSPORT and TRANSPORT_TEMPERATURE are YES.
  * `signed`: water age and temperature may start negative, as the engine allows (GwTransportSections.cpp).
+ * `massUnits`: a pollutant's mass rate (mg/s, ug/s, count/s), "" for the rest (no MASS source term).
  */
 export function gwSpecies(session) {
   const o = session.solver.options,
@@ -63,7 +64,7 @@ export function gwSpecies(session) {
     },
     quality = !yes(o.get("IGNORE_QUALITY")),
     list = [];
-  if (quality && yes(gw("TRANSPORT_POLLUTANTS"))) for (const p of session.solver.pollutants) list.push({ id: p.id, units: ["mg/L", "ug/L", "count/L"][p.units] ?? "", signed: false });
+  if (quality && yes(gw("TRANSPORT_POLLUTANTS"))) for (const p of session.solver.pollutants) list.push({ id: p.id, units: ["mg/L", "ug/L", "count/L"][p.units] ?? "", signed: false, massUnits: ["mg/s", "ug/s", "count/s"][p.units] ?? "" });
   if (quality && yes(gw("TRANSPORT_MSX"))) {
     let bulk = [];
     try {
@@ -71,10 +72,10 @@ export function gwSpecies(session) {
     } catch {
       bulk = [];
     }
-    for (const sp of bulk) if (!list.some((s) => s.id === sp.name)) list.push({ id: sp.name, units: sp.units, signed: false });
+    for (const sp of bulk) if (!list.some((s) => s.id === sp.name)) list.push({ id: sp.name, units: sp.units, signed: false, massUnits: "" });
   }
-  if (yes(o.get("WATER_AGE")) && yes(gw("TRANSPORT_AGE"))) list.push({ id: "__WATER_AGE__", units: "s", signed: true });
-  if (yes(o.get("HEAT_TRANSPORT")) && yes(gw("TRANSPORT_TEMPERATURE"))) list.push({ id: "__TEMPERATURE__", units: "degC", signed: true });
+  if (yes(o.get("WATER_AGE")) && yes(gw("TRANSPORT_AGE"))) list.push({ id: "__WATER_AGE__", units: "s", signed: true, massUnits: "" });
+  if (yes(o.get("HEAT_TRANSPORT")) && yes(gw("TRANSPORT_TEMPERATURE"))) list.push({ id: "__TEMPERATURE__", units: "degC", signed: true, massUnits: "" });
   return list;
 }
 /** A groundwater table's species choices: the groundwater species, then any species its rows already name (shown as they are). */

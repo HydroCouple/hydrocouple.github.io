@@ -831,7 +831,7 @@ export class Editor {
         ? "Land-use coverage, initial buildup, curb length or initial concentration of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer or a raster: written as CELL rows or one TAG row."
         : from === "gwtransport2d"
           ? "Initial species concentration ([GW_INITIAL_QUALITY]) in the saturated or unsaturated zone or a soil layer of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as CELL rows or one TAG row."
-          : "Aquifer properties ([2D_AQUIFER]), the groundwater initial concentration or surface-quality rows of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as cell rows or one TAG row.";
+          : "Aquifer properties ([2D_AQUIFER]), the groundwater initial concentration, injection / extraction sources or surface-quality rows of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as cell rows or one TAG row.";
     return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "Assign spatial values" }), node("p", { className: "hint", textContent: text }), open);
   }
   async openSpatialAssign(invoking = null, from = invoking === null ? "gw2d" : "cell") {
@@ -864,11 +864,12 @@ export class Editor {
         invoking,
         rasters: rasters.map((r) => [r.id, r.name, r.bands]),
         vectors: vectors.map((v) => [v.id, v.name, v.fields]),
-        onPreview: (o) => this.call(o.target.startsWith("SQ_") || o.target === "INITIAL_QUALITY" ? "rowAssignPlan" : "aquiferAssignPlan", options(o)),
+        onPreview: (o) => this.call(o.target === "FLOW" ? "sourceAssignPlan" : o.target.startsWith("SQ_") || o.target === "INITIAL_QUALITY" ? "rowAssignPlan" : "aquiferAssignPlan", options(o)),
         onApply: async (o) => {
           const rows = o.target.startsWith("SQ_") || o.target === "INITIAL_QUALITY", // R3b/R3c: the row service
-            r = await this.call(rows ? "assignRows" : "assignAquifer", options(o));
-          this.edits.push({ op: rows ? "rowassign" : "aquiferassign", kind: from, key: invoking === null ? null : String(invoking), before: r.before });
+            sources = o.target === "FLOW", // R3d
+            r = await this.call(sources ? "assignSources" : rows ? "assignRows" : "assignAquifer", options(o));
+          this.edits.push({ op: sources ? "sourceassign" : rows ? "rowassign" : "aquiferassign", kind: from, key: invoking === null ? null : String(invoking), before: r.before });
           this.closeDialog();
           this.note();
           this.show();
@@ -1457,6 +1458,7 @@ export class Editor {
       else if (edit.op === "meshassign") await this.call("restoreMeshData", edit.before); // R2: every field put back
       else if (edit.op === "aquiferassign") await this.call("restoreAquifer", edit.before); // R3a: the appended rows and the tags
       else if (edit.op === "rowassign") await this.call("restoreRows", edit.before); // R3b: the section's rows and the tags
+      else if (edit.op === "sourceassign") await this.call("restoreSources", edit.before); // R3d: the sources and the tags
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);

@@ -1,6 +1,8 @@
 /**
- * The Assign spatial values dialog (interaction phases R3a-R3c), as the desktop's groundwaterassigndialog.cpp:
+ * The Assign spatial values dialog (interaction phases R3a-R3d), as the desktop's groundwaterassigndialog.cpp:
  * the target (aquifer properties; the groundwater initial concentration with its species, zone and soil layer;
+ * injection / extraction sources with their name prefix, distribution, flow series, point placement and
+ * species terms, a raster's rates or water flux density;
  * the surface-quality rows: land-use coverage, initial buildup, curb length,
  * surface initial concentration, with their species, land use or class-to-land-use lookup) and its units, the scope (the map's selection when the dialog opened,
  * the cell it was opened from, all cells, a mesh tag, cell numbers or a POLYGON in the model's
@@ -20,7 +22,7 @@ const num = (v) => (v === "" || v === null || v === undefined ? "—" : String(+
 
 /**
  * @param {object} o
- * @param {{targets: Array<{key, label, kind, units, lock}>, tags: string[], landUses: string[], loadingSpecies, surfaceSpecies, gwSpecies: Array<{id, units}>}} o.info the session's spatialAssignInfo
+ * @param {{targets: Array<{key, label, kind, units, lock}>, tags: string[], landUses: string[], loadingSpecies, surfaceSpecies, gwSpecies: Array<{id, units, massUnits}>, series: string[]}} o.info the session's spatialAssignInfo
  * @param {string} o.target the target to open on
  * @param {number} o.selected cells selected on the map
  * @param {number|null} o.invoking the cell the dialog was opened from (0-based), or null
@@ -52,6 +54,99 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
   ])
     zone.add(new Option(label, v));
   const qualityLayer = el("input", { type: "number", min: 1, max: 128, step: 1, value: 1, ariaLabel: "Soil layer", title: "One-based layer, counted from the surface. Requires separate soil-layer chemistry and a SIGMA column." });
+  // Injection / extraction source controls (R3d).
+  const sourceName = el("input", { type: "text", value: "Assigned", ariaLabel: "Source name prefix", spellcheck: false });
+  const distribution = el("select", { ariaLabel: "Flow and MASS distribution" });
+  distribution.add(new Option("Value for each selected cell", "cell"));
+  distribution.add(new Option("Total across selected cells (area weighted)", "total"));
+  const flowSeries = el("select", { ariaLabel: "Flow time series" });
+  flowSeries.add(new Option("Constant value", ""));
+  for (const s of info.series ?? []) flowSeries.add(new Option(s, s));
+  const pointPlacement = el("select", { ariaLabel: "Point features" });
+  pointPlacement.add(new Option("In the cell that contains the point (CELL)", "CELL"));
+  pointPlacement.add(new Option("At the point (XY; placed in the nearest cell centroid)", "XY"));
+  const pointName = el("input", { type: "text", ariaLabel: "Point name field", placeholder: "Optional field naming each source", spellcheck: false });
+  const explanation = el("p", {
+    className: "hint",
+    textContent:
+      "Each application adds new named sources alongside existing forcing. Undo removes that batch. Flow is signed m³/s: positive injects; negative extracts at in-situ concentration. CONC uses the species' native concentration units; MASS uses native mass/s. Region totals split flow and MASS by cell area; CONC is unchanged. Layer values require separate soil-layer chemistry in Groundwater Options. Hydraulic edge chemistry is specified with its hydraulic boundary. Feature values and default raster sampling are per-cell rates. Choose raster water flux density to integrate flow over pixel–cell intersections. Species terms remain per-cell values; only water flux is area-integrated. A point feature layer adds one source per point: flow from the numeric field, species values from each term's feature field (blank keeps the constant), and points outside the mesh or scope are listed, not assigned. Writing one TAG row needs the total across selected cells; the engine spreads it over the tagged cells by area.",
+  });
+  // The species terms (the desktop's term table: Species, Term, Constant, Time series, Native units, Feature field).
+  const termHeads = ["Species", "Term", "Constant", "Time series", "Native units", "Feature field (points)"];
+  const termBody = el("tbody"),
+    terms = [];
+  const renderTerms = () =>
+    termBody.replaceChildren(
+      ...terms.map((t, i) => {
+        const name = (h) => "Species term row " + (i + 1) + ", " + h;
+        const sp = el("select", { ariaLabel: name("Species") });
+        for (const s of info.gwSpecies ?? []) sp.add(new Option(s.id, s.id));
+        sp.value = t.species;
+        const kind = el("select", { ariaLabel: name("Term") });
+        for (const k of ["CONC", "MASS"]) kind.add(new Option(k, k));
+        kind.value = t.kind;
+        const constant = el("input", { type: "number", step: "any", value: t.value, ariaLabel: name("Constant") });
+        const series = el("select", { ariaLabel: name("Time series") });
+        series.add(new Option("Constant", ""));
+        for (const s of info.series ?? []) series.add(new Option(s, s));
+        series.value = t.series;
+        const units = el("span", { ariaLabel: name("Native units") });
+        const fieldName = el("input", { type: "text", value: t.field, ariaLabel: name("Feature field (points)"), spellcheck: false });
+        for (const [c, w] of [[sp, "7em"], [kind, "6.5em"], [constant, "5em"], [series, "8em"], [fieldName, "6em"]]) c.style.minWidth = w;
+        const unitText = () => {
+          const s = (info.gwSpecies ?? []).find((x) => x.id === t.species);
+          units.textContent = !s ? "unresolved" : t.kind === "MASS" ? s.massUnits || "unsupported" : s.units;
+        };
+        unitText();
+        sp.onchange = () => {
+          t.species = sp.value;
+          unitText();
+          invalidate();
+        };
+        kind.onchange = () => {
+          t.kind = kind.value;
+          unitText();
+          invalidate();
+        };
+        constant.oninput = () => {
+          t.value = constant.value;
+          invalidate();
+        };
+        series.onchange = () => {
+          t.series = series.value;
+          invalidate();
+        };
+        fieldName.oninput = () => {
+          t.field = fieldName.value;
+          invalidate();
+        };
+        const drop = el("button", { type: "button", className: "tb ghost", textContent: "Remove", ariaLabel: "Remove species term " + (i + 1) });
+        drop.onclick = () => {
+          terms.splice(i, 1);
+          renderTerms();
+          invalidate();
+        };
+        return el("tr", {}, ...[sp, kind, constant, series, units, fieldName, drop].map((c) => el("td", {}, c)));
+      }),
+    );
+  const addTerm = el("button", { type: "button", className: "tb ghost", textContent: "Add species term" });
+  addTerm.onclick = () => {
+    terms.push({ species: info.gwSpecies?.[0]?.id ?? "", kind: "CONC", value: "0", series: "", field: "" });
+    renderTerms();
+    invalidate();
+  };
+  const termTable = el("div", { className: "scoped-scroll" }, el("table", { className: "events-table", ariaLabel: "Groundwater source species terms" }, el("thead", {}, el("tr", {}, ...[...termHeads, ""].map((h) => el("th", { textContent: h })))), termBody));
+  const termRow = el("div", { className: "record-editor" }, termTable, el("div", { className: "actions" }, addTerm));
+  // A raster's meaning for sources: per-cell rates, or a water flux density integrated over each cell.
+  const rasterMeaning = el("select", { ariaLabel: "Raster values", title: "Area integration uses original raster pixels and exact pixel–cell overlap in an equivalent projected CRS. Different projections and geographic CRSs must be prepared in the mesh CRS first." });
+  rasterMeaning.add(new Option("Per-cell value at centroid", "cell-rate"));
+  rasterMeaning.add(new Option("Water flux density (area integral)", "flux-density"));
+  const densityUnits = el("select", { ariaLabel: "Density units", title: "Water flux per unit area. Positive adds water; negative withdraws it. Source scale and offset are applied to raw pixel values in these units before integration; raster metadata scale and offset are not applied automatically." });
+  densityUnits.add(new Option("Choose density units…", ""));
+  for (const u of ["m/s", "mm/h", "m/day", "in/h"]) densityUnits.add(new Option(u, u));
+  const coverageSel = el("select", { ariaLabel: "Raster coverage", title: "Complete coverage refuses missing pixels and NoData. Valid-area integration does not renormalize partial coverage; cells with no valid coverage are preserved." });
+  coverageSel.add(new Option("Require complete valid coverage", "complete"));
+  coverageSel.add(new Option("Integrate valid covered area only", "valid-area"));
   // Scope.
   const scope = el("select", { ariaLabel: "Scope" });
   scope.add(new Option("Selected mesh cells (" + selected + ")", "selected"));
@@ -102,7 +197,8 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
   strategy.add(new Option("Automatic: one TAG row when every cell gets the same value", "AUTO"));
   strategy.add(new Option("One CELL row per cell", "CELL"));
   strategy.add(new Option("Tag the cells and write one TAG row", "TAG"));
-  strategy.value = kindOf() === "aquifer" ? "CELL" : "AUTO"; // aquifer properties default to exact per-cell rows, surface and initial-quality rows to Automatic (the desktop's)
+  const cellFirst = () => kindOf() === "aquifer" || kindOf() === "sources";
+  strategy.value = cellFirst() ? "CELL" : "AUTO"; // aquifer properties and sources default to exact per-cell rows, surface and initial-quality rows to Automatic (the desktop's)
   let lastTarget = targetSel.value;
   const tagName = el("input", { type: "text", ariaLabel: "Tag name", placeholder: "Blank: the scope's own tag, or a new unused name" });
   const allowRetag = el("input", { type: "checkbox", ariaLabel: "Allow moving cells out of another tag (the preview lists what they stop inheriting)" });
@@ -131,6 +227,14 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     gwSpecies: row("Species", gwSpeciesSel),
     zone: row("Initial zone", zone),
     layer: row("Soil layer", qualityLayer),
+    sourceName: row("Source name prefix", sourceName),
+    distribution: row("Flow and MASS distribution", distribution),
+    flowSeries: row("Flow time series", flowSeries),
+    pointPlacement: row("Point features", pointPlacement),
+    pointName: row("Point name field", pointName),
+    rasterMeaning: row("Raster values", rasterMeaning),
+    densityUnits: row("Density units", densityUnits),
+    coverage: row("Raster coverage", coverageSel),
   };
   const skipRow = el("label", { className: "check" }, skip, el("span", { textContent: "Preserve cells with NoData / no coverage (otherwise refuse the batch)" })),
     retagRow = el("label", { className: "check" }, allowRetag, el("span", { textContent: "Allow moving cells out of another tag (the preview lists what they stop inheriting)" }));
@@ -151,8 +255,15 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
         : "Species units are unresolved. Initial quality cannot be assigned until a native unit mapping is available.";
     if (key !== lastTarget) {
       lastTarget = key;
-      strategy.value = kindOf() === "aquifer" ? "CELL" : "AUTO";
+      strategy.value = cellFirst() ? "CELL" : "AUTO";
     }
+    const sources = key === "FLOW",
+      flux = sources && route.value === "raster" && rasterMeaning.value === "flux-density";
+    for (const k of ["sourceName", "distribution", "flowSeries", "pointPlacement", "pointName"]) rows[k].hidden = !sources;
+    explanation.hidden = termRow.hidden = !sources;
+    rows.rasterMeaning.hidden = !(sources && route.value === "raster");
+    rows.densityUnits.hidden = rows.coverage.hidden = !flux;
+    value.disabled = sources && !!flowSeries.value; // a flow series replaces the constant
     rows.gwSpecies.hidden = rows.zone.hidden = rows.layer.hidden = !quality;
     qualityLayer.disabled = !(quality && zone.value === "2");
     const names = key === "SQ_INITIAL" ? (info.surfaceSpecies ?? []) : (info.loadingSpecies ?? []),
@@ -167,16 +278,19 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     rows.lookup.hidden = !coverage || manual;
     rows.source.hidden = manual;
     for (const k of ["sampling", "scale", "offset"]) rows[k].hidden = manual || coverage; // classes: shares, no scale
+    rows.sampling.hidden ||= sources; // sources: per-cell rates at the centroid, or the flux integral
     rows.field.hidden = route.value !== "vector";
     rows.field.firstChild.textContent = coverage ? "Land-use class field" : "Numeric field";
     field.ariaLabel = coverage ? "Land-use class field" : "Numeric field";
     rows.band.hidden = route.value !== "raster";
-    skipRow.hidden = manual;
+    skipRow.hidden = manual || flux; // flux: the coverage policy
     rows.tagName.hidden = retagRow.hidden = strategy.value === "CELL";
     fillSource();
     invalidate();
   };
-  for (const c of [targetSel, scope, route, strategy, source, gwSpeciesSel, zone]) c.addEventListener("change", sync);
+  for (const c of [targetSel, scope, route, strategy, source, gwSpeciesSel, zone, flowSeries, rasterMeaning]) c.addEventListener("change", sync);
+  for (const c of [distribution, pointPlacement, densityUnits, coverageSel]) c.addEventListener("change", invalidate);
+  for (const c of [sourceName, pointName]) c.addEventListener("input", invalidate);
   for (const c of [details, value, field, band, sampling, scale, offset, skip, tagName, allowRetag, lookup, qualityLayer]) c.addEventListener("input", invalidate);
   for (const c of [field, sampling, skip, allowRetag, speciesSel, landUse]) c.addEventListener("change", invalidate);
   const options = () => ({
@@ -198,6 +312,15 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     zone: Number(zone.value),
     layer: Number(qualityLayer.value),
     landUse: landUse.value,
+    sourceName: sourceName.value,
+    distribution: distribution.value,
+    flowSeries: flowSeries.value,
+    pointPlacement: pointPlacement.value,
+    pointName: pointName.value,
+    terms: terms.map((t) => ({ ...t })),
+    rasterMeaning: rasterMeaning.value,
+    densityUnits: densityUnits.value,
+    coverage: coverageSel.value,
     lookup: lookup.value,
   });
   preview.onclick = async () => {
@@ -207,12 +330,18 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     try {
       const plan = await onPreview(options());
       if (plan.error) return void (status.textContent = plan.error);
-      const text = (v) => (plan.kind === "rows" || plan.kind === "gwquality" ? v : num(v)); // row targets come as the desktop's texts
-      heading(plan.kind === "gwquality" ? ["Cell", "Previous records", "Reviewed value / series"] : ["Cell", "Old effective value", "New value"]);
+      const text = (v) => (["rows", "gwquality", "sources"].includes(plan.kind) ? v : num(v)); // row and source targets come as the desktop's texts
+      heading(plan.kind === "gwquality" || plan.kind === "sources" ? ["Cell", "Previous records", "Reviewed value / series"] : ["Cell", "Old effective value", "New value"]);
       body.replaceChildren(...plan.rows.map((r) => el("tr", {}, el("td", { textContent: String(r.cell) }), el("td", { textContent: text(r.before) }), el("td", { textContent: text(r.after) }))));
       if (plan.kind === "rows") {
         status.textContent =
           "Preview " + plan.section + ": " + plan.cells.length + " cell(s) change, written as " + (plan.tagRow ? "one TAG row for tag " + plan.tag : "CELL rows") + ". " + plan.unchanged.length + " cell(s) already have this value; " + plan.skipped.length + " cell(s) without a source value are preserved. The table shows up to 500 cells." + (plan.notes.length ? " " + plan.notes.join(" ") : "");
+        apply.disabled = !plan.changed;
+        return;
+      }
+      if (plan.kind === "sources") {
+        // The desktop's source preview: the new sources per cell, the totals, the notes.
+        status.textContent = "Preview: " + plan.cells.length + " cells; " + plan.skipped.length + " NoData cells preserved. Existing unrelated transport records are retained." + plan.summary;
         apply.disabled = !plan.changed;
         return;
       }
@@ -255,6 +384,13 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     rows.gwSpecies,
     rows.zone,
     rows.layer,
+    rows.sourceName,
+    rows.distribution,
+    rows.flowSeries,
+    rows.pointPlacement,
+    rows.pointName,
+    explanation,
+    termRow,
     row("Scope", scope),
     rows.details,
     tagList,
@@ -265,6 +401,9 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     rows.field,
     rows.lookup,
     rows.band,
+    rows.rasterMeaning,
+    rows.densityUnits,
+    rows.coverage,
     rows.sampling,
     rows.scale,
     rows.offset,
