@@ -225,6 +225,10 @@ test("Assign infiltration to selection: per-cell overrides or the shared tag's d
   assert.deepEqual(inf.authoredRows().map((x) => x.cell), [1, 2, 3]);
   s.setGroup("cell", "1", "infiltration", { restore: cells.restore });
   assert.deepEqual(inf.authoredRows(), []);
+  // Parameters in the project's units: a US deck's are inches.
+  assert.equal(data.slotLabels.rate, "Infiltration rate (mm/hr)");
+  const us = await open(vault(await coupled()).replace(/^FLOW_UNITS\s+CMS/m, "FLOW_UNITS           CFS"));
+  assert.deepEqual([us.infiltrationAssignData([1]).slotLabels.rate, us.infiltrationAssignData([1]).slotLabels.suction], ["Infiltration rate (in/hr)", "Suction head (in)"]);
   // Under a 2D aquifer the aquifer owns every cell's infiltration: per-cell overrides skip them, as the desktop's.
   const a = await open(vault(await coupled()) + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
   assert.equal(a.infiltrationAssignData([1, 2]).elsewhere, 2);

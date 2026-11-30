@@ -21,7 +21,7 @@ const methods = {
 const methodOf = (code) => Object.keys(methods).find((m) => methods[m][0] === code);
 /** Legacy [INFILTRATION] parameter names, in project units. */
 const slotLabel = (session) => {
-  const depth = session.unitSystem === 0 ? "in" : "mm",
+  const depth = session.unitSystem === "SI" ? "mm" : "in", // the session's "US" or "SI"
     rate = depth + "/hr";
   return {
     f0: "Max. infiltration rate (" + rate + ")",
