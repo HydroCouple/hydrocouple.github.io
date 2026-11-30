@@ -286,7 +286,7 @@ export class Editor {
     if (kind === "heat") return this.showScoped(kind, ["heatSourceOverrides", "heatSpatial"], current, { groups: true, more: () => this.heatRasterCard(), after: () => this.heatOverviewCard() });
     if (kind === "age") return this.showScoped(kind, ["ageSourceOverrides"], current, { groups: true });
     if (kind === "gw2d") return this.showScoped(kind, ["aquifer", "nodeBeds", "aquiferLinks"], current, { groups: true, more: () => this.gwSourcesCard(), after: async () => this.spatialAssignCard() });
-    if (kind === "gwtransport2d") return this.showScoped(kind, ["gwParams", "gwSorption", "gwInitialQuality"], current, { groups: true });
+    if (kind === "gwtransport2d") return this.showScoped(kind, ["gwParams", "gwSorption", "gwInitialQuality"], current, { groups: true, after: async () => this.spatialAssignCard(null, "gwtransport2d") });
     if (kind === "reactions") return this.showReactions();
     if (qualityKinds.includes(kind) && !key) return this.showQuality(kind, null, props, current);
     const global = kind === "model" || kind === "options" || sectionKinds.includes(kind);
@@ -829,7 +829,9 @@ export class Editor {
     const text =
       from === "quality2d"
         ? "Land-use coverage, initial buildup, curb length or initial concentration of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer or a raster: written as CELL rows or one TAG row."
-        : "Aquifer properties ([2D_AQUIFER]) or surface-quality rows of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as cell rows or one TAG row.";
+        : from === "gwtransport2d"
+          ? "Initial species concentration ([GW_INITIAL_QUALITY]) in the saturated or unsaturated zone or a soil layer of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as CELL rows or one TAG row."
+          : "Aquifer properties ([2D_AQUIFER]), the groundwater initial concentration or surface-quality rows of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as cell rows or one TAG row.";
     return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "Assign spatial values" }), node("p", { className: "hint", textContent: text }), open);
   }
   async openSpatialAssign(invoking = null, from = invoking === null ? "gw2d" : "cell") {
@@ -857,14 +859,14 @@ export class Editor {
       "Assign spatial values",
       spatialAssignView({
         info,
-        target: from === "quality2d" ? "SQ_COVERAGE" : "KS",
+        target: from === "quality2d" ? "SQ_COVERAGE" : from === "gwtransport2d" ? "INITIAL_QUALITY" : "KS",
         selected: cells.length,
         invoking,
         rasters: rasters.map((r) => [r.id, r.name, r.bands]),
         vectors: vectors.map((v) => [v.id, v.name, v.fields]),
-        onPreview: (o) => this.call(o.target.startsWith("SQ_") ? "rowAssignPlan" : "aquiferAssignPlan", options(o)),
+        onPreview: (o) => this.call(o.target.startsWith("SQ_") || o.target === "INITIAL_QUALITY" ? "rowAssignPlan" : "aquiferAssignPlan", options(o)),
         onApply: async (o) => {
-          const rows = o.target.startsWith("SQ_"),
+          const rows = o.target.startsWith("SQ_") || o.target === "INITIAL_QUALITY", // R3b/R3c: the row service
             r = await this.call(rows ? "assignRows" : "assignAquifer", options(o));
           this.edits.push({ op: rows ? "rowassign" : "aquiferassign", kind: from, key: invoking === null ? null : String(invoking), before: r.before });
           this.closeDialog();

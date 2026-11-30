@@ -45,6 +45,45 @@ export function surfaceSpecies(session, reserved) {
   if (reserved && yes(o.get("HEAT_TRANSPORT"))) list.push(["__TEMPERATURE__", "Temperature"]);
   return list;
 }
+/**
+ * The groundwater species, as the desktop's (groundwatertransportassignment.cpp groundwaterTransportSpecies):
+ * with quality on, the pollutants when TRANSPORT_POLLUTANTS is YES (mg/L, ug/L, count/L), then the reaction
+ * species that are not wall species when TRANSPORT_MSX is YES (their own units); water age (s) when WATER_AGE
+ * and TRANSPORT_AGE are YES, temperature (degC) when HEAT_TRANSPORT and TRANSPORT_TEMPERATURE are YES.
+ * `signed`: water age and temperature may start negative, as the engine allows (GwTransportSections.cpp).
+ */
+export function gwSpecies(session) {
+  const o = session.solver.options,
+    gw = (key) => {
+      try {
+        return session.solver.surface2d.groundwater.transport.options.get(key);
+      } catch {
+        return "";
+      }
+    },
+    quality = !yes(o.get("IGNORE_QUALITY")),
+    list = [];
+  if (quality && yes(gw("TRANSPORT_POLLUTANTS"))) for (const p of session.solver.pollutants) list.push({ id: p.id, units: ["mg/L", "ug/L", "count/L"][p.units] ?? "", signed: false });
+  if (quality && yes(gw("TRANSPORT_MSX"))) {
+    let bulk = [];
+    try {
+      bulk = [...session.solver.reactions.species].filter((sp) => !sp.isWall);
+    } catch {
+      bulk = [];
+    }
+    for (const sp of bulk) if (!list.some((s) => s.id === sp.name)) list.push({ id: sp.name, units: sp.units, signed: false });
+  }
+  if (yes(o.get("WATER_AGE")) && yes(gw("TRANSPORT_AGE"))) list.push({ id: "__WATER_AGE__", units: "s", signed: true });
+  if (yes(o.get("HEAT_TRANSPORT")) && yes(gw("TRANSPORT_TEMPERATURE"))) list.push({ id: "__TEMPERATURE__", units: "degC", signed: true });
+  return list;
+}
+/** A groundwater table's species choices: the groundwater species, then any species its rows already name (shown as they are). */
+const gwChoices = (session, used) => {
+  const labels = Object.fromEntries(species(session)),
+    choices = gwSpecies(session).map((s) => s.id);
+  for (const u of used) if (u && !choices.includes(u)) choices.push(u);
+  return { choices, labels: Object.fromEntries(choices.map((v) => [v, labels[v] ?? v])) };
+};
 /** A quality section ([2D_INITIAL_QUALITY], [2D_INITIAL_BED_QUALITY]) on `sf` through its getter and setters. */
 const qualitySection = (title, rows, set, remove, note, list = species) => ({
   title,
@@ -420,7 +459,7 @@ sections.gwParams = {
 sections.gwSorption = {
   title: "2D groundwater sorption",
   columns: (session) => [
-    { key: "species", label: "Species", type: "choice", choices: species(session).map(([v]) => v), labels: Object.fromEntries(species(session)) },
+    { key: "species", label: "Species", type: "choice", ...gwChoices(session, sections.gwSorption.read(session.solver.surface2d).map((r) => r.values.species)) },
     { key: "kd", label: "Kd (L/kg)", type: "number" },
     { key: "decay", label: "Decay (1/day)", type: "number", blank: true },
   ],
@@ -444,32 +483,45 @@ sections.gwSorption = {
 sections.gwInitialQuality = {
   title: "2D groundwater initial quality",
   columns: (session) => {
-    const layered = sections.gwInitialQuality.read(session.solver.surface2d).map((r) => r.values.zone).filter((z) => /^LAYER /.test(z));
+    const rows = sections.gwInitialQuality.read(session.solver.surface2d),
+      layered = rows.map((r) => r.values.zone).filter((z) => /^LAYER /.test(z));
     return [
       { key: "zone", label: "Zone", type: "choice", choices: ["SAT", "UNSAT", ...new Set(layered)] },
-      { key: "species", label: "Species", type: "choice", choices: species(session).map(([v]) => v), labels: Object.fromEntries(species(session)) },
+      { key: "species", label: "Species", type: "choice", ...gwChoices(session, rows.map((r) => r.values.species)) },
       { key: "value", label: "Initial value", type: "number" },
     ];
   },
-  read: (sf) => sf.groundwater.transport.initialQuality.map((r) => ({ scope: CellScope[r.scope], target: target(r), values: { zone: r.zone === 0 ? "SAT" : r.zone === 1 ? "UNSAT" : "LAYER " + r.layer, species: r.species, value: r.value } })),
+  // Rows its FILE reference seeded (layer -2 after the engine resolved it) belong to that file: not shown, kept on save.
+  read: (sf) =>
+    sf.groundwater.transport.initialQuality
+      .filter((r) => r.layer !== -2)
+      .map((r) => ({ scope: CellScope[r.scope], target: target(r), values: { zone: r.zone === 0 ? "SAT" : r.zone === 1 ? "UNSAT" : "LAYER " + r.layer, species: r.species, value: r.value } })),
   check: (session, row, label) => {
-    if (!/^(SAT|UNSAT|LAYER \d+)$/.test(row.values.zone)) return label + ": choose the zone.";
+    if (!/^(SAT|UNSAT|LAYER [1-9]\d*)$/.test(row.values.zone)) return label + ": choose the zone.";
     if (!species(session).some(([v]) => same(v, row.values.species))) return label + ": choose a species (" + species(session).map(([, l]) => l).join(", ") + ").";
     if (!Number.isFinite(num(row.values.value))) return label + ": enter the initial value.";
+    // The engine's rule (GwTransportSections.cpp resolve): a concentration may not be negative.
+    if (num(row.values.value) < 0 && row.values.species !== "__TEMPERATURE__" && row.values.species !== "__WATER_AGE__") return label + ": only water age and temperature may be negative.";
     return null;
   },
   key: (row) => row.values.zone + "|" + String(row.values.species).toUpperCase(),
   keyName: "zone and species",
   canon: (session, row) => ({ ...row, values: { ...row.values, species: species(session).find(([v]) => same(v, row.values.species))[0] } }),
   clear: (sf) => {
-    const tr = sf.groundwater.transport;
-    for (let i = tr.initialQuality.length - 1; i >= 0; i--) tr.removeInitialQuality(i);
+    const tr = sf.groundwater.transport,
+      rows = tr.initialQuality;
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].layer !== -2) tr.removeInitialQuality(i); // the FILE's rows stay
   },
   write: (sf, row, at) => {
     const z = row.values.zone;
     sf.groundwater.transport.setInitialQuality({ scope: row.scope, tag: at.tag ?? "", cell: at.cell ?? -1, zone: z === "SAT" ? 0 : z === "UNSAT" ? 1 : 2, layer: z.startsWith("LAYER") ? Number(z.slice(6)) : -1, species: row.values.species, value: num(row.values.value) });
   },
-  note: "The aquifer's water at the start ([GW_INITIAL_QUALITY]): saturated (SAT) or unsaturated (UNSAT) zone, in the species' units (water age in seconds, temperature in °C).",
+  note: (session) => {
+    const text = "The aquifer's water at the start ([GW_INITIAL_QUALITY]): saturated (SAT) or unsaturated (UNSAT) zone, in the species' units (water age in seconds, temperature in °C).",
+      tr = session.solver.surface2d.groundwater.transport,
+      file = tr.initialQualityFile;
+    return file ? text + " Also seeded from FILE " + file + " (" + tr.initialQuality.filter((r) => r.layer === -2).length + " rows); edit that file to change them." : text;
+  },
 };
 export const scopedSections = Object.keys(sections);
 
@@ -478,7 +530,7 @@ export function scopedRows(session, name) {
   const sec = sections[name];
   if (!sec) throw new Error("No 2D section " + name + ".");
   if (!session.cells?.mannings?.length) throw new Error("This model has no 2D surface.");
-  return { name, title: sec.title, scopes: sec.scopes === null ? null : sec.scopes || scopes, columns: sec.columns(session), rows: sec.read(session.solver.surface2d, session), note: sec.note, tags: [...new Set(session.cells.tag.filter(Boolean))].sort(), cells: session.cells.mannings.length };
+  return { name, title: sec.title, scopes: sec.scopes === null ? null : sec.scopes || scopes, columns: sec.columns(session), rows: sec.read(session.solver.surface2d, session), note: typeof sec.note === "function" ? sec.note(session) : sec.note, tags: [...new Set(session.cells.tag.filter(Boolean))].sort(), cells: session.cells.mannings.length };
 }
 
 /** Check one row as the section's table does (`label` starts the message); null when it is good. */

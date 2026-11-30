@@ -3,7 +3,9 @@
 // links; transport parameters, sorption (an unknown species would make the deck unopenable) and
 // initial quality — written, reopened, undo. E3d-8: groundwater sources ([GW_SOURCES]) checked by the
 // desktop's rules (the engine takes nearly anything, then the deck cannot be opened), written, reopened
-// (a point lands in its nearest cell), undo; their map markers.
+// (a point lands in its nearest cell), undo; their map markers. R3c: the tables offer the groundwater species
+// (the transport switches, no wall species); initial quality keeps the engine's sign rule and LAYER >= 1; rows a
+// FILE reference seeds stay that file's (not shown, kept on save, named in the note).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
@@ -11,6 +13,7 @@ import create from "../vendor/engine/openswmm_engine.js";
 import { ModelSession } from "../model.mjs";
 import { groupValues } from "../properties.mjs";
 import { sketch } from "../view.mjs";
+import { gwSpecies } from "../surface-sections.mjs";
 
 const decoder = new TextDecoder();
 async function open(text) {
@@ -101,6 +104,49 @@ test("groundwater transport tables: parameters, sorption (species checked), init
   assert.equal(t.scopedRows("gwParams").rows.length, 1);
   s.setScopedRows("gwSorption", before); // undo
   assert.deepEqual(s.scopedRows("gwSorption").rows, []);
+});
+
+test("groundwater species follow the transport switches; initial quality's sign and layer; FILE rows stay the file's (R3c)", async () => {
+  const s = await open(await deck());
+  s.setReactions("[REACTION_OPTIONS]\nAREA_UNITS M2\n[REACTION_SPECIES]\nBULK X MG\nWALL W UG\n[REACTION_PIPES]\nRATE X -0.1*X\nRATE W 0\n[REACTION_TANKS]\nRATE X 0\n");
+  s.solver.options.set("WATER_AGE", "YES");
+  const choices = (name) => s.scopedRows(name).columns.find((c) => c.key === "species").choices;
+  assert.deepEqual(gwSpecies(s), [{ id: "TSS", units: "mg/L", signed: false }, { id: "X", units: "MG", signed: false }, { id: "__WATER_AGE__", units: "s", signed: true }]);
+  assert.deepEqual([choices("gwSorption"), choices("gwInitialQuality")], [["TSS", "X", "__WATER_AGE__"], ["TSS", "X", "__WATER_AGE__"]]);
+  assert.equal(s.scopedRows("gwSorption").columns[0].labels.__WATER_AGE__, "Water age");
+  const tr = s.solver.surface2d.groundwater.transport.options;
+  tr.set("TRANSPORT_POLLUTANTS", "NO");
+  tr.set("TRANSPORT_AGE", "NO");
+  assert.deepEqual(gwSpecies(s).map((x) => x.id), ["X"]);
+  s.setScopedRows("gwSorption", [{ scope: "GLOBAL", target: "", values: { species: "TSS", kd: 0.5, decay: "" } }]);
+  assert.deepEqual(choices("gwSorption"), ["X", "TSS"], "a row's species stays shown");
+  tr.set("TRANSPORT_POLLUTANTS", "YES");
+  tr.set("TRANSPORT_AGE", "YES");
+  tr.set("TRANSPORT_MSX", "NO");
+  assert.deepEqual(gwSpecies(s).map((x) => x.id), ["TSS", "__WATER_AGE__"]);
+  s.solver.options.set("IGNORE_QUALITY", "YES");
+  assert.deepEqual(gwSpecies(s).map((x) => x.id), ["__WATER_AGE__"]);
+  s.solver.options.set("IGNORE_QUALITY", "NO");
+  // The engine refuses a negative concentration when it resolves the rows; LAYER counts from 1.
+  const one = (values) => [{ scope: "GLOBAL", target: "", values }];
+  assert.throws(() => s.setScopedRows("gwInitialQuality", one({ zone: "SAT", species: "TSS", value: -1 })), /only water age and temperature may be negative/);
+  assert.throws(() => s.setScopedRows("gwInitialQuality", one({ zone: "LAYER 0", species: "TSS", value: 1 })), /choose the zone/);
+  s.setScopedRows("gwInitialQuality", one({ zone: "SAT", species: "__WATER_AGE__", value: -3600 }));
+  assert.equal(s.scopedRows("gwInitialQuality").rows[0].values.value, -3600);
+  // A FILE reference: its rows are not the table's, stay on save, and the note names them.
+  const enc = (t) => new TextEncoder().encode(t);
+  const f = new ModelSession(await create());
+  f.open({ name: "m.inp", entry: "m.inp", inputs: { "m.inp": enc((await deck()) + "\n[GW_INITIAL_QUALITY]\nFILE iq.csv\nCELL 2 SAT TSS 7\n"), "iq.csv": enc("element zone species value\nCELL 1 SAT TSS 4\n* UNSAT TSS 1\n") }, anchor: null, split: false });
+  const table = f.scopedRows("gwInitialQuality");
+  assert.deepEqual(table.rows, [{ scope: "CELL", target: "2", values: { zone: "SAT", species: "TSS", value: 7 } }]);
+  assert.match(table.note, / Also seeded from FILE iq\.csv \(2 rows\); edit that file to change them\.$/);
+  const kept = f.setScopedRows("gwInitialQuality", [{ scope: "CELL", target: "3", values: { zone: "SAT", species: "TSS", value: 5 } }]);
+  assert.deepEqual(f.solver.surface2d.groundwater.transport.initialQuality.map((r) => [r.cell, r.layer, r.value]), [[0, -2, 4], [-1, -2, 1], [2, -1, 5]]);
+  const out = decoder.decode(f.writeAll()["m.inp"]);
+  assert.deepEqual(lines(out, "[GW_INITIAL_QUALITY]"), ["FILE iq.csv", "CELL 3 SAT TSS 5"]);
+  f.setScopedRows("gwInitialQuality", kept); // undo
+  assert.deepEqual(f.scopedRows("gwInitialQuality").rows, table.rows);
+  assert.equal(s.scopedRows("gwInitialQuality").note, "The aquifer's water at the start ([GW_INITIAL_QUALITY]): saturated (SAT) or unsaturated (UNSAT) zone, in the species' units (water age in seconds, temperature in °C).", "no FILE: the note alone");
 });
 
 test("groundwater sources: the desktop's checks, written, reopened (a point in its nearest cell), undo, map markers (E3d-8)", async () => {

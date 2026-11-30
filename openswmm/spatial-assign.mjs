@@ -14,7 +14,7 @@ import { placement, parseCrs, resolveCrs } from "./crs.mjs";
 import { openRaster, modelToRaster, pixelOf, bilinearAt, zonalCellAreas } from "./rasters.mjs";
 import { vectorCellValues, vectorCellShares, cellCentroid } from "./vector-sample.mjs";
 import { inPolygon } from "./features.mjs";
-import { readScopedRows, setScopedRows, surfaceSpecies } from "./surface-sections.mjs";
+import { readScopedRows, setScopedRows, surfaceSpecies, gwSpecies } from "./surface-sections.mjs";
 import { readGwSources } from "./gw-sources.mjs";
 
 /** The desktop's aquifer targets (groundwaterassignment.cpp aquiferTargets): key, label, unit kind, range. */
@@ -407,6 +407,10 @@ export const surfaceTargets = [
   { key: "SQ_INITIAL", label: "Surface initial concentration [2D_INITIAL_QUALITY]", table: "initQuality", section: "[2D_INITIAL_QUALITY]", stem: "SURFACE_IQ" },
 ];
 
+/** The desktop's groundwater initial-quality target (R3c, groundwaterassigndialog.cpp INITIAL_QUALITY): its table, section and TAG stem. */
+export const gwQualityTarget = { key: "INITIAL_QUALITY", label: "Initial species concentration", table: "gwInitialQuality", section: "[GW_INITIAL_QUALITY]", stem: "GW_IQ" };
+const rowTargets = [...surfaceTargets, gwQualityTarget];
+
 /** Why surface quality cannot be edited, or null (the desktop's processLockReason; the workbench's Simulation options row). */
 export function qualityLock(session) {
   return /^YES$/i.test(String(session.solver.options.get("IGNORE_QUALITY") ?? "").trim()) ? "Water quality is off. Set IGNORE_QUALITY to NO under Simulation options to edit it." : null;
@@ -516,12 +520,15 @@ export function tagReferences(session) {
   return refs;
 }
 
-/** The table's rows as the row service reads them: scope, tag, cell (0-based), species, value or land-use percents. */
+const gwTable = (t) => t.table === "gwInitialQuality";
+/** The table's rows as the row service reads them: scope, tag, cell (0-based), species, zone and layer (groundwater: SAT 0, UNSAT 1, LAYER 2 with its layer; else 0 and -1), value or land-use percents. */
 const fromTable = (t) => (r) => ({
   scope: r.scope,
   tag: r.scope === "TAG" ? String(r.target) : "",
   cell: r.scope === "CELL" ? Number(r.target) - 1 : -1,
-  name: t.table === "loading" || t.table === "initQuality" ? String(r.values.species) : "",
+  name: named(t) ? String(r.values.species) : "",
+  zone: gwTable(t) ? { SAT: 0, UNSAT: 1 }[r.values.zone] ?? 2 : 0,
+  layer: gwTable(t) && /^LAYER /.test(r.values.zone) ? Number(r.values.zone.slice(6)) : -1,
   value: t.table === "coverage" ? null : Number(t.table === "curb" ? r.values.length : r.values.value),
   percents:
     t.table === "coverage"
@@ -537,17 +544,27 @@ const fromTable = (t) => (r) => ({
 const toTable = (t) => (r) => ({
   scope: r.scope,
   target: r.scope === "TAG" ? r.tag : r.scope === "CELL" ? String(r.cell + 1) : "",
-  values: t.table === "coverage" ? Object.fromEntries(r.percents) : t.table === "curb" ? { length: r.value } : { species: r.name, value: r.value },
+  values:
+    t.table === "coverage"
+      ? Object.fromEntries(r.percents)
+      : t.table === "curb"
+        ? { length: r.value }
+        : gwTable(t)
+          ? { zone: r.zone === 0 ? "SAT" : r.zone === 1 ? "UNSAT" : "LAYER " + r.layer, species: r.name, value: r.value }
+          : { species: r.name, value: r.value },
 });
-const named = (t) => t.table === "loading" || t.table === "initQuality";
-/** A row of the assigned species (any scope; every row when the section has none), species matched without case. */
-const sameKey = (t, row, name) => !named(t) || same(row.name, name);
+const named = (t) => t.table === "loading" || t.table === "initQuality" || gwTable(t);
+/**
+ * A row of the assigned key (any scope): species matched without case; groundwater rows of the zone and no
+ * soil layer (the desktop's sameKey); every row when the section has no species.
+ */
+const sameKey = (t, row, name, zone = 0) => (!gwTable(t) || (row.zone === zone && row.layer === -1)) && (!named(t) || same(row.name, name));
 /** The row a cell resolves to: its CELL row, else its tag's, else all cells' (the desktop's effectiveRow). */
-function effectiveRow(rows, t, name, cell, tag) {
+function effectiveRow(rows, t, name, cell, tag, zone = 0) {
   let global = null,
     tagged = null;
   for (const row of rows) {
-    if (!sameKey(t, row, name)) continue;
+    if (!sameKey(t, row, name, zone)) continue;
     if (row.scope === "CELL" && row.cell === cell) return row;
     if (row.scope === "TAG" && tag && row.tag === tag && !tagged) tagged = row;
     if (row.scope === "GLOBAL" && !global) global = row;
@@ -555,13 +572,14 @@ function effectiveRow(rows, t, name, cell, tag) {
   return tagged ?? global;
 }
 const rowText = (t, row) => (!row ? "(none)" : t.table === "coverage" ? coverageText(row.percents) : gText(row.value));
-const rowsKey = (rows) => JSON.stringify(rows.map((r) => [r.scope, r.tag, r.cell, r.name, r.value, r.percents ? [...r.percents] : null]));
+const rowsKey = (rows) => JSON.stringify(rows.map((r) => [r.scope, r.tag, r.cell, r.name, r.zone, r.layer, r.value, r.percents ? [...r.percents] : null]));
 
 /**
  * The desktop's previewRowAssignment (spatialassignment.cpp): per-cell values (or land-use percents) → the
  * section's next rows, CELL rows upserted per cell (cells already resolving to the value left alone) or
  * one TAG row (removing the CELL rows that would hide it, tagging the cells). `r` = {t, rows, tags, names,
- * landUses, cells, values, percents, skipNoData, name, strategy, tag, allowRetag, tagUsage}.
+ * landUses, cells, values, percents, skipNoData, name, zone (groundwater: 0 SAT, 1 UNSAT), strategy, tag,
+ * allowRetag, tagUsage}.
  */
 function previewRows(r) {
   const { t } = r,
@@ -573,6 +591,9 @@ function previewRows(r) {
     for (const known of r.names) if (same(known, r.name)) name = known;
     if (!name) return { error: "Choose a species from the model." };
   }
+  if (gwTable(t) && r.zone !== 0 && r.zone !== 1) return { error: "Choose the saturated or unsaturated zone." };
+  const zone = gwTable(t) ? r.zone : 0,
+    signedValues = gwTable(t) && (name === "__TEMPERATURE__" || name === "__WATER_AGE__"); // the engine's sign rule
   const items = [],
     skipped = [],
     seen = new Set();
@@ -603,7 +624,7 @@ function previewRows(r) {
       skipped.push(cell);
       continue;
     }
-    if (!coverage && (!Number.isFinite(item.value) || item.value < 0)) return { error: "Cell " + (cell + 1) + " has a nonfinite or negative value." };
+    if (!coverage && (!Number.isFinite(item.value) || (!signedValues && item.value < 0))) return { error: "Cell " + (cell + 1) + " has a nonfinite or negative value." };
     items.push(item);
   }
   if (!items.length) return { error: "No target cells have usable source values." };
@@ -650,18 +671,18 @@ function previewRows(r) {
     byCell = [...items].sort((a, b) => a.cell - b.cell),
     out = { cells: [], oldValues: [], newValues: [], unchanged: [], skipped, retag: [], removedCellRows: 0, tagRow: false, tag: "", notes };
   if (useTag) {
-    const row = withValue({ scope: "TAG", tag, cell: -1, name }, byCell[0]);
-    const at = rows.findIndex((x) => x.scope === "TAG" && x.tag === tag && sameKey(t, x, name));
+    const row = withValue({ scope: "TAG", tag, cell: -1, name, zone, layer: -1 }, byCell[0]);
+    const at = rows.findIndex((x) => x.scope === "TAG" && x.tag === tag && sameKey(t, x, name, zone));
     if (at >= 0) rows[at] = row;
     else rows.push(row);
     for (let i = rows.length - 1; i >= 0; i--)
-      if (rows[i].scope === "CELL" && scope.has(rows[i].cell) && sameKey(t, rows[i], name)) {
+      if (rows[i].scope === "CELL" && scope.has(rows[i].cell) && sameKey(t, rows[i], name, zone)) {
         rows.splice(i, 1);
         out.removedCellRows++;
       }
     for (const it of byCell) {
       out.cells.push(it.cell);
-      out.oldValues.push(rowText(t, effectiveRow(r.rows, t, name, it.cell, r.tags[it.cell])));
+      out.oldValues.push(rowText(t, effectiveRow(r.rows, t, name, it.cell, r.tags[it.cell], zone)));
       out.newValues.push(rowText(t, row));
       if (r.tags[it.cell] !== tag) out.retag.push([it.cell, r.tags[it.cell], tag]);
     }
@@ -673,17 +694,17 @@ function previewRows(r) {
   } else {
     const cellRow = new Map();
     for (let i = 0; i < rows.length; i++)
-      if (rows[i].scope === "CELL" && sameKey(t, rows[i], name)) {
+      if (rows[i].scope === "CELL" && sameKey(t, rows[i], name, zone)) {
         if (cellRow.has(rows[i].cell)) return { error: "Cell " + (rows[i].cell + 1) + " has duplicate " + t.section + " rows; resolve them first." };
         cellRow.set(rows[i].cell, i);
       }
     for (const it of byCell) {
-      const old = effectiveRow(r.rows, t, name, it.cell, r.tags[it.cell]);
+      const old = effectiveRow(r.rows, t, name, it.cell, r.tags[it.cell], zone);
       if (old && (coverage ? samePercents(old.percents, it.percents) : old.value === it.value)) {
         out.unchanged.push(it.cell);
         continue;
       }
-      const row = withValue({ scope: "CELL", tag: "", cell: it.cell, name }, it);
+      const row = withValue({ scope: "CELL", tag: "", cell: it.cell, name, zone, layer: -1 }, it);
       if (cellRow.has(it.cell)) rows[cellRow.get(it.cell)] = row;
       else rows.push(row);
       out.cells.push(it.cell);
@@ -694,6 +715,114 @@ function previewRows(r) {
   out.rows = rows;
   out.changed = out.retag.length > 0 || rowsKey(rows) !== rowsKey(r.rows);
   return out;
+}
+
+// ---- Groundwater initial quality (R3c) ------------------------------------------------------------
+/** Each cell's aquifer is active when its effective row (CELL, else its tag's, else *; the last of each) has Ks and zs above 0 and θs above θr (the desktop's activeCellsFor). */
+function activeCells(aquifers, tags) {
+  let global = -1;
+  const byTag = new Map(),
+    byCell = new Map();
+  aquifers.forEach((r, i) => {
+    if (r.scope === 0) global = i;
+    else if (r.scope === 1) byTag.set(r.tag, i);
+    else if (r.scope === 2) byCell.set(r.cell, i);
+  });
+  return tags.map((tag, cell) => {
+    const r = aquifers[byCell.has(cell) ? byCell.get(cell) : byTag.has(tag) ? byTag.get(tag) : global];
+    return !!r && r.ks > 0 && r.zs > 0 && r.thetaS > r.thetaR;
+  });
+}
+/** Whether the cell's column holds the one-based soil layer: LAYERED chemistry, a SIGMA closure, at most its M_LAYERS (the desktop's validLayer). */
+function validLayer(s, cell, layer) {
+  if (s.unsat !== "LAYERED" || layer < 1) return false;
+  let effective = null;
+  for (let scope = 0; scope < 3; scope++)
+    for (const row of s.aquifers) if (row.scope === scope && !(scope === 2 && row.cell !== cell) && !(scope === 1 && (cell >= s.tags.length || row.tag !== s.tags[cell]))) effective = row;
+  const sigma = effective && effective.optional.CLOSURE_SET !== 0 ? effective.optional.CLOSURE === 2 : s.closure === "SIGMA";
+  const layers = effective && effective.optional.M_LAYERS > 0 ? Math.trunc(effective.optional.M_LAYERS) : s.layers;
+  return sigma && layer <= layers;
+}
+/** What the groundwater initial-quality checks read (the desktop's readGroundwaterTransportSnapshot), or {error}. */
+function gwSnapshot(session) {
+  const aquifers = aquiferSnapshot(session);
+  if (aquifers.error) return aquifers;
+  const g = session.solver.surface2d.groundwater,
+    tags = session.cells.tag.map((x) => String(x ?? "")),
+    m = String(g.options.get("M_LAYERS") ?? "").trim();
+  let unsat = "";
+  try {
+    unsat = g.transport.options.get("UNSAT_TRANSPORT");
+  } catch {
+    unsat = ""; // no layered chemistry in this engine
+  }
+  return { file: g.transport.initialQualityFile, species: gwSpecies(session), aquifers: aquifers.rows, tags, active: activeCells(aquifers.rows, tags), unsat, closure: g.options.get("CLOSURE"), layers: /^[+-]?\d+$/.test(m) ? Number(m) : 0 };
+}
+/**
+ * The desktop's per-cell initial-quality path (groundwatertransportassignment.cpp previewGroundwaterTransport):
+ * no FILE source, the zone, the species and its units, each cell once with a finite value (NaN preserved when
+ * asked), an active aquifer and (a soil layer) a SIGMA column holding it; each cell's CELL row of the zone,
+ * layer and species upserted (an equal value left alone), a negative value only for water age and temperature.
+ */
+function gwQualityPlan(t, s, before, cells, values, o, notes) {
+  const zone = Number(o.zone),
+    layer = Number(o.layer),
+    name = String(o.species ?? "");
+  if (!cells.length || cells.length !== values.length) return { error: "Select cells and provide one value per cell." };
+  if (s.file) return { error: "Initial-quality rows are linked to a FILE source. Edit that source before assigning cell values." };
+  const meta = s.species.find((x) => x.id === name);
+  if (!(Number.isInteger(zone) && zone >= 0 && zone <= 2)) return { error: "Choose a saturated, unsaturated or soil-layer initial value." };
+  if (zone === 2 && (s.unsat !== "LAYERED" || !(layer >= 1))) return { error: "Enable separate soil-layer chemistry in Groundwater Options before assigning a layer value." };
+  if (!meta || !meta.units) return { error: "Choose an enabled species with declared concentration units." };
+  const seen = new Set(),
+    valid = [],
+    skipped = [];
+  for (let i = 0; i < cells.length; i++) {
+    const cell = cells[i],
+      v = values[i];
+    if (!(cell >= 0 && cell < s.tags.length) || seen.has(cell)) return { error: "A target cell is out of range or repeated." };
+    seen.add(cell);
+    if (Number.isNaN(v) && o.skipNoData) {
+      skipped.push(cell);
+      continue;
+    }
+    if (!Number.isFinite(v)) return { error: "A target value is nonfinite. Select an explicit NoData policy." };
+    if (!s.active[cell]) return { error: "A selected cell has no active authored aquifer. Define aquifer properties before assigning transport." };
+    if (zone === 2 && !validLayer(s, cell, layer)) return { error: "Each selected cell must use a SIGMA column containing the requested soil layer." };
+    valid.push(i);
+  }
+  if (!valid.length) return { error: "No target cells have usable source values." };
+  const rows = [...before],
+    key = zone === 2 ? layer : -1,
+    at = new Map(),
+    changed = [];
+  rows.forEach((row, i) => {
+    if (row.scope === "CELL" && row.zone === zone && row.layer === key && row.name === name) at.set(row.cell, at.has(row.cell) ? -2 : i);
+  });
+  for (const i of valid) {
+    if (values[i] < 0 && !meta.signed) return { error: "This species does not accept negative initial concentrations." };
+    const row = { scope: "CELL", tag: "", cell: cells[i], name, zone, layer: key, value: values[i], percents: null },
+      match = at.has(row.cell) ? at.get(row.cell) : -1;
+    if (match === -2) return { error: "Duplicate authored initial-quality keys must be resolved before assignment." };
+    if (match < 0) {
+      at.set(row.cell, rows.length);
+      rows.push(row);
+    } else if (rows[match].value === row.value) continue;
+    else rows[match] = row;
+    changed.push(row.cell);
+  }
+  const index = new Map(cells.map((c, i) => [c, i]));
+  return {
+    kind: "gwquality",
+    section: t.section,
+    cells: changed,
+    rows: changed.slice(0, PREVIEW_ROWS).map((c) => ({ cell: c + 1, before: "Preserved / checked upsert", after: gText(values[index.get(c)], 15) })),
+    skipped,
+    retag: [],
+    notes,
+    after: rows.map(toTable(t)),
+    changed: rowsKey(rows) !== rowsKey(before),
+  };
 }
 
 /** Land-use percents per cell from a feature layer's class field or a raster's classes, with the desktop's share note; or {error}. */
@@ -745,27 +874,42 @@ async function coveragePercents(session, cells, rings, areas, o, lookup, landUse
 }
 
 /**
- * A surface-quality assignment's plan, as the desktop's Phase 3b preview: `o` = {target (SQ_*), scope,
- * route, value, landUse (manual coverage), lookup (class → land use), species, vector, field, raster,
+ * A surface-quality or groundwater initial-quality assignment's plan, as the desktop's Phase 3b preview:
+ * `o` = {target (SQ_* or INITIAL_QUALITY), scope, route, value, landUse (manual coverage), lookup (class →
+ * land use), species, zone (0 SAT, 1 UNSAT, 2 soil layer) and layer (groundwater), vector, field, raster,
  * band, place, sampling, scale, offset, skipNoData, strategy ("AUTO" | "CELL" | "TAG"), tag, allowRetag}.
  * Returns {kind: "rows", section, cells, rows (preview, the first 500: cell, before, after as text),
  * unchanged, skipped, tagRow, tag, retag ([cell, before, after]), notes, after (the table's next rows),
- * changed} or {error}.
+ * changed}; groundwater CELL rows take the desktop's per-cell transport path, {kind: "gwquality", section,
+ * cells, rows, skipped, retag: [], notes, after, changed}; or {error}.
  */
 export async function rowAssignPlan(session, o) {
-  const t = surfaceTargets.find((x) => x.key === o.target);
+  const t = rowTargets.find((x) => x.key === o.target);
   if (!t) return { error: "Unknown surface-quality target." };
-  const lock = qualityLock(session);
+  const gw = t === gwQualityTarget;
+  const lock = gw ? groundwaterLock(session) : qualityLock(session);
   if (lock) return { error: lock };
   const rows = readScopedRows(session, t.table).map(fromTable(t)),
     tags = session.cells.tag.map((g) => String(g ?? "")),
     landUses = session.landuseIds();
+  const gwState = gw ? gwSnapshot(session) : null;
+  if (gwState?.error) return gwState;
   const scope = resolveScope(session, o.scope);
   if (scope.error) return scope;
   const cells = scope.cells,
     rings = cells.map((i) => cellRing(session, i)),
     areas = rings.map(polygonArea),
     notes = [];
+  let strategy = ["AUTO", "CELL", "TAG"].includes(o.strategy) ? o.strategy : "AUTO";
+  if (gw) {
+    if (!gwState.species.some((s) => s.id === o.species && s.units)) return { error: "Choose a species with verified native concentration units." };
+    const refuse = strategy === "CELL" ? "" : gwState.file ? "[GW_INITIAL_QUALITY] rows come from a FILE reference" : Number(o.zone) === 2 ? "soil-layer values are written per cell" : "";
+    if (refuse && strategy === "TAG") return { error: "One TAG row cannot be written: " + refuse + "." };
+    if (refuse) {
+      notes.push("Automatic: one CELL row per cell, because " + refuse + ".");
+      strategy = "CELL";
+    }
+  }
   let values = [],
     percents = [];
   if (t.table === "coverage") {
@@ -791,24 +935,28 @@ export async function rowAssignPlan(session, o) {
     if (source.error) return source;
     values = source.values;
   }
-  const strategy = ["AUTO", "CELL", "TAG"].includes(o.strategy) ? o.strategy : "AUTO";
+  // Groundwater CELL rows take the per-cell transport path (the desktop's isRows = false).
+  if (gw && strategy === "CELL") return gwQualityPlan(t, gwState, rows, cells, values, o, notes);
   const plan = previewRows({
     t,
     rows,
     tags,
     landUses,
-    names: named(t) ? surfaceSpecies(session, t.table === "initQuality").map(([v]) => v) : [],
+    names: gw ? gwState.species.map((s) => s.id) : named(t) ? surfaceSpecies(session, t.table === "initQuality").map(([v]) => v) : [],
     cells,
     values,
     percents,
     skipNoData: !!o.skipNoData,
     name: o.species,
+    zone: gw ? Number(o.zone) : 0,
     strategy,
     tag: o.tag,
     allowRetag: !!o.allowRetag,
     tagUsage: strategy === "CELL" ? new Map() : tagReferences(session),
   });
   if (plan.error) return plan;
+  // Automatic chose CELL rows: those use the per-cell transport path (DLG preview worker).
+  if (gw && !plan.tagRow) return gwQualityPlan(t, gwState, rows, cells, values, o, [...notes, ...plan.notes]);
   notes.push(...plan.notes);
   if (t.table === "loading") {
     // The buildup's mass over the cells it reaches (value × cell area, per acre or hectare).
@@ -841,7 +989,7 @@ export async function assignRows(session, o) {
   const plan = await rowAssignPlan(session, o);
   if (plan.error) throw new Error(plan.error);
   if (!plan.changed) throw new Error("Nothing changes: every cell already has this value.");
-  const t = surfaceTargets.find((x) => x.key === o.target),
+  const t = rowTargets.find((x) => x.key === o.target),
     before = { table: t.table, rows: readScopedRows(session, t.table), tags: plan.retag.map(([cell, from]) => [cell, from]) };
   try {
     for (const [cell, , to] of plan.retag) session.setCell("cell.tag", cell, to);

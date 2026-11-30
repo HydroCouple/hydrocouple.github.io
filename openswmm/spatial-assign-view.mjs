@@ -1,6 +1,7 @@
 /**
- * The Assign spatial values dialog (interaction phases R3a, R3b), as the desktop's groundwaterassigndialog.cpp:
- * the target (aquifer properties; the surface-quality rows: land-use coverage, initial buildup, curb length,
+ * The Assign spatial values dialog (interaction phases R3a-R3c), as the desktop's groundwaterassigndialog.cpp:
+ * the target (aquifer properties; the groundwater initial concentration with its species, zone and soil layer;
+ * the surface-quality rows: land-use coverage, initial buildup, curb length,
  * surface initial concentration, with their species, land use or class-to-land-use lookup) and its units, the scope (the map's selection when the dialog opened,
  * the cell it was opened from, all cells, a mesh tag, cell numbers or a POLYGON in the model's
  * coordinates), the input method (a manual constant, a feature layer's field, a raster band; the cell's
@@ -19,7 +20,7 @@ const num = (v) => (v === "" || v === null || v === undefined ? "—" : String(+
 
 /**
  * @param {object} o
- * @param {{targets: Array<{key, label, kind, units, lock}>, tags: string[], landUses: string[], loadingSpecies, surfaceSpecies}} o.info the session's spatialAssignInfo
+ * @param {{targets: Array<{key, label, kind, units, lock}>, tags: string[], landUses: string[], loadingSpecies, surfaceSpecies, gwSpecies: Array<{id, units}>}} o.info the session's spatialAssignInfo
  * @param {string} o.target the target to open on
  * @param {number} o.selected cells selected on the map
  * @param {number|null} o.invoking the cell the dialog was opened from (0-based), or null
@@ -40,6 +41,17 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
   const landUse = el("select", { ariaLabel: "Land use (manual value is its percent)" });
   for (const l of info.landUses ?? []) landUse.add(new Option(l, l));
   const lookup = el("input", { type: "text", ariaLabel: "Class to land use", placeholder: "e.g. 1=Urban, 2=Grass (blank: class values are land-use names)" });
+  // Groundwater initial-concentration controls (R3c): the species with its native units, the zone, the soil layer.
+  const gwSpeciesSel = el("select", { ariaLabel: "Species" });
+  for (const sp of info.gwSpecies ?? []) gwSpeciesSel.add(new Option(sp.id + " (" + (sp.units || "units unresolved") + ")", sp.id));
+  const zone = el("select", { ariaLabel: "Initial zone" });
+  for (const [v, label] of [
+    ["0", "Saturated (SAT)"],
+    ["1", "Unsaturated (UNSAT)"],
+    ["2", "Soil layer"],
+  ])
+    zone.add(new Option(label, v));
+  const qualityLayer = el("input", { type: "number", min: 1, max: 128, step: 1, value: 1, ariaLabel: "Soil layer", title: "One-based layer, counted from the surface. Requires separate soil-layer chemistry and a SIGMA column." });
   // Scope.
   const scope = el("select", { ariaLabel: "Scope" });
   scope.add(new Option("Selected mesh cells (" + selected + ")", "selected"));
@@ -90,13 +102,15 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
   strategy.add(new Option("Automatic: one TAG row when every cell gets the same value", "AUTO"));
   strategy.add(new Option("One CELL row per cell", "CELL"));
   strategy.add(new Option("Tag the cells and write one TAG row", "TAG"));
-  strategy.value = kindOf() === "rows" ? "AUTO" : "CELL"; // aquifer properties default to exact per-cell rows, surface rows to Automatic (the desktop's)
+  strategy.value = kindOf() === "aquifer" ? "CELL" : "AUTO"; // aquifer properties default to exact per-cell rows, surface and initial-quality rows to Automatic (the desktop's)
   let lastTarget = targetSel.value;
   const tagName = el("input", { type: "text", ariaLabel: "Tag name", placeholder: "Blank: the scope's own tag, or a new unused name" });
   const allowRetag = el("input", { type: "checkbox", ariaLabel: "Allow moving cells out of another tag (the preview lists what they stop inheriting)" });
   // Preview.
   const body = el("tbody"),
-    head = el("tr", {}, ...["Cell", "Old effective value", "New value"].map((h) => el("th", { textContent: h })));
+    head = el("tr");
+  const heading = (labels) => head.replaceChildren(...labels.map((h) => el("th", { textContent: h })));
+  heading(["Cell", "Old effective value", "New value"]);
   const status = el("p", { className: "hint", role: "status" });
   const preview = el("button", { type: "button", textContent: "Preview" }),
     apply = el("button", { type: "button", className: "primary", textContent: "Apply", disabled: true }),
@@ -114,6 +128,9 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     species: row("Surface species", speciesSel),
     landUse: row("Land use (manual value is its percent)", landUse),
     lookup: row("Class to land use", lookup),
+    gwSpecies: row("Species", gwSpeciesSel),
+    zone: row("Initial zone", zone),
+    layer: row("Soil layer", qualityLayer),
   };
   const skipRow = el("label", { className: "check" }, skip, el("span", { textContent: "Preserve cells with NoData / no coverage (otherwise refuse the batch)" })),
     retagRow = el("label", { className: "check" }, allowRetag, el("span", { textContent: "Allow moving cells out of another tag (the preview lists what they stop inheriting)" }));
@@ -125,11 +142,19 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
   const sync = () => {
     const key = targetSel.value,
       coverage = key === "SQ_COVERAGE";
-    units.textContent = info.targets.find((t) => t.key === key)?.units ?? "";
+    const quality = key === "INITIAL_QUALITY",
+      unit = (info.gwSpecies ?? []).find((s) => s.id === gwSpeciesSel.value)?.units;
+    units.textContent = !quality
+      ? (info.targets.find((t) => t.key === key)?.units ?? "")
+      : unit
+        ? "Initial concentration: " + unit + ". This sets an initial value; it does not supply a sustained water or mass flux."
+        : "Species units are unresolved. Initial quality cannot be assigned until a native unit mapping is available.";
     if (key !== lastTarget) {
       lastTarget = key;
-      strategy.value = kindOf() === "rows" ? "AUTO" : "CELL";
+      strategy.value = kindOf() === "aquifer" ? "CELL" : "AUTO";
     }
+    rows.gwSpecies.hidden = rows.zone.hidden = rows.layer.hidden = !quality;
+    qualityLayer.disabled = !(quality && zone.value === "2");
     const names = key === "SQ_INITIAL" ? (info.surfaceSpecies ?? []) : (info.loadingSpecies ?? []),
       keepSpecies = speciesSel.value;
     speciesSel.replaceChildren(...names.map(([v, label]) => new Option(label, v)));
@@ -151,8 +176,8 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     fillSource();
     invalidate();
   };
-  for (const c of [targetSel, scope, route, strategy, source]) c.addEventListener("change", sync);
-  for (const c of [details, value, field, band, sampling, scale, offset, skip, tagName, allowRetag, lookup]) c.addEventListener("input", invalidate);
+  for (const c of [targetSel, scope, route, strategy, source, gwSpeciesSel, zone]) c.addEventListener("change", sync);
+  for (const c of [details, value, field, band, sampling, scale, offset, skip, tagName, allowRetag, lookup, qualityLayer]) c.addEventListener("input", invalidate);
   for (const c of [field, sampling, skip, allowRetag, speciesSel, landUse]) c.addEventListener("change", invalidate);
   const options = () => ({
     target: targetSel.value,
@@ -169,7 +194,9 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     strategy: strategy.value,
     tag: tagName.value,
     allowRetag: allowRetag.checked,
-    species: speciesSel.value,
+    species: targetSel.value === "INITIAL_QUALITY" ? gwSpeciesSel.value : speciesSel.value,
+    zone: Number(zone.value),
+    layer: Number(qualityLayer.value),
     landUse: landUse.value,
     lookup: lookup.value,
   });
@@ -180,11 +207,18 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     try {
       const plan = await onPreview(options());
       if (plan.error) return void (status.textContent = plan.error);
-      const text = (v) => (plan.kind === "rows" ? v : num(v)); // row targets come as the desktop's texts
+      const text = (v) => (plan.kind === "rows" || plan.kind === "gwquality" ? v : num(v)); // row targets come as the desktop's texts
+      heading(plan.kind === "gwquality" ? ["Cell", "Previous records", "Reviewed value / series"] : ["Cell", "Old effective value", "New value"]);
       body.replaceChildren(...plan.rows.map((r) => el("tr", {}, el("td", { textContent: String(r.cell) }), el("td", { textContent: text(r.before) }), el("td", { textContent: text(r.after) }))));
       if (plan.kind === "rows") {
         status.textContent =
           "Preview " + plan.section + ": " + plan.cells.length + " cell(s) change, written as " + (plan.tagRow ? "one TAG row for tag " + plan.tag : "CELL rows") + ". " + plan.unchanged.length + " cell(s) already have this value; " + plan.skipped.length + " cell(s) without a source value are preserved. The table shows up to 500 cells." + (plan.notes.length ? " " + plan.notes.join(" ") : "");
+        apply.disabled = !plan.changed;
+        return;
+      }
+      if (plan.kind === "gwquality") {
+        // The desktop's per-cell transport path (CELL rows of [GW_INITIAL_QUALITY]).
+        status.textContent = "Preview: " + plan.cells.length + " cells; " + plan.skipped.length + " NoData cells preserved. Existing unrelated transport records are retained." + (plan.notes.length ? " " + plan.notes.join(" ") : "");
         apply.disabled = !plan.changed;
         return;
       }
@@ -218,6 +252,9 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     row("Target", targetSel),
     units,
     rows.species,
+    rows.gwSpecies,
+    rows.zone,
+    rows.layer,
     row("Scope", scope),
     rows.details,
     tagList,

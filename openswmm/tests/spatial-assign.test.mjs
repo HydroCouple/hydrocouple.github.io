@@ -7,7 +7,10 @@
 // as one edit and put back. R3b: the surface-quality rows ([2D_COVERAGES], [2D_LOADINGS], [2D_CURB_LENGTH],
 // [2D_INITIAL_QUALITY]) as the desktop's row service: their species (no wall species), CELL rows, Automatic,
 // one TAG row with retagging (an emptied tag's rows kept), land-use shares from a feature layer's classes,
-// the class lookup, buildup's integrated mass, the lock; Qt's number texts.
+// the class lookup, buildup's integrated mass, the lock; Qt's number texts. R3c: the groundwater initial
+// concentration ([GW_INITIAL_QUALITY]): the species the aquifer carries with their units, CELL rows by the
+// desktop's per-cell transport path (active aquifer, SIGMA soil layers, upserts), Automatic and one GW_IQ_n
+// TAG row by the row service, the engine's sign rule, the FILE refusals, the groundwater lock.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
@@ -295,5 +298,99 @@ test("land-use shares from a feature layer; buildup, curb length and initial con
   s.solver.options.set("IGNORE_QUALITY", "YES");
   assert.match((await s.rowAssignPlan(curb)).error, /^Water quality is off\./);
   assert.match(s.spatialAssignInfo().targets.find((x) => x.key === "SQ_CURB").lock, /^Water quality is off\./);
+  s.close();
+});
+
+const iq = (scope, more = {}) => ({ target: "INITIAL_QUALITY", route: "manual", value: 2, species: "TSS", zone: 0, layer: 1, scope, strategy: "AUTO", ...more });
+
+test("groundwater initial concentration: species with units, CELL rows by the per-cell path, Automatic, one TAG row, written and put back", async () => {
+  const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
+  s.setReactions(reactions);
+  const info = s.spatialAssignInfo();
+  assert.deepEqual(info.targets.map((x) => x.key).slice(10, 13), ["L", "INITIAL_QUALITY", "SQ_COVERAGE"], "after the aquifer properties, as the desktop's list");
+  assert.deepEqual(info.targets.find((x) => x.key === "INITIAL_QUALITY"), { key: "INITIAL_QUALITY", label: "Initial species concentration", kind: "gwquality", units: "", lock: null });
+  assert.deepEqual(info.gwSpecies, [{ id: "TSS", units: "mg/L" }, { id: "X", units: "MG" }], "no wall species");
+  const tags0 = [...s.cells.tag];
+  // CELL rows: the per-cell transport path, each cell's own row.
+  const cell = await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { strategy: "CELL" }));
+  assert.equal(cell.error, undefined, cell.error);
+  assert.deepEqual([cell.kind, cell.section, cell.cells, cell.rows[0], cell.skipped, cell.notes, cell.changed], ["gwquality", "[GW_INITIAL_QUALITY]", [0, 1], { cell: 1, before: "Preserved / checked upsert", after: "2" }, [], [], true]);
+  const two = [1, 2].map((c) => ({ scope: "CELL", target: String(c), values: { zone: "SAT", species: "TSS", value: 2 } }));
+  assert.deepEqual(cell.after, two);
+  const w = await s.assignRows(iq({ mode: "cells", text: "1,2" }, { strategy: "CELL" }));
+  assert.deepEqual([w.changed, s.scopedRows("gwInitialQuality").rows], [2, two]);
+  // An equal CELL row is left alone; another value replaces the cell's row in place.
+  const again = await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { strategy: "CELL" }));
+  assert.deepEqual([again.cells, again.changed], [[], false]);
+  await assert.rejects(s.assignRows(iq({ mode: "cells", text: "1,2" }, { strategy: "CELL" })), /Nothing changes/);
+  assert.deepEqual((await s.rowAssignPlan(iq({ mode: "cells", text: "2" }, { strategy: "CELL", value: 4 }))).after.map((r) => r.values.value), [2, 4]);
+  s.restoreRows(w.before);
+  assert.deepEqual(s.scopedRows("gwInitialQuality").rows, []);
+  // Automatic: one value on two untagged cells is one GW_IQ_1 TAG row; all cells (the vault cell would leave its tag) take the per-cell path.
+  const auto = await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }));
+  assert.deepEqual([auto.kind, auto.section, auto.tagRow, auto.tag, auto.after], ["rows", "[GW_INITIAL_QUALITY]", true, "GW_IQ_1", [{ scope: "TAG", target: "GW_IQ_1", values: { zone: "SAT", species: "TSS", value: 2 } }]]);
+  const all = await s.rowAssignPlan(iq({ mode: "all" }));
+  assert.deepEqual([all.kind, all.cells.length, all.notes], ["gwquality", 8, ["Automatic: one CELL row per cell, because cells would be moved out of another tag (1 cell(s) leave tag vault (no TAG rows use it))."]]);
+  const t = await s.assignRows(iq({ mode: "cells", text: "1,2" }, { zone: 1, species: "X" }));
+  assert.deepEqual([s.cells.tag.slice(0, 2), s.scopedRows("gwInitialQuality").rows], [["GW_IQ_1", "GW_IQ_1"], [{ scope: "TAG", target: "GW_IQ_1", values: { zone: "UNSAT", species: "X", value: 2 } }]]);
+  // A TAG row of another zone is another key: the SAT rows of these cells are their own.
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }))).rows[0].before, "(none)");
+  s.restoreRows(t.before);
+  assert.deepEqual([[...s.cells.tag], s.scopedRows("gwInitialQuality").rows], [tags0, []]);
+  s.close();
+});
+
+test("groundwater initial concentration: the sign, the species, soil layers, an active aquifer, FILE, the lock", async () => {
+  const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
+  s.setReactions(reactions);
+  // The engine's sign rule: water age and temperature may start negative, a concentration may not.
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1" }, { strategy: "CELL", value: -1 }))).error, "This species does not accept negative initial concentrations.");
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { value: -1 }))).error, "Cell 1 has a nonfinite or negative value.");
+  s.solver.options.set("WATER_AGE", "YES");
+  assert.deepEqual(s.spatialAssignInfo().gwSpecies.at(-1), { id: "__WATER_AGE__", units: "s" });
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1" }, { strategy: "CELL", value: -1, species: "__WATER_AGE__" }))).rows[0].after, "-1");
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { value: -1, species: "__WATER_AGE__" }))).tagRow, true);
+  // A species the aquifer carries, with units: not a wall species, nor one its transport switches leave out.
+  const units = "Choose a species with verified native concentration units.";
+  assert.equal((await s.rowAssignPlan(iq({ mode: "all" }, { species: "W" }))).error, units);
+  assert.equal((await s.rowAssignPlan(iq({ mode: "all" }, { species: "tss" }))).error, units, "the exact species");
+  const tr = s.solver.surface2d.groundwater.transport;
+  tr.options.set("TRANSPORT_POLLUTANTS", "NO");
+  assert.equal((await s.rowAssignPlan(iq({ mode: "all" }))).error, units);
+  tr.options.set("TRANSPORT_POLLUTANTS", "YES");
+  // Soil layers: per cell, under layered chemistry, in a SIGMA column holding the layer.
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { zone: 2, strategy: "TAG" }))).error, "One TAG row cannot be written: soil-layer values are written per cell.");
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { zone: 2 }))).error, "Enable separate soil-layer chemistry in Groundwater Options before assigning a layer value.");
+  const g = s.solver.surface2d.groundwater;
+  g.options.set("CLOSURE", "SIGMA");
+  g.options.set("M_LAYERS", "3");
+  tr.options.set("UNSAT_TRANSPORT", "LAYERED");
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { zone: 2, layer: 4 }))).error, "Each selected cell must use a SIGMA column containing the requested soil layer.");
+  const layer = await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { zone: 2, layer: 3 }));
+  assert.deepEqual([layer.kind, layer.notes, layer.after[0]], ["gwquality", ["Automatic: one CELL row per cell, because soil-layer values are written per cell."], { scope: "CELL", target: "1", values: { zone: "LAYER 3", species: "TSS", value: 2 } }]);
+  await s.assignRows(iq({ mode: "cells", text: "1,2" }, { zone: 2, layer: 3 }));
+  assert.deepEqual(s.scopedRows("gwInitialQuality").rows.map((r) => r.values.zone), ["LAYER 3", "LAYER 3"]);
+  // Cell 1's own aquifer row: an ENSLAVED closure, or more layers.
+  const star = s.scopedRows("aquifer").rows[0];
+  s.setScopedRows("aquifer", [star, { scope: "CELL", target: "1", values: { ...star.values, closure: "ENSLAVED" } }]);
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1" }, { zone: 2, layer: 1 }))).error, "Each selected cell must use a SIGMA column containing the requested soil layer.");
+  s.setScopedRows("aquifer", [star, { scope: "CELL", target: "1", values: { ...star.values, closure: "SIGMA", "x:M_LAYERS": 5 } }]);
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1" }, { zone: 2, layer: 5 }))).changed, true);
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "2" }, { zone: 2, layer: 5 }))).error, "Each selected cell must use a SIGMA column containing the requested soil layer.");
+  // An active aquifer: only the vault cell has one.
+  s.setScopedRows("aquifer", [{ ...star, scope: "TAG", target: "vault" }]);
+  const vault = String(s.cells.tag.indexOf("vault") + 1);
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1," + vault }, { strategy: "CELL" }))).error, "A selected cell has no active authored aquifer. Define aquifer properties before assigning transport.");
+  assert.deepEqual((await s.rowAssignPlan(iq({ mode: "cells", text: vault }, { strategy: "CELL" }))).cells, [Number(vault) - 1]);
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }))).tagRow, true, "a TAG row is the row service's: no aquifer check, as the desktop's");
+  // A FILE reference owns the initial quality.
+  tr.initialQualityFile = "iq.csv";
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: "1,2" }, { strategy: "TAG" }))).error, "One TAG row cannot be written: [GW_INITIAL_QUALITY] rows come from a FILE reference.");
+  assert.equal((await s.rowAssignPlan(iq({ mode: "cells", text: vault }))).error, "Initial-quality rows are linked to a FILE source. Edit that source before assigning cell values.");
+  tr.initialQualityFile = "";
+  // 2D groundwater off: locked, in the desktop's words.
+  s.solver.options.ext.set("GROUNDWATER", "NO");
+  assert.match((await s.rowAssignPlan(iq({ mode: "all" }))).error, /^2D groundwater is off\./);
+  assert.match(s.spatialAssignInfo().targets.find((x) => x.key === "INITIAL_QUALITY").lock, /^2D groundwater is off\./);
   s.close();
 });
