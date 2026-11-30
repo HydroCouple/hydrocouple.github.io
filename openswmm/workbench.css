@@ -1133,6 +1133,22 @@ main {
   gap: 8px;
   margin-left: auto;
 }
+/* The Data panel (O1a): USGS sites in the map's view. */
+.data-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+}
+.data-panel .actions {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-left: 0;
+}
+.data-panel .scoped-scroll {
+  max-height: 260px;
+  overflow: auto;
+}
 
 /* Status bar */
 .status {

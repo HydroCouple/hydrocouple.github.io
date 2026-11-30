@@ -134,6 +134,8 @@ function networkOf(s) {
  */
 /** The groundwater source markers' color (a teal that reads over water, terrain and both themes). */
 export const gwSourceColor = "#0e7490";
+/** The Data panel's previewed USGS sites (O1a). */
+export const observationColor = "#7c3aed";
 export function gwSourceMarkers(rows = []) {
   const out = [];
   for (const r of rows) {
@@ -715,6 +717,29 @@ export class ModelView {
     if (!this.placement || !this.bounds) return { lon: 0, lat: 30, zoom: 1 };
     const [[w, s], [e, n]] = this.lonLatBounds();
     return { lon: (w + e) / 2, lat: (s + n) / 2, zoom: Math.max(1, Math.min(16, Math.log2(360 / Math.max(1e-6, e - w)) + 0.5)) };
+  }
+  /** The visible area on the globe, `[west, south, east, north]` (the Data panel's area, O1a). */
+  viewLonLatBounds() {
+    if (this.map) {
+      const b = this.map.getBounds();
+      return [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+    }
+    if (!this.placement) throw new Error("This model has no coordinate system or map reference: set one to find data in its area.");
+    const w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight;
+    const ll = [
+      [0, 0],
+      [w, 0],
+      [w, h],
+      [0, h],
+    ].map(([x, y]) => this.placement.toLonLat(...this.unproject(x, y)));
+    return [Math.min(...ll.map((p) => p[0])), Math.min(...ll.map((p) => p[1])), Math.max(...ll.map((p) => p[0])), Math.max(...ll.map((p) => p[1]))];
+  }
+  /** The Data panel's previewed sites (O1a) on the map, `selected` (a Set of ids) filled. */
+  setObservationSites(sites, selected) {
+    this.obsSites = sites.map((s) => ({ lon: s.lon, lat: s.lat, on: selected.has(s.id) }));
+    this.obsAt = null;
+    this.draw();
   }
   /** The model's bounds on the globe, `[[west, south], [east, north]]`, from its four corners. */
   lonLatBounds() {
@@ -1980,6 +2005,21 @@ export class ModelView {
       }
     }
     c.globalAlpha = 1;
+    // The Data panel's USGS sites (O1a): a ring, filled when checked; model coordinates kept while the
+    // placement holds. Not in 3D.
+    if (!this.mode3d && this.obsSites?.length && this.placement) {
+      if (this.obsAt?.placement !== this.placement) this.obsAt = { placement: this.placement, xy: this.obsSites.map((s) => this.placement.fromLonLat(s.lon, s.lat)) };
+      this.obsSites.forEach((s, k) => {
+        const [px, py] = this.project(...this.obsAt.xy[k]);
+        c.beginPath();
+        c.arc(px, py, 5, 0, 2 * Math.PI);
+        c.fillStyle = s.on ? observationColor : "#ffffff";
+        c.fill();
+        c.strokeStyle = s.on ? "#ffffff" : observationColor;
+        c.lineWidth = 2;
+        c.stroke();
+      });
+    }
     // The selection: a white halo under a magenta stroke reads on the basemap, the depth ramp and
     // both themes.
     const items = this.selection?.items || [],

@@ -29,6 +29,7 @@ import { ProfileSet, networkOf, route, pipeProfile, peakIndex, lineSamples, atSa
 import { profilePanel } from "./profile-view.mjs";
 import { vertexValues } from "./depth-style.mjs";
 import { scenarioPanel } from "./scenarios.mjs";
+import { dataPanel } from "./data-panel.mjs";
 const $ = (id) => document.getElementById(id),
   decoder = new TextDecoder(),
   encoder = new TextEncoder();
@@ -1251,6 +1252,48 @@ $("study").onclick = () => {
 // Panels: open/closed and the side panels' widths are remembered in this browser (panels.mjs);
 // the map redraws through its canvas ResizeObserver when they change.
 panelChrome(panelLayout);
+// O1a: the left panel shows the layer tree or the Data panel (USGS observations in the map's view);
+// the rail button of the one shown closes the panel (as Layers did), the other switches to it. A
+// download is saved in the project under observations/<dataset>/, as the desktop's plugin writes it.
+let dataView = null,
+  leftShows = "layers";
+function saveObservations(files, descriptor) {
+  if (!project) throw new Error("Open a model first: observations are saved in its project.");
+  const dir = "observations/" + descriptor.datasetId + "/";
+  project = { ...project, inputs: { ...project.inputs, ...Object.fromEntries(Object.entries(files).map(([name, text]) => [dir + name, encoder.encode(text)])) } };
+  $("inspinputs").textContent = Object.keys(project.inputs).length;
+  persist();
+  return dir;
+}
+function syncRail() {
+  const open = panelLayout.isOpen("left");
+  $("raillayers").classList.toggle("on", open && leftShows === "layers");
+  $("raildata").classList.toggle("on", open && leftShows === "data");
+}
+function showLeft(which) {
+  if (panelLayout.isOpen("left") && leftShows === which) return panelLayout.setOpen("left", false);
+  const data = which === "data";
+  leftShows = which;
+  $("left").setAttribute("aria-label", data ? "Data" : "Layers");
+  $("left").querySelector(".panel-h h2").textContent = data ? "Data" : "Layers";
+  $("fit").hidden = data;
+  $("layertree").hidden = data;
+  $("datapanel").hidden = !data;
+  if (data && !dataView)
+    dataView = dataPanel({
+      container: $("datapanel"),
+      fetchImpl: (...args) => fetch(...args),
+      area: () => view.viewLonLatBounds(),
+      onSites: (sites, selected) => view.setObservationSites(sites, selected),
+      onDownload: saveObservations,
+    });
+  panelLayout.setOpen("left", true);
+  syncRail();
+}
+$("raillayers").onclick = () => showLeft("layers");
+$("raildata").onclick = () => showLeft("data");
+panelLayout.addEventListener("change", syncRail); // after the chrome's own listener: the rail follows what is shown
+syncRail();
 const plotView = plotPanel({
   root: $("plotpanel"),
   model: plots,
