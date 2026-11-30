@@ -12,7 +12,7 @@ import { HEAT, heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, 
 import { ageTables, ageRows, setAgeRows } from "./age.mjs";
 import { eligibleGages, computePlan, isGeneratedName, rdiiMember, groupMember } from "./gage-assign.mjs";
 import { rawOf as rawOfModule, withInt as withIntValue } from "./vendor/engine/mem.js";
-import { cellGroups, applyCellGroup, copyCellGroup } from "./cell-groups.mjs";
+import { cellGroups, applyCellGroup, copyCellGroup, infiltrationAssignData, assignInfiltration } from "./cell-groups.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
@@ -3081,6 +3081,14 @@ export class ModelSession {
   /** Give the cells what cell `key` has in one group (cell-groups.mjs); returns its undo (`{restore}`). */
   copyCellGroup(key, group, cells) {
     return copyCellGroup(this, key, group, cells);
+  }
+  /** What the Assign Infiltration to Selection dialog shows for `cells` (cell-groups.mjs). */
+  infiltrationAssignData(cells) {
+    return infiltrationAssignData(this, cells);
+  }
+  /** One infiltration row for `cells`, per cell or as their tag's default; returns `{changed, skipped, writeAs, tag, restore}`. */
+  assignInfiltration(cells, values) {
+    return assignInfiltration(this, cells, values);
   }
   /** Put every cell's value back (the `before` of `setAll`). */
   restoreAll(path, values) {

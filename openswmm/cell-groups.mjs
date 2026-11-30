@@ -207,3 +207,110 @@ export function copyCellGroup(session, key, group, cells) {
   session.setScopedRows(name, next);
   return { restore: { [name]: rows } };
 }
+
+// ---- Assign Infiltration to Selection (interaction phase A2) ---------------------------------------
+const destinations = [
+  [0, "Lost"],
+  [1, "Subcatchment Aquifer"],
+  [2, "2D Aquifer"],
+];
+/** Two infiltration rows alike; the engine pads the parameters with zeros. */
+const sameRow = (a, b) => !!a && !!b && a.method === b.method && a.dest === b.dest && Array.from({ length: Math.max(a.params.length, b.params.length) }, (_, k) => k).every((k) => (a.params[k] ?? 0) === (b.params[k] ?? 0));
+/** The cells' one shared non-empty tag, or "". */
+const sharedTag = (session, cells) => {
+  const tags = new Set(cells.map((c) => session.cells.tag[c] || ""));
+  return tags.size === 1 ? [...tags][0] : "";
+};
+const cellList = (session, cells) => {
+  const n = session.cells?.mannings?.length ?? 0,
+    list = [...new Set(cells.map((c) => Math.trunc(Number(c))))];
+  if (!list.length) throw new Error("No 2D cells are selected. Pick cells on the map first.");
+  if (list.some((c) => !(c >= 0 && c < n))) throw new Error("No such surface cells.");
+  return list;
+};
+/** The cells whose infiltration the surface bank owns (not the aquifer, not off), as the desktop edits. */
+const surfaceOwned = (inf, list) => {
+  const owners = inf.ownershipBulk()[0];
+  return list.filter((c) => !(c < owners.length) || owners[c] === 1);
+};
+/** Each cell's row as the engine resolves it: its own, else its tag's default, else all cells' ("*"), else none. */
+const resolvedRows = (session, records, list) => {
+  const own = new Map(),
+    byTag = new Map();
+  for (const r of records)
+    if (r.cell >= 0) own.set(r.cell, r.row);
+    else byTag.set(String(r.tag).toUpperCase(), r.row);
+  return list.map((c) => {
+    const tag = String(session.cells.tag[c] || "").toUpperCase();
+    return own.get(c) ?? (tag && byTag.get(tag)) ?? byTag.get("*") ?? null;
+  });
+};
+/**
+ * What the Assign Infiltration to Selection dialog shows (the desktop's infilassigntoselectiondialog):
+ * the methods and their parameter slots, the destinations, the selection's count, how many of its cells
+ * the surface bank does not own, its one shared tag (Region defaults are offered only then) and the row
+ * to start from: the selection's when every cell resolves to the same one.
+ */
+export function infiltrationAssignData(session, cells) {
+  const list = cellList(session, cells),
+    inf = session.solver.surface2d.infiltration,
+    rows = resolvedRows(session, inf.authoredRows(), list),
+    common = rows.every((r) => sameRow(r, rows[0])) ? rows[0] : null;
+  const name = common && common.method !== null ? methodOf(common.method) : "HORTON";
+  return {
+    count: list.length,
+    elsewhere: list.length - surfaceOwned(inf, list).length,
+    tag: sharedTag(session, list),
+    methods: Object.entries(methods).map(([m, [, label, slots]]) => [m, label, slots]),
+    slotLabels: slotLabel(session),
+    destinations,
+    row: { method: name, params: methods[name][2].map((s, k) => (s && common ? common.params[k] : "")), dest: common?.dest ?? 0 },
+  };
+}
+/**
+ * The desktop's Assign Infiltration to Selection: one infiltration row (a method, its parameters and
+ * where the water goes) for the selected cells, checked as the defaults table checks a row, written as
+ * per-cell overrides ([2D_INFILTRATION], one row per cell the surface bank owns; a cell already carrying
+ * this row is left) or, when every selected cell shares one non-empty tag, as that tag's default
+ * ([2D_INFILTRATION_DEFAULTS]) so a later region-level edit still reaches them. The obsolete 2D Aquifer
+ * destination is refused (Assign Groundwater owns it). Returns `{changed, skipped, writeAs, tag,
+ * restore}` (`restore` puts the rows back: the infiltration group's undo).
+ */
+export function assignInfiltration(session, cells, values) {
+  const list = cellList(session, cells);
+  const v = { method: values.method, ...Object.fromEntries([1, 2, 3, 4, 5].map((k) => ["p" + k, values["p" + k] ?? ""])) };
+  const problem = checkScopedRow(session, "infilDefaults", { values: v }, "Infiltration");
+  if (problem) throw new Error(problem);
+  const dest = Number(values.dest);
+  if (dest === 2) throw new Error("The 2D Aquifer destination is obsolete: review infiltration ownership in Assign Groundwater.");
+  if (dest !== 0 && dest !== 1) throw new Error("Choose where the infiltrated water goes.");
+  const m = methods[v.method],
+    row = { method: m[0], params: m[2].map((s, k) => (s && !blank(v["p" + (k + 1)]) ? Number(v["p" + (k + 1)]) : 0)), dest };
+  const inf = session.solver.surface2d.infiltration,
+    records = inf.authoredRows(),
+    writeAs = values.writeAs === "tag" ? "tag" : "cells";
+  let next = null,
+    changed = 0,
+    skipped = 0,
+    tag = "";
+  if (writeAs === "tag") {
+    tag = sharedTag(session, list);
+    if (!tag) throw new Error("The selection no longer shares one region tag.");
+    const at = records.findLastIndex((r) => r.cell < 0 && same(r.tag, tag));
+    if (at < 0 || !sameRow(records[at].row, row)) {
+      changed = 1;
+      const rec = { cell: -1, tag: at >= 0 ? records[at].tag : tag, row, destExplicit: dest !== 0 };
+      next = at >= 0 ? records.map((r, k) => (k === at ? rec : r)) : [...records, rec];
+    }
+  } else {
+    const owned = surfaceOwned(inf, list),
+      own = new Map(records.filter((r) => r.cell >= 0).map((r) => [r.cell, r.row]));
+    skipped = list.length - owned.length;
+    const targets = owned.filter((c) => !sameRow(own.get(c), row)),
+      taken = new Set(targets);
+    changed = targets.length;
+    if (changed) next = [...records.filter((r) => !(r.cell >= 0 && taken.has(r.cell))), ...targets.map((c) => ({ cell: c, tag: "", row: { ...row, params: [...row.params] }, destExplicit: dest !== 0 }))];
+  }
+  if (next) inf.replaceAuthoredRows(next);
+  return { changed, skipped, writeAs, tag, restore: { infiltration: records } };
+}

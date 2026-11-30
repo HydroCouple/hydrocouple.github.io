@@ -1,7 +1,7 @@
 // The surface cell card (interaction phase E3d-4): initial water surface and velocity rows (with
 // "Apply to all cells" undone exactly), the cell's infiltration (own row or its tag's default), its own
 // rows of the initial quality, bed quality and snow tables, and its coupled 1D nodes — checked,
-// written, reopened, undo; Bellinge's scale.
+// written, reopened, undo; Bellinge's scale; Assign Infiltration to Selection (A2).
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
@@ -182,6 +182,54 @@ test("a selection of cells: a value on them, undone; the cells with a tag; this 
   assert.equal(lines(out, "[2D_SNOW]").length, 3);
   s.setGroup("cell", "0", "quality", q);
   assert.deepEqual(s.scopedRows("initQuality").rows.map((x) => [x.target, x.values.value]), [["1", 7], ["6", 1]]);
+});
+
+// A2: the desktop's Assign Infiltration to Selection. Cells 6 and 7 share the tag vault.
+test("Assign infiltration to selection: per-cell overrides or the shared tag's default, checked, written, reopened, undo", async () => {
+  const vault = (text) => text.replace(/^\s*vault(\s+ST1)/m, "6$1").replace(/^(\s*4\s+8\s+7\s+0\.018)\s+;;/m, "$1 vault ;;");
+  const s = await open(vault(await coupled()));
+  const inf = s.solver.surface2d.infiltration;
+  const data = s.infiltrationAssignData([1, 2, "2", 3]);
+  assert.deepEqual([data.count, data.elsewhere, data.tag, data.row], [3, 0, "", { method: "HORTON", params: ["", "", "", "", ""], dest: 0 }]);
+  assert.deepEqual(data.destinations.map(([d]) => d), [0, 1, 2]);
+  assert.throws(() => s.infiltrationAssignData([]), /No 2D cells are selected/);
+  assert.throws(() => s.infiltrationAssignData([1, 99]), /No such surface cells/);
+  const constant = (rate, extra = {}) => ({ method: "CONSTANT", p1: rate, p2: "", p3: "", p4: "", p5: "", dest: 0, writeAs: "cells", ...extra });
+  // Checked as the defaults table checks a row; the obsolete destination, and a tag the selection does not share, refused.
+  assert.throws(() => s.assignInfiltration([1], constant("")), /Infiltration/);
+  assert.throws(() => s.assignInfiltration([1], constant(2, { dest: 2 })), /2D Aquifer destination is obsolete/);
+  assert.throws(() => s.assignInfiltration([1, 6], constant(2, { writeAs: "tag" })), /no longer shares one region tag/);
+  assert.deepEqual(inf.authoredRows(), [], "nothing written by a refusal");
+  // Per-cell overrides: one [2D_INFILTRATION] row per cell; again, nothing changes.
+  const cells = s.assignInfiltration([1, 2, 3], constant(2));
+  assert.deepEqual([cells.changed, cells.skipped, cells.writeAs], [3, 0, "cells"]);
+  assert.deepEqual(lines(decoder.decode(s.writeAll()["m.inp"]), "[2D_INFILTRATION]"), ["2 CONSTANT 2", "3 CONSTANT 2", "4 CONSTANT 2"]);
+  assert.equal(s.assignInfiltration([1, 2, 3], constant(2)).changed, 0);
+  assert.deepEqual(s.infiltrationAssignData([1, 2, 3]).row, { method: "CONSTANT", params: [2], dest: 0 }, "the selection's own row to start from");
+  assert.deepEqual(s.infiltrationAssignData([0, 1]).row, { method: "HORTON", params: ["", "", "", "", ""], dest: 0 }, "cells that differ: blank");
+  // Region default of the shared tag, sent to the subcatchment aquifer: [2D_INFILTRATION_DEFAULTS], reopened.
+  assert.equal(s.infiltrationAssignData([6, 7]).tag, "vault");
+  const ga = { method: "GREEN_AMPT", p1: 3, p2: 0.5, p3: 0.25, p4: "", p5: "", dest: 1, writeAs: "tag" };
+  const region = s.assignInfiltration([6, 7], ga);
+  assert.deepEqual([region.changed, region.writeAs, region.tag], [1, "tag", "vault"]);
+  assert.deepEqual(inf.authoredRows().filter((x) => x.cell < 0).map((x) => [x.tag, x.row.method, x.row.dest, x.destExplicit]), [["vault", 2, 1, true]]);
+  const out = decoder.decode(s.writeAll()["m.inp"]);
+  assert.equal(lines(out, "[2D_INFILTRATION_DEFAULTS]").length, 1);
+  assert.deepEqual((await open(out)).infiltrationAssignData([6, 7]).row, { method: "GREEN_AMPT", params: [3, 0.5, 0.25], dest: 1 }, "reopened: the cells inherit it");
+  assert.equal(s.assignInfiltration([6, 7], ga).changed, 0);
+  const again = s.assignInfiltration([7, 6], { ...ga, p1: 4, dest: 0 });
+  assert.deepEqual(inf.authoredRows().filter((x) => x.cell < 0).map((x) => [x.tag, x.row.params[0], x.row.dest, x.destExplicit]), [["vault", 4, 0, false]], "replaced in place");
+  // Undo, as the editor does (the infiltration group's restore), last first.
+  s.setGroup("cell", "7", "infiltration", { restore: again.restore });
+  s.setGroup("cell", "6", "infiltration", { restore: region.restore });
+  assert.deepEqual(inf.authoredRows().map((x) => x.cell), [1, 2, 3]);
+  s.setGroup("cell", "1", "infiltration", { restore: cells.restore });
+  assert.deepEqual(inf.authoredRows(), []);
+  // Under a 2D aquifer the aquifer owns every cell's infiltration: per-cell overrides skip them, as the desktop's.
+  const a = await open(vault(await coupled()) + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
+  assert.equal(a.infiltrationAssignData([1, 2]).elsewhere, 2);
+  assert.deepEqual([a.assignInfiltration([1, 2], constant(2)).changed, a.assignInfiltration([1, 2], constant(2)).skipped], [0, 2]);
+  assert.deepEqual(a.solver.surface2d.infiltration.authoredRows(), []);
 });
 
 test("Bellinge: 5,000 selected cells take a value and an infiltration row, each undone, in well under a second", async () => {

@@ -21,6 +21,7 @@ import { gwSourcesView } from "./gw-sources-view.mjs";
 import { groupValues, undoValues } from "./properties.mjs";
 import { overviewLines } from "./heat.mjs";
 import { gageAssignView } from "./gage-assign-view.mjs";
+import { infilAssignView } from "./infil-assign-view.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
   options: "Simulation options",
@@ -890,8 +891,40 @@ export class Editor {
         };
         buttons.push(b);
       }
+    if (cells.length) {
+      const b = node("button", { type: "button", className: "tb ghost", textContent: "Assign infiltration to selection…" });
+      b.onclick = () => this.openInfilAssign(key, cells);
+      buttons.push(b);
+    }
     const text = cells.length > 1 ? cells.length + " cells selected" + (cells.includes(Number(key)) ? ", this one among them." : ".") : "Only this cell is selected.";
     props.prepend(node("div", { className: "record-card cell-selection" }, node("h4", { className: "group-title", textContent: "Selected cells" }), node("p", { className: "record-desc", textContent: text }), ...buttons));
+  }
+  /**
+   * The desktop's Assign Infiltration to Selection (A2): one infiltration row for the selected cells,
+   * per cell or as the region default of the tag they share; one edit, undone whole.
+   */
+  async openInfilAssign(key, cells) {
+    let data;
+    try {
+      data = await this.call("infiltrationAssignData", cells);
+    } catch (e) {
+      return this.fail(e);
+    }
+    this.openDialog(
+      "Assign Infiltration to Selection",
+      infilAssignView({
+        data,
+        onApply: async (values) => {
+          const r = await this.call("assignInfiltration", cells, values);
+          if (!r.changed) return r.writeAs === "tag" ? 'Region "' + r.tag + '" already uses this row: nothing applied.' : r.skipped === cells.length ? "The surface bank owns none of the selected cells: nothing applied." : "Every selected cell already carries this override: nothing applied.";
+          this.edits.push({ op: "group", kind: "cell", key, group: "infiltration", before: { restore: r.restore } });
+          this.closeDialog();
+          this.note();
+          this.show();
+        },
+        onCancel: () => this.closeDialog(),
+      }),
+    );
   }
   /** A cell's coupled 1D nodes ([2D_TRIANGLE_NODE_MAP]): a line and its table dialog. */
   async showCellCouplings(key, props, current) {
