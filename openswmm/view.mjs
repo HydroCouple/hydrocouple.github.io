@@ -8,6 +8,7 @@ import { deckLabels } from "./labels.mjs";
 import { SymbolStyle, elevationColor, markerPoints } from "./symbol-style.mjs";
 import { meshEdges, edgeKey, boundaryPath, boundaryRows, boundaryStyles } from "./mesh-edges.mjs";
 import { colorTable, rasterPixels, pixelOf, valueAt } from "./rasters.mjs";
+import { featureAt } from "./features.mjs";
 /** Snap distances of the add tools (px): a node under the pointer, a conduit to insert on. */
 const SNAP_NODE = 10,
   SNAP_LINK = 6;
@@ -780,12 +781,73 @@ export class ModelView {
       c.imageSmoothingEnabled = true;
     }
   }
-  /** The visible rasters' values under a screen point, in the probe while nothing is selected (R0). */
+  /**
+   * The project's feature layers (F0): `[{id, name, slot, features}]` (features.mjs, placed in model
+   * coordinates), top first; drawn in the layer's categorical color (`--series-<slot + 1>`). Not in 3D.
+   */
+  setFeatureLayers(list) {
+    this.featureLayers = list;
+    this.draw();
+  }
+  drawFeatures(c) {
+    if (this.mode3d || !this.featureLayers?.length) return;
+    const base = c.globalAlpha;
+    for (const L of [...this.featureLayers].reverse()) {
+      if (!this.layers.visible(L.id)) continue;
+      const color = getComputedStyle(this.canvas).getPropertyValue("--series-" + (L.slot + 1)).trim() || "#2a78d6";
+      const path = new Path2D(),
+        lines = new Path2D();
+      for (const f of L.features) {
+        for (const poly of f.parts.polygons)
+          for (const ring of poly)
+            ring.forEach((p, j) => {
+              const [x, y] = this.project(p[0], p[1]);
+              if (j) path.lineTo(x, y);
+              else path.moveTo(x, y);
+            });
+        for (const l of f.parts.lines)
+          l.forEach((p, j) => {
+            const [x, y] = this.project(p[0], p[1]);
+            if (j) lines.lineTo(x, y);
+            else lines.moveTo(x, y);
+          });
+      }
+      c.globalAlpha = base * 0.25;
+      c.fillStyle = color;
+      c.fill(path, "evenodd");
+      c.globalAlpha = base;
+      c.strokeStyle = color;
+      c.lineWidth = 1.5;
+      c.stroke(path);
+      c.lineWidth = 2;
+      c.stroke(lines);
+      for (const f of L.features)
+        for (const p of f.parts.points) {
+          const [x, y] = this.project(p[0], p[1]);
+          c.beginPath();
+          c.arc(x, y, 4, 0, 2 * Math.PI);
+          c.fillStyle = color;
+          c.fill();
+          c.lineWidth = 1.5;
+          c.strokeStyle = "#ffffff";
+          c.stroke();
+        }
+    }
+    c.globalAlpha = base;
+  }
+  /** The visible rasters' values and features under a screen point, in the probe while nothing is selected (R0, F0). */
   probeRasters(px, py) {
-    if (!this.rasters?.length || this.selection?.items?.length) return;
+    if ((!this.rasters?.length && !this.featureLayers?.length) || this.selection?.items?.length) return;
     const parts = [];
     let at;
-    for (const L of this.rasters) {
+    for (const L of this.featureLayers || []) {
+      if (!this.layers.visible(L.id)) continue;
+      at ??= this.unproject(px, py);
+      const tol = Math.abs(this.unproject(px + 6, py)[0] - at[0]),
+        f = featureAt(L.features, at[0], at[1], tol);
+      if (f) parts.push(L.name + ": " + (Object.entries(f.properties).slice(0, 4).map(([k, v]) => k + " " + v).join(", ") || "feature " + f.id));
+    }
+    for (const L of this.rasters || []) {
       if (!this.layers.visible(L.id)) continue;
       at ??= this.unproject(px, py);
       const [c, w] = pixelOf(L.raster, ...L.toRaster(...at)),
@@ -1711,6 +1773,7 @@ export class ModelView {
     // Each category's own paint order; the categories go bottom → top as the tree says.
     const paint = {
       rasters: () => this.drawRasters(c),
+      features: () => this.drawFeatures(c),
       meshes: () => {
         const fill = L.visible("meshfill"),
           edges = L.visible("edges");

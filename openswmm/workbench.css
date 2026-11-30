@@ -578,6 +578,10 @@ main {
   border-radius: 50%;
   background: radial-gradient(circle, #0e7490 0 2px, transparent 2.5px);
 }
+/* Feature layers (F0): the layer's color, set inline from its categorical slot. */
+.sw.feature {
+  border-radius: 2px;
+}
 /* Raster layers (R0): a small elevation ramp. */
 .sw.raster {
   background: linear-gradient(to right, #1a3d6b, #2e8b57, #c8d94e, #c8a000, #f0f0e8);

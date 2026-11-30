@@ -35,6 +35,7 @@ import { observationsView } from "./observations-view.mjs";
 import { assignmentView } from "./assignment-view.mjs";
 import { openRaster, defaultStyle, modelToRaster } from "./rasters.mjs";
 import { rasterStyleView } from "./raster-style-view.mjs";
+import { parseGeoJson, placeLayer } from "./features.mjs";
 const $ = (id) => document.getElementById(id),
   decoder = new TextDecoder(),
   encoder = new TextEncoder();
@@ -50,7 +51,9 @@ let config = {},
   placeSeq = 0,
   observations = { collections: [], problems: [] }, // the project's observation collections (O1b)
   rasterLayers = [], // the project's raster layers (R0): [{id, path, raster, style}], top first
-  rasterSeq = 0;
+  rasterSeq = 0,
+  featureLayers = [], // the project's feature layers (F0): [{id, path, layer}], top first
+  featureSeq = 0;
 const status = (s) => {
   $("status").textContent = s;
 };
@@ -67,6 +70,7 @@ layersPanel($("layertree"), layers, {
   onObservations: () => openObservations(),
   onRasterStyle: (id) => styleRaster(id),
   onRemoveRaster: (id) => removeRaster(id),
+  onRemoveFeatures: (id) => removeFeatures(id),
   onStyle: (leaf) =>
     styledLeaves.includes(leaf)
       ? dialog(
@@ -490,6 +494,76 @@ function install(p, r = null) {
   editor.load(p);
   showStations();
   loadRasters();
+  loadFeatures();
+}
+/** F0: the project's feature layers (GeoJSON under features/), read again; drawn once the model is placed. */
+async function loadFeatures() {
+  const mine = ++featureSeq;
+  layers.clearFeatureLayers();
+  featureLayers = [];
+  view.setFeatureLayers([]);
+  if (!project) return;
+  for (const path of Object.keys(project.inputs)
+    .filter((p) => /^features\/[^/]+\.(geo)?json$/i.test(p))
+    .sort())
+    try {
+      const layer = parseGeoJson(path.slice("features/".length), decoder.decode(project.inputs[path]));
+      featureLayers.unshift({ id: layers.addFeatureLayer(layer.name), path, layer });
+    } catch (e) {
+      status(e.message);
+    }
+  if (mine === featureSeq) await linkFeatures();
+}
+/** The feature layers on the map, placed through the model's placement (a local model shows none, and says so). */
+async function linkFeatures() {
+  const mine = featureSeq,
+    list = [];
+  for (const L of featureLayers)
+    try {
+      list.push({ id: L.id, name: L.layer.name, slot: layers.featureRow(L.id)?.slot ?? 0, features: await placeLayer(L.layer, placed) });
+    } catch (e) {
+      if (mine === featureSeq) status(L.layer.name + " is not drawn: " + (e.message || e));
+    }
+  if (mine === featureSeq) view.setFeatureLayers(list);
+}
+$("addfeatures").onclick = () => $("featureinput").click();
+$("addfeatures").addEventListener("click", () => closeMenus());
+$("featureinput").onchange = async () => {
+  const file = $("featureinput").files[0];
+  $("featureinput").value = "";
+  if (!file) return;
+  if (!project) return status("Open a model first: a feature layer is kept in its project.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let layer;
+  try {
+    layer = parseGeoJson(file.name, decoder.decode(bytes));
+  } catch (e) {
+    return status(e.message);
+  }
+  const base = file.name.replace(/[^\w.-]+/g, "_"),
+    dot = base.lastIndexOf(".");
+  let name = base,
+    k = 1;
+  while (project.inputs["features/" + name]) name = base.slice(0, dot) + "_" + ++k + base.slice(dot);
+  const path = "features/" + name;
+  project = { ...project, inputs: { ...project.inputs, [path]: bytes } };
+  $("inspinputs").textContent = Object.keys(project.inputs).length;
+  persist();
+  featureLayers.unshift({ id: layers.addFeatureLayer(name), path, layer: { ...layer, name } });
+  await linkFeatures();
+  status("Feature layer " + name + " added: " + layer.features.length + " feature" + (layer.features.length === 1 ? "" : "s") + ", " + layer.fields.length + " field" + (layer.fields.length === 1 ? "" : "s") + ", EPSG:" + layer.epsg + ".");
+};
+function removeFeatures(id) {
+  const L = featureLayers.find((x) => x.id === id);
+  if (!L) return;
+  featureLayers = featureLayers.filter((x) => x !== L);
+  layers.removeFeatureLayer(id);
+  const { [L.path]: _gone, ...inputs } = project.inputs;
+  project = { ...project, inputs };
+  $("inspinputs").textContent = Object.keys(project.inputs).length;
+  persist();
+  linkFeatures();
+  status("Feature layer " + L.layer.name + " removed from the project.");
 }
 /**
  * R0: the project's GeoTIFF raster layers (inputs under rasters/), opened again for this project and
@@ -652,6 +726,7 @@ async function placeModel(crs) {
     view.setPlacement(place);
     showPlacement(place, "");
     linkRasters(); // R0: rasters wait for the model's place
+    linkFeatures(); // F0: so do feature layers
   } catch (e) {
     if (mine !== placeSeq) return;
     basemapsOff();

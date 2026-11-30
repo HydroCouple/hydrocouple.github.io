@@ -58,7 +58,7 @@ export function swatch(leaf, s = symbolDefaults[leaf]) {
  * `onStyle` opens a layer's style (water depth, flow streaks, a SWMM kind's or the mesh's symbol);
  * `onAddBasemap` opens the basemap picker; the swatches follow `symbols`
  */
-export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, onRasterStyle, onRemoveRaster, symbols } = {}) {
+export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, onRasterStyle, onRemoveRaster, onRemoveFeatures, symbols } = {}) {
   const checks = new Map(), // id → checkbox (leaves, groups, categories)
     rows = new Map(), // leaf → row element
     groupBoxes = new Map(), // group id → element
@@ -72,10 +72,16 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
     checks.set(id, box);
     return box;
   };
-  let note, scale, legendRow, ramp, classes, bmRows, rasterRows, streakLegend, streakRamp, streakScale, boundaryLegend;
+  let note, scale, legendRow, ramp, classes, bmRows, rasterRows, featureRows, streakLegend, streakRamp, streakScale, boundaryLegend;
   const resultLegends = new Map(); // V4b: a network kind's classes when it is colored by a result
   const swatches = new Map(); // styled leaf → its swatch
   const swatchOf = (leaf) => {
+    if (leaf.startsWith("fl-")) {
+      // A feature layer's own categorical color (F0).
+      const sw = el("span", { className: "sw feature", ariaHidden: "true" });
+      sw.style.background = "var(--series-" + ((layers.featureRow(leaf)?.slot ?? 0) + 1) + ")";
+      return sw;
+    }
     const sw = swatch(leaf, styledLeaves.includes(leaf) && symbols ? symbols.of(leaf) : undefined);
     if (styledLeaves.includes(leaf)) swatches.set(leaf, sw);
     return sw;
@@ -143,6 +149,13 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
       legendRow = el("div", { className: "layer-legend" }, ramp, classes, scale);
       host.append(legendRow);
     }
+    if (leaf.startsWith("fl-")) {
+      // A feature layer (F0): remove.
+      const t = el("button", { type: "button", className: "tb icon ghost layer-style", ariaLabel: "Remove " + layers.label(leaf), title: "Remove " + layers.label(leaf) });
+      t.innerHTML = '<svg aria-hidden="true"><use href="#i-close" /></svg>';
+      t.onclick = () => onRemoveFeatures?.(leaf);
+      row.append(t);
+    }
     if (leaf.startsWith("ras-")) {
       // A raster layer (R0): its style (band, ramp, range) and remove.
       const name = layers.label(leaf);
@@ -202,7 +215,12 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
         box.append(
           el("label", { className: "check layer-sub" }, checkbox(group.id), el("span", { textContent: group.label })),
         );
-      if (cat.id === "rasters") {
+      if (cat.id === "features") {
+        // Feature layer rows are rebuilt when layers come and go.
+        featureRows = el("div", { className: "layer-bmrows" });
+        box.append(featureRows);
+        for (const leaf of layers.leaves("features")) leafRow(leaf, featureRows, false);
+      } else if (cat.id === "rasters") {
         // Raster rows are rebuilt when rasters come and go.
         rasterRows = el("div", { className: "layer-bmrows" });
         box.append(rasterRows);
@@ -311,6 +329,11 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
     }
   }
   layers.addEventListener("change", ({ detail }) => {
+    if (detail.kind === "features") {
+      for (const leaf of [...rows.keys()]) if (leaf.startsWith("fl-")) [rows, checks, counts].forEach((m) => m.delete(leaf));
+      featureRows.replaceChildren();
+      for (const leaf of layers.leaves("features")) leafRow(leaf, featureRows, false);
+    }
     if (detail.kind === "rasters") {
       for (const leaf of [...rows.keys()]) if (leaf.startsWith("ras-")) [rows, checks, counts].forEach((m) => m.delete(leaf));
       rasterRows.replaceChildren();

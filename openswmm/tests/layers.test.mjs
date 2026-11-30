@@ -13,7 +13,7 @@ test("categories follow the desktop's seed order and the top of the tree paints 
   const layers = new LayerTree();
   const labels = layers.categories().map((c) => c.label);
   assert.deepEqual(labels, desktopOrder.filter((l) => labels.includes(l)));
-  assert.deepEqual(labels, ["SWMM 2D Outputs", "SWMM", "Meshes", "Time series", "Raster Layers", "Basemaps"]);
+  assert.deepEqual(labels, ["SWMM 2D Outputs", "SWMM", "Meshes", "Time series", "Feature Layers", "Raster Layers", "Basemaps"]);
   assert.deepEqual(
     layers.categories().find((c) => c.id === "swmm").groups.map((g) => [g.label, g.rows]),
     [
@@ -76,10 +76,10 @@ test("moving categories keeps the basemap at the bottom; opacity is clamped", ()
   assert.equal(layers.canMove("rasters", 1), false, "the basemap below is fixed");
   assert.equal(layers.canMove("basemaps", -1), false);
   layers.move("swmm", -1);
-  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "rasters", "basemaps"]);
-  assert.deepEqual(layers.paintOrder(), ["basemaps", "meshes", "outputs2d", "swmm"], "no stations or rasters: not listed");
+  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "features", "rasters", "basemaps"]);
+  assert.deepEqual(layers.paintOrder(), ["basemaps", "meshes", "outputs2d", "swmm"], "no stations, features or rasters: not listed");
   layers.move("rasters", 1); // refused
-  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "rasters", "basemaps"]);
+  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "features", "rasters", "basemaps"]);
   layers.setOpacity("swmm", 1.7);
   assert.equal(layers.opacity("swmm"), 1);
   layers.setOpacity("swmm", 0.35);
@@ -221,4 +221,19 @@ test("raster layers (R0): rows added on top, switched on, listed only while pres
   layers.clearRasters();
   assert.equal(layers.present("rasters"), false);
   assert.deepEqual(seen, ["ras-1", "ras-2", "ras-1", null]);
+});
+
+test("feature layers (F0): rows on top, each in its own categorical color (a freed color is reused), removed", () => {
+  const layers = new LayerTree();
+  layers.setContent({ cells: 4 });
+  const a = layers.addFeatureLayer("soils.geojson"),
+    b = layers.addFeatureLayer("wells.geojson");
+  assert.deepEqual([a, b, layers.leaves("features")], ["fl-1", "fl-2", ["fl-2", "fl-1"]]);
+  assert.deepEqual([layers.featureRow(a).slot, layers.featureRow(b).slot], [0, 1], "color follows the layer");
+  assert.deepEqual(layers.paintOrder(), ["basemaps", "features", "meshes", "outputs2d"]);
+  layers.removeFeatureLayer(a);
+  assert.equal(layers.featureRow(layers.addFeatureLayer("roads.geojson")).slot, 0, "the freed color");
+  assert.equal(layers.featureRow(b).slot, 1, "the other layer keeps its color");
+  layers.clearFeatureLayers();
+  assert.equal(layers.present("features"), false);
 });

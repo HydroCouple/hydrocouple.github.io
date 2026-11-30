@@ -124,6 +124,8 @@ const tree = [
   { id: "meshes", label: "Meshes", groups: [{ id: null, label: null, rows: ["meshfill", "edges", "boundaries", "gwsources"] }] },
   // The project's observation collections (O1b): their stations, listed when the project has any.
   { id: "timeseries", label: "Time series", groups: [{ id: null, label: null, rows: ["stations"] }] },
+  // Feature layers (F0): one row per layer (GeoJSON), added and removed (addFeatureLayer), listed when present.
+  { id: "features", label: "Feature Layers", groups: [{ id: null, label: null, rows: [] }] },
   // GeoTIFF raster layers (R0): one row per raster, added and removed (addRaster), listed when present.
   { id: "rasters", label: "Raster Layers", groups: [{ id: null, label: null, rows: [] }] },
   // The basemap is the Mapbox canvas under the drawing canvas, so it always paints at the bottom. Its
@@ -158,6 +160,7 @@ export class LayerTree extends EventTarget {
     }
     this.basemaps = loadBasemaps(this.storage);
     this.rasters = []; // [{id: "ras-<n>", name}], top first (R0)
+    this.featureLayers = []; // [{id: "fl-<n>", name, slot}], top first (F0): slot = its categorical color
     this.order = tree.map((c) => c.id);
     this.on = Object.fromEntries(Object.keys(leafLabels).map((id) => [id, true]));
     this.on.streaks = !reducedMotion;
@@ -178,12 +181,12 @@ export class LayerTree extends EventTarget {
   }
   /** A leaf row: a fixed layer or a basemap row. */
   isLeaf(id) {
-    return id in leafLabels || this.basemaps.some((b) => b.id === id) || this.rasters.some((r) => r.id === id);
+    return id in leafLabels || this.basemaps.some((b) => b.id === id) || this.rasters.some((r) => r.id === id) || this.featureLayers.some((r) => r.id === id);
   }
   label(id) {
     const b = this.basemaps.find((b) => b.id === id);
     if (b) return basemapSource(b).label;
-    const r = this.rasters.find((r) => r.id === id);
+    const r = this.rasters.find((r) => r.id === id) ?? this.featureLayers.find((r) => r.id === id);
     if (r) return r.name;
     return leafLabels[id] ?? tree.find((c) => c.id === id)?.label ?? tree.flatMap((c) => c.groups).find((g) => g.id === id)?.label;
   }
@@ -192,19 +195,20 @@ export class LayerTree extends EventTarget {
     if (this.isLeaf(id)) return [id];
     if (id === "basemaps") return ["buildings", ...this.basemaps.map((b) => b.id)];
     if (id === "rasters") return this.rasters.map((r) => r.id);
+    if (id === "features") return this.featureLayers.map((r) => r.id);
     const cat = tree.find((c) => c.id === id);
     if (cat) return cat.groups.flatMap((g) => g.rows);
     return tree.flatMap((c) => c.groups).find((g) => g.id === id)?.rows || [];
   }
   /** Objects of a leaf kind in the displayed model (null for rows that are not counted). */
   count(leaf) {
-    if (leaf === "buildings" || this.basemaps.some((b) => b.id === leaf) || this.rasters.some((r) => r.id === leaf)) return null;
+    if (leaf === "buildings" || this.basemaps.some((b) => b.id === leaf) || this.rasters.some((r) => r.id === leaf) || this.featureLayers.some((r) => r.id === leaf)) return null;
     return surfaceLeaves.has(leaf) ? null : this.counts[leaf] || 0;
   }
   /** A leaf is listed when the model has something for it; a category or group when any leaf is. */
   present(id) {
     return this.leaves(id).some((leaf) =>
-      leaf === "buildings" || this.basemaps.some((b) => b.id === leaf) || this.rasters.some((r) => r.id === leaf) ? true : surfaceLeaves.has(leaf) ? (this.counts.cells || 0) > 0 : (this.counts[leaf] || 0) > 0,
+      leaf === "buildings" || this.basemaps.some((b) => b.id === leaf) || this.rasters.some((r) => r.id === leaf) || this.featureLayers.some((r) => r.id === leaf) ? true : surfaceLeaves.has(leaf) ? (this.counts.cells || 0) > 0 : (this.counts[leaf] || 0) > 0,
     );
   }
   /** Drawn: switched on and present. */
@@ -354,6 +358,33 @@ export class LayerTree extends EventTarget {
     this.rasters.splice(i, 1);
     delete this.on[id];
     this.emit("rasters", id);
+  }
+  /** Add a feature layer row on top, switched on, in the first categorical color no other layer has (F0). */
+  addFeatureLayer(name) {
+    const id = "fl-" + (Math.max(0, ...this.featureLayers.map((r) => +r.id.slice(3))) + 1),
+      used = new Set(this.featureLayers.map((r) => r.slot));
+    let slot = 0;
+    while (used.has(slot) && slot < 7) slot++;
+    this.featureLayers.unshift({ id, name: String(name), slot });
+    this.on[id] = true;
+    this.emit("features", id);
+    return id;
+  }
+  featureRow(id) {
+    return this.featureLayers.find((r) => r.id === id) || null;
+  }
+  removeFeatureLayer(id) {
+    const i = this.featureLayers.findIndex((r) => r.id === id);
+    if (i < 0) return;
+    this.featureLayers.splice(i, 1);
+    delete this.on[id];
+    this.emit("features", id);
+  }
+  clearFeatureLayers() {
+    if (!this.featureLayers.length) return;
+    for (const r of this.featureLayers) delete this.on[r.id];
+    this.featureLayers = [];
+    this.emit("features", null);
   }
   /** Every raster row goes (another model). */
   clearRasters() {
