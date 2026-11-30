@@ -8,7 +8,7 @@ import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sect
 import { gwSourcesData, setGwSources } from "./gw-sources.mjs";
 import { scopedRows, setScopedRows } from "./surface-sections.mjs";
 import { transportTables, transportRows, setTransportRows } from "./transport-tables.mjs";
-import { heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName, ensureHeatFile, heatState } from "./heat.mjs";
+import { HEAT, heatTables, heatRows, setHeatRows, heatInUse, elementAttributes, attributeName, ensureHeatFile, heatState } from "./heat.mjs";
 import { ageTables, ageRows, setAgeRows } from "./age.mjs";
 import { eligibleGages, computePlan, isGeneratedName, rdiiMember, groupMember } from "./gage-assign.mjs";
 import { rawOf as rawOfModule, withInt as withIntValue } from "./vendor/engine/mem.js";
@@ -373,15 +373,18 @@ export class ModelSession {
   }
   summary() {
     const s = this.solver;
-    const typed = (ids, get, names) =>
-      ids.map((id) => {
-        const view = get(id);
-        return { id, type: names ? names[view.type] : undefined };
-      });
-    const links = s.links.ids.map((id) => {
-      const l = s.links.get(id);
-      return { id, type: LinkType[l.type], from: l.fromNode.id, to: l.toNode.id };
-    });
+    // Node and link types and link ends read with the engine's raw calls: a node or link view wraps
+    // every raw engine call (~1 ms each), so building views took ~1.8 s on Bellinge's 2,064 objects.
+    const raw = rawOfModule(s.module),
+      h = s.handle,
+      int = (call) => withIntValue(s.module, call);
+    const nodeIds = s.nodes.ids;
+    const links = s.links.ids.map((id, i) => ({
+      id,
+      type: LinkType[int((p) => raw.swmm_link_get_type(h, i, p))],
+      from: nodeIds[int((p) => raw.swmm_link_get_from_node(h, i, p))],
+      to: nodeIds[int((p) => raw.swmm_link_get_to_node(h, i, p))],
+    }));
     const tables = Array.from({ length: s.tables.length }, (_, i) => ({ id: s.tables.getId(i), type: s.tables.getType(i) }));
     return {
       entry: this.entry,
@@ -392,7 +395,7 @@ export class ModelSession {
       cells: this.cells.mannings.length,
       vertices: this.cells.vx?.length || 0, // E3d-8: Mesh vertices
       objects: {
-        node: typed(s.nodes.ids, (id) => s.nodes.get(id), NodeType),
+        node: nodeIds.map((id, i) => ({ id, type: NodeType[int((p) => raw.swmm_node_get_type(h, i, p))] })),
         link: links,
         subcatchment: s.subcatchments.ids.map((id) => ({ id })),
         gage: s.gages.ids.map((id) => ({ id })),
@@ -1889,6 +1892,9 @@ export class ModelSession {
       humidity: { variable: c.humidityVariable === 1 ? "DEWPOINT" : "RELATIVE", type: humidityTypes[c.humidityType] ?? "CONSTANT", monthly: list(c.humidityMonthly), series: c.humidityType === 2 ? c.humidityTimeseries : "" },
       radiation: this.radiation(),
       files: this.inputNames ?? [],
+      // Whether the heat component is registered: the shared cloud lives in its file, so a save may
+      // register it, and restoring these values (the save's undo) takes that registration back.
+      heatFile: [...this.solver.processComponents].some((c) => c.id === HEAT),
     };
   }
   /** The site, shortwave and longwave sources, meteorology file and shared cloud (the desktop's Radiation tab). */
@@ -2044,8 +2050,11 @@ export class ModelSession {
     };
     return { kind: "climate", temperature, evaporation, wind, snowmelt, adc, adjustments, humidity, radiation };
   }
-  /** Set the parts of the climate that changed; returns the climate the engine now holds. */
-  setClimate(data) {
+  /**
+   * Set the parts of the climate that changed; returns the climate the engine now holds. `restore`: these
+   * are values a save replaced (its undo), so a heat file that save registered goes again.
+   */
+  setClimate(data, restore = false) {
     const next = this.checkClimate(data),
       was = this.climate(),
       c = this.solver.climate;
@@ -2123,6 +2132,8 @@ export class ModelSession {
         ensureHeatFile(this);
       });
     }
+    // Undo of a save that registered the heat file: the values it restores came with none.
+    if (restore && data.heatFile === false && [...this.solver.processComponents].some((c) => c.id === HEAT)) this.solver.processComponents.remove(HEAT);
     return this.climate();
   }
   // ---- Map editing (V6): objects placed, traced, inserted and deleted on the map, as the desktop's

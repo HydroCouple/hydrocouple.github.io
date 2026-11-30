@@ -1260,7 +1260,7 @@ export class Editor {
       else if (edit.op === "landuse") await this.call("setLanduse", edit.key, edit.before);
       else if (edit.op === "subquality") await this.call("setSubQuality", edit.key, edit.before);
       else if (edit.op === "treatment") await this.call("setTreatment", edit.key, edit.before);
-      else if (edit.op === "climate") await this.call("setClimate", edit.before);
+      else if (edit.op === "climate") await this.call("setClimate", edit.before, true); // an undo: a heat file the save registered goes
       else if (edit.op === "lidusage") await this.call("setLidUsage", edit.key, edit.before);
       else if (edit.op === "add") await this.call("deleteRecord", edit.kind, edit.key);
       else if (edit.op === "rename") await this.call("renameRecord", edit.kind, edit.after, edit.before);

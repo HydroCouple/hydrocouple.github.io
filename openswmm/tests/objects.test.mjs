@@ -164,3 +164,29 @@ test("events: read and written on the model's clock, the start before the end", 
 function rows_(s) {
   return rows(s, "[EVENTS]");
 }
+
+test("summary (follow-up): node and link types and link ends read raw, as the views give them", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { default: create } = await import("../vendor/engine/openswmm_engine.js");
+  const { ModelSession } = await import("../model.mjs");
+  const { NodeType, LinkType } = await import("../vendor/engine/index.js");
+  for (const name of ["lid-nodes.inp", "transects.inp", "kitchen.inp"]) {
+    const s = new ModelSession(await create());
+    s.open({ name, entry: name, inputs: { [name]: new Uint8Array(await readFile(new URL("./fixtures/" + name, import.meta.url))) }, anchor: null, split: false });
+    const x = s.solver,
+      sum = s.summary().objects;
+    assert.deepEqual(
+      sum.node,
+      x.nodes.ids.map((id) => ({ id, type: NodeType[x.nodes.get(id).type] })),
+      name,
+    );
+    assert.deepEqual(
+      sum.link,
+      x.links.ids.map((id) => {
+        const l = x.links.get(id);
+        return { id, type: LinkType[l.type], from: l.fromNode.id, to: l.toNode.id };
+      }),
+      name,
+    );
+  }
+});

@@ -253,9 +253,11 @@ test("climate humidity and radiation (H3): the desktop's ranges, the shared site
   const back = r.climate();
   assert.deepEqual([back.humidity.variable, back.humidity.series, back.radiation.site, back.radiation.longwave, back.radiation.metFile, back.radiation.cloud.mode], ["DEWPOINT", ts, true, "TIMESERIES", "example1.met", "TIMESERIES"]);
   // Undo: the climate as it was (the cloud cleared again).
-  s.setClimate(before);
+  s.setClimate(before, true);
   const now = s.climate();
   assert.deepEqual([now.humidity, now.radiation.site, now.radiation.shortwave, now.radiation.metFile, now.radiation.cloud.mode], [before.humidity, false, "", "", "DEFAULT"]);
+  assert.deepEqual(registered(s), [], "the save registered the heat file; its undo takes the registration back");
+  assert.deepEqual(Object.keys(s.writeAll()), ["example1.inp"]);
 });
 
 test("heat results (H4): temperature named and in °C, the 2D heat fields labeled, the heat budgets per term and summed over a region", async () => {
