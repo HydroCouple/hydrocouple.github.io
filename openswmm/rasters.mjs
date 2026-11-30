@@ -364,7 +364,7 @@ export function zonalCellAreas(r, band, rings, { scale = 1, offset = 0, categori
         if (!(a > 0)) continue;
         valid.add(a);
         if (categorical) {
-          const k = Math.round(v);
+          const k = Math.sign(v) * Math.round(Math.abs(v)); // llround: halves away from zero, as the desktop
           if (!classes.has(k)) classes.set(k, new Sum());
           classes.get(k).add(a);
         } else {

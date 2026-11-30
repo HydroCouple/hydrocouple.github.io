@@ -193,3 +193,40 @@ export function vectorCellValues(features, field, numeric, rings, mode, { laplac
   if (overlap >= 0) return { error: "Cell " + ((cellIds ? cellIds[overlap] : overlap) + 1) + " intersects overlapping source polygons. Resolve the conflict before assigning." };
   return { values, noData, nonNumeric, mode: resolved };
 }
+
+/**
+ * Each cell's class shares (R3b, land-use coverage), as the desktop's CategoryShare sampling
+ * (meshassignmentsampling.cpp): every feature overlapping the cell adds its overlap to its class (`field`
+ * as trimmed text; a feature without one is the blank class), each class's area over the cell's, at most
+ * 1, in class order; a cell no polygon covers is null. Classes covering more than the cell's area
+ * (overlapping polygons) stop the batch: {overlap: {index, percent}}. Returns {shares: (Map | null)[]}.
+ */
+export function vectorCellShares(features, field, rings) {
+  const items = [];
+  for (const f of features) {
+    const v = f.properties[field],
+      key = usable(v) ? String(v).trim() : "";
+    for (const polygon of f.parts.polygons) items.push({ polygon, key });
+  }
+  const near = gridIndex(items),
+    shares = [];
+  for (let i = 0; i < rings.length; i++) {
+    const ring = rings[i],
+      classArea = new Map();
+    for (const k of near(bbox(ring))) {
+      const a = overlapArea(items[k].polygon, ring);
+      if (a > 0) classArea.set(items[k].key, (classArea.get(items[k].key) ?? 0) + a);
+    }
+    const cellArea = Math.abs(area(ring));
+    if (!classArea.size || !(cellArea > 0)) {
+      shares.push(null);
+      continue;
+    }
+    let covered = 0;
+    for (const a of classArea.values()) covered += a;
+    if (covered > cellArea * (1 + 1e-9)) return { overlap: { index: i, percent: (100 * covered) / cellArea } };
+    const keys = [...classArea.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    shares.push(new Map(keys.map((k) => [k, Math.min(1, classArea.get(k) / cellArea)])));
+  }
+  return { shares };
+}

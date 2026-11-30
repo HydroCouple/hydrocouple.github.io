@@ -4,13 +4,16 @@
 // (centroid with the overlap refusal, area mean, invalid numbers refused, scale and offset) or a raster
 // (the exact pixel ∩ cell overlap; a raster in another CRS refused); each cell's effective row (CELL,
 // TAG, *), CELL rows copying it, Automatic and TAG rows with retagging, the desktop's refusals; written
-// as one edit and put back.
+// as one edit and put back. R3b: the surface-quality rows ([2D_COVERAGES], [2D_LOADINGS], [2D_CURB_LENGTH],
+// [2D_INITIAL_QUALITY]) as the desktop's row service: their species (no wall species), CELL rows, Automatic,
+// one TAG row with retagging (an emptied tag's rows kept), land-use shares from a feature layer's classes,
+// the class lookup, buildup's integrated mass, the lock; Qt's number texts.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import create from "../vendor/engine/openswmm_engine.js";
 import { ModelSession } from "../model.mjs";
-import { parsePolygonWkt, resolveScope, sourceValues, cellRing } from "../spatial-assign.mjs";
+import { parsePolygonWkt, resolveScope, sourceValues, cellRing, parseClassLookup, sharesToPercents, gText } from "../spatial-assign.mjs";
 import { zonalCellAreas, convexCell } from "../rasters.mjs";
 import { cellCentroid } from "../vector-sample.mjs";
 
@@ -177,4 +180,120 @@ test("the exact pixel ∩ cell overlap: area-weighted, no-data excluded, classes
   assert.deepEqual([...cls.classAreas[0]], [[1, 4], [3, 3]]);
   assert.equal(convexCell([[0, 0], [2, 0], [1, 0.2], [1, 2]]), false);
   assert.equal(zonalCellAreas(r, 0, [[[0, 0], [2, 0], [1, 0.2], [1, 2]]], { cellIds: [6] }).error, "Cell 7 needs a nondegenerate triangle or convex quadrilateral.");
+});
+
+const quality = "\n[POLLUTANTS]\nTSS MG/L 0 0 0 0 NO * 0 0 0\n\n[LANDUSES]\nURBAN 0 0 0\nPARK 0 0 0\n";
+const reactions = "[REACTION_OPTIONS]\nAREA_UNITS M2\n[REACTION_SPECIES]\nBULK X MG\nWALL W UG\n[REACTION_PIPES]\nRATE X -0.1*X\nRATE W 0\n[REACTION_TANKS]\nRATE X 0\n";
+const coverage = (scope, more = {}) => ({ target: "SQ_COVERAGE", route: "manual", landUse: "URBAN", value: 60, scope, strategy: "AUTO", ...more });
+
+test("Qt's number texts, the class lookup and land-use shares", () => {
+  assert.deepEqual([gText(0.5), gText(100000), gText(120000), gText(0.0001), gText(0.001), gText(1 / 3, 6), gText(1234567, 6), gText(3e-7, 15)], ["0.5", "1e+05", "120000", "1e-04", "0.001", "0.333333", "1.23457e+06", "3e-07"]);
+  const uses = ["URBAN", "PARK"];
+  assert.deepEqual([...parseClassLookup(" 1=urban, 2 = Park,", uses).lookup], [["1", "URBAN"], ["2", "PARK"]], "land uses matched without case");
+  assert.deepEqual(parseClassLookup("", uses).lookup.size, 0);
+  for (const bad of ["1=Forest", "=URBAN", "URBAN"]) assert.equal(parseClassLookup(bad, uses).error, 'Class lookup entry "' + bad + '" must read class=land use, with a land use from [LANDUSES].');
+  const by = sharesToPercents(new Map([["1", 0.5], ["3", 0.25]]), new Map([["1", "URBAN"]]), uses);
+  assert.deepEqual([[...by.percents], by.lost], [[["URBAN", 50]], 0.25]);
+  assert.deepEqual([...sharesToPercents(new Map([["park", 0.4]]), new Map(), uses).percents], [["PARK", 40]], "no lookup: classes are land-use names");
+});
+
+test("surface-quality rows: species without wall species, coverage as CELL rows, Automatic, one TAG row, retagging, written and put back", async () => {
+  const s = await open(quality);
+  s.setReactions(reactions);
+  const info = s.spatialAssignInfo();
+  assert.deepEqual(info.targets.filter((x) => x.kind === "rows").map((x) => [x.key, x.lock]), [["SQ_COVERAGE", null], ["SQ_LOADING", null], ["SQ_CURB", null], ["SQ_INITIAL", null]]);
+  assert.deepEqual([info.landUses, info.loadingSpecies.map(([v]) => v), info.surfaceSpecies.map(([v]) => v)], [["URBAN", "PARK"], ["TSS", "X"], ["TSS", "X"]]);
+  assert.equal(info.targets.find((x) => x.key === "SQ_LOADING").units, "Initial buildup: kg/ha (project units), divided among the cell's covered land uses.");
+  const tags0 = [...s.cells.tag],
+    vault = tags0.indexOf("vault");
+  assert.ok(vault >= 2 && tags0.filter((g) => g === "vault").length === 1, JSON.stringify(tags0));
+  // CELL rows on cells 1 and 2.
+  const cells = await s.rowAssignPlan(coverage({ mode: "cells", text: "1,2" }, { strategy: "CELL" }));
+  assert.equal(cells.error, undefined, cells.error);
+  assert.deepEqual([cells.section, cells.cells, cells.rows[0], cells.tagRow, cells.notes, cells.changed], ["[2D_COVERAGES]", [0, 1], { cell: 1, before: "(none)", after: "URBAN 60 %" }, false, [], true]);
+  assert.deepEqual(cells.after, [{ scope: "CELL", target: "1", values: { URBAN: 60 } }, { scope: "CELL", target: "2", values: { URBAN: 60 } }]);
+  // Automatic: two untagged cells get one TAG row under a new tag; one cell stays a CELL row.
+  const auto = await s.rowAssignPlan(coverage({ mode: "cells", text: "1,2" }));
+  assert.deepEqual([auto.tagRow, auto.tag, auto.retag, auto.notes], [true, "COVERAGE_1", [[0, "", "COVERAGE_1"], [1, "", "COVERAGE_1"]], ["Automatic: one TAG row (COVERAGE_1), because every cell gets the same value.", "2 cell(s) are tagged COVERAGE_1."]]);
+  assert.equal((await s.rowAssignPlan(coverage({ mode: "cells", text: "1" }))).notes[0], "Automatic: one CELL row per cell, because only one cell is assigned.");
+  // Written: the tags, then the row; read back as the cells' effective value; put back.
+  const r = await s.assignRows(coverage({ mode: "cells", text: "1,2" }));
+  assert.deepEqual([r.changed, s.cells.tag.slice(0, 2), s.scopedRows("coverage").rows], [2, ["COVERAGE_1", "COVERAGE_1"], [{ scope: "TAG", target: "COVERAGE_1", values: { URBAN: 60 } }]]);
+  const again = await s.rowAssignPlan(coverage({ mode: "cells", text: "1" }, { strategy: "CELL" }));
+  assert.deepEqual([again.unchanged, again.cells, again.changed], [[0], [], false]);
+  await assert.rejects(s.assignRows(coverage({ mode: "cells", text: "1" }, { strategy: "CELL" })), /Nothing changes/);
+  s.restoreRows(r.before);
+  assert.deepEqual([[...s.cells.tag], s.scopedRows("coverage").rows], [tags0, []]);
+  // All cells: the vault cell would leave its tag, whose buildup row it stops inheriting.
+  s.setScopedRows("loading", [{ scope: "TAG", target: "vault", values: { species: "TSS", value: 3 } }]);
+  const leave = "1 cell(s) leave tag vault and stop inheriting its [2D_LOADINGS] rows";
+  assert.equal((await s.rowAssignPlan(coverage({ mode: "all" }, { strategy: "TAG" }))).error, "One TAG row cannot be written: cells would be moved out of another tag (" + leave + ").");
+  assert.equal((await s.rowAssignPlan(coverage({ mode: "all" }))).notes[0], "Automatic: one CELL row per cell, because cells would be moved out of another tag (" + leave + ").");
+  const moved = await s.rowAssignPlan(coverage({ mode: "all" }, { strategy: "TAG", allowRetag: true, tag: "LAND" }));
+  assert.deepEqual(moved.notes, ["8 cell(s) are tagged LAND.", "Retagged: " + leave + "."]);
+  const w = await s.assignRows(coverage({ mode: "all" }, { strategy: "TAG", allowRetag: true, tag: "LAND" }));
+  assert.ok(s.cells.tag.every((g) => g === "LAND"));
+  assert.deepEqual(s.scopedRows("loading").rows, [{ scope: "TAG", target: "vault", values: { species: "TSS", value: 3 } }], "the emptied tag's rows stay, as the desktop's row model");
+  s.restoreRows(w.before);
+  assert.deepEqual([[...s.cells.tag], s.scopedRows("coverage").rows], [tags0, []]);
+  // A CELL row under a TAG row is replaced by it.
+  await s.assignRows(coverage({ mode: "cells", text: "1" }, { strategy: "CELL", value: 30 }));
+  assert.equal((await s.rowAssignPlan(coverage({ mode: "cells", text: "1,2" }))).notes.at(-1), "1 CELL row(s) of these cells are replaced by the TAG row.");
+  // Refusals, in the desktop's words.
+  const why = async (o) => (await s.rowAssignPlan(coverage({ mode: "cells", text: "1,2" }, o))).error;
+  assert.equal(await why({ strategy: "TAG", tag: "a b" }), "One TAG row cannot be written: \"a b\" is not a usable tag (no spaces, quotes, ';' or brackets; at most 60 characters).");
+  assert.equal(await why({ strategy: "TAG", tag: "vault", allowRetag: true }), "One TAG row cannot be written: tag vault is also carried by 1 cell(s) outside the assignment, which the TAG row would change too.");
+  assert.equal(await why({ value: 120 }), "Cell 1: a coverage percent must be 0 to 100.");
+  assert.equal(await why({ landUse: "NOPE" }), '"NOPE" is not a land use of the model.');
+  assert.equal(await why({ landUse: "" }), "The model has no land uses; add them under [LANDUSES].");
+  assert.equal(await why({ route: "vector", lookup: "1=Forest" }), 'Class lookup entry "1=Forest" must read class=land use, with a land use from [LANDUSES].');
+  assert.equal(await why({ route: "raster", lookup: "" }), "Raster classes are numbers: enter a class lookup such as 1=Urban, 2=Grass.");
+  assert.equal(await why({ route: "vector", field: "" }), "Choose the field that holds each polygon's land-use class.");
+  s.close();
+});
+
+test("land-use shares from a feature layer; buildup, curb length and initial concentration; the lock", async () => {
+  const s = await open(quality);
+  s.setReactions(reactions);
+  const all = resolveScope(s, { mode: "all" }).cells,
+    rings = all.map((i) => cellRing(s, i)),
+    xs = rings.flat().map((p) => p[0]),
+    ys = rings.flat().map((p) => p[1]);
+  const [x0, y0, w] = [Math.min(...xs) - 1, Math.min(...ys) - 1, Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) + 2];
+  const poly = (ring, properties) => ({ parts: { points: [], lines: [], polygons: [[ring]] }, properties });
+  const layer = (features) => ({ name: "landuse.geojson", fields: [{ name: "lu", numeric: false }], features });
+  // One polygon of class "urban" over the mesh: every cell all URBAN (no lookup: classes are land-use names).
+  const shares = await s.rowAssignPlan(coverage({ mode: "all" }, { route: "vector", vector: layer([poly(square(x0, y0, w), { lu: "urban" })]), field: "lu", lookup: "", strategy: "CELL" }));
+  assert.equal(shares.error, undefined, shares.error);
+  assert.ok(shares.after.every((r) => Object.keys(r.values).join() === "URBAN" && Math.abs(r.values.URBAN - 100) < 1e-9));
+  assert.match(shares.notes[0], /^Land-use shares: 100 % of the selected area maps to land uses, 0 % lies in classes without a land use, \S+ % has no polygon\.$/);
+  // Through a lookup that maps no class here: nothing usable.
+  assert.equal((await s.rowAssignPlan(coverage({ mode: "all" }, { route: "vector", vector: layer([poly(square(x0, y0, w), { lu: "7" })]), field: "lu", lookup: "1=URBAN" }))).error, "Cell 1 has no source value. Choose to preserve cells without coverage, or fix the source.");
+  const overlap = layer([poly(square(x0, y0, w), { lu: "URBAN" }), poly(square(x0, y0, w), { lu: "PARK" })]);
+  assert.equal((await s.rowAssignPlan(coverage({ mode: "all" }, { route: "vector", vector: overlap, field: "lu" }))).error, "Cell 1 is covered by overlapping source polygons (200 % of its area). Resolve the overlap before assigning shares.");
+  const dem = { name: "dem.tif", bytes: new Uint8Array(await readFile(new URL("./fixtures/rasters/dem.tif", import.meta.url))) };
+  assert.match((await s.rowAssignPlan(coverage({ mode: "all" }, { route: "raster", raster: dem, band: 1, lookup: "1=URBAN", place: { crs: null } }))).error, /^Area integration requires the raster and mesh to share an equivalent projected CRS\./);
+  // Buildup on every cell: the vault cell keeps Automatic to CELL rows; the species as the model spells it; the integrated mass.
+  const load = await s.rowAssignPlan({ target: "SQ_LOADING", route: "manual", value: 5, species: "tss", scope: { mode: "all" }, strategy: "AUTO" });
+  assert.equal(load.notes[0], "Automatic: one CELL row per cell, because cells would be moved out of another tag (1 cell(s) leave tag vault (no TAG rows use it)).");
+  assert.deepEqual(load.after[0], { scope: "CELL", target: "1", values: { species: "TSS", value: 5 } });
+  const area = rings.reduce((a, r) => a + Math.abs(r.reduce((t, p, i) => t + p[0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * p[1], 0) / 2), 0);
+  const mass = Number(/^Integrated initial buildup over the assigned cells: (\S+) kg\.$/.exec(load.notes.at(-1))[1]);
+  assert.ok(Math.abs(mass - (5 * area) / 10000) <= 1e-12 * mass, load.notes.at(-1));
+  assert.deepEqual((await s.rowAssignPlan({ target: "SQ_LOADING", route: "manual", value: 2, species: "X", scope: { mode: "cells", text: "1" }, strategy: "CELL" })).after, [{ scope: "CELL", target: "1", values: { species: "X", value: 2 } }], "a reaction species builds up");
+  assert.equal((await s.rowAssignPlan({ target: "SQ_LOADING", route: "manual", value: 2, species: "W", scope: { mode: "all" } })).error, "Choose a species from the model.", "not a wall species");
+  assert.equal((await s.rowAssignPlan({ target: "SQ_LOADING", route: "manual", value: -1, species: "TSS", scope: { mode: "all" } })).error, "Cell 1 has a nonfinite or negative value.");
+  // A curb length of 0, written.
+  const curb = { target: "SQ_CURB", route: "manual", value: 0, scope: { mode: "cells", text: "1" }, strategy: "CELL" };
+  assert.deepEqual((await s.rowAssignPlan(curb)).rows, [{ cell: 1, before: "(none)", after: "0" }]);
+  await s.assignRows(curb);
+  assert.deepEqual(s.scopedRows("curb").rows, [{ scope: "CELL", target: "1", values: { length: 0 } }]);
+  // Initial concentration: the surface species, not a wall species.
+  assert.equal((await s.rowAssignPlan({ target: "SQ_INITIAL", route: "manual", value: 1.5, species: "x", scope: { mode: "cells", text: "1" }, strategy: "CELL" })).rows[0].after, "1.5");
+  assert.equal((await s.rowAssignPlan({ target: "SQ_INITIAL", route: "manual", value: 1.5, species: "W", scope: { mode: "all" } })).error, "Choose a species from the model.");
+  // Water quality off: locked, in the desktop's words.
+  s.solver.options.set("IGNORE_QUALITY", "YES");
+  assert.match((await s.rowAssignPlan(curb)).error, /^Water quality is off\./);
+  assert.match(s.spatialAssignInfo().targets.find((x) => x.key === "SQ_CURB").lock, /^Water quality is off\./);
+  s.close();
 });

@@ -6,7 +6,7 @@
 // the desktop's.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { clipToConvex, overlapArea, vectorCellValues, cellCentroid } from "../vector-sample.mjs";
+import { clipToConvex, overlapArea, vectorCellValues, vectorCellShares, cellCentroid } from "../vector-sample.mjs";
 
 const close = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const sq = (x, y, s) => [
@@ -109,4 +109,18 @@ test("points: natural neighbors reproduce a linear field inside their network; o
   // A polygon seeds at its envelope center: the center site as a 2 × 2 square gives the same value.
   const poly = [{ parts: { points: [], lines: [], polygons: [[sq(-1, -1, 2)]] }, properties: features[0].properties }, ...features.slice(1)];
   assert.equal(vectorCellValues(poly, "z", true, [cell], "nn").values[0], vectorCellValues(features, "z", true, [cell], "nn").values[0]);
+});
+
+test("class shares (R3b land-use coverage): each class's area over the cell's, a blank class, no polygon, overlap refused", () => {
+  const poly = (ring, properties) => ({ parts: { points: [], lines: [], polygons: [[ring]] }, properties });
+  // A 4 × 4 cell: class A over its left half, a feature without a class over its lower-right quarter.
+  const features = [poly(sq(-2, 0, 4), { lu: " A " }), poly(sq(2, 0, 2), { lu: null })];
+  const r = vectorCellShares(features, "lu", [sq(0, 0, 4), sq(10, 10, 1)]);
+  assert.deepEqual([...r.shares[0]].map(([k, v]) => [k, +v.toFixed(12)]), [["", 0.25], ["A", 0.5]], "classes in order, trimmed text");
+  assert.equal(r.shares[1], null, "no polygon: no data");
+  // A class over the free upper-right quarter fills the cell exactly (no overlap); one over the whole cell overlaps.
+  assert.equal(vectorCellShares([...features, poly(sq(2, 2, 2), { lu: "B" })], "lu", [sq(0, 0, 4)]).overlap, undefined);
+  const twice = vectorCellShares([...features, poly(sq(0, 0, 4), { lu: "B" })], "lu", [sq(5, 5, 1), sq(0, 0, 4)]);
+  assert.deepEqual([twice.overlap.index, +twice.overlap.percent.toFixed(9)], [1, 175]);
+  assert.equal(vectorCellShares([poly(sq(0, 0, 4), { lu: "A" }), poly(sq(0, 0, 4), { lu: "A" })], "lu", [sq(1, 1, 1)]).overlap.percent, 200);
 });

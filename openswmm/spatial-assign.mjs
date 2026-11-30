@@ -12,8 +12,10 @@
  */
 import { placement, parseCrs, resolveCrs } from "./crs.mjs";
 import { openRaster, modelToRaster, pixelOf, bilinearAt, zonalCellAreas } from "./rasters.mjs";
-import { vectorCellValues, cellCentroid } from "./vector-sample.mjs";
+import { vectorCellValues, vectorCellShares, cellCentroid } from "./vector-sample.mjs";
 import { inPolygon } from "./features.mjs";
+import { readScopedRows, setScopedRows, surfaceSpecies } from "./surface-sections.mjs";
+import { readGwSources } from "./gw-sources.mjs";
 
 /** The desktop's aquifer targets (groundwaterassignment.cpp aquiferTargets): key, label, unit kind, range. */
 export const aquiferTargets = [
@@ -33,8 +35,13 @@ export const aquiferTargets = [
 const properties = ["PSI_B", "LAMBDA", "N", "L", "C_LOSS", "HG0", "SOIL_CHAR", "CLOSURE", "M_LAYERS"];
 const PREVIEW_ROWS = 500;
 
-/** The target's unit text, as the desktop's: "Units: …. Values are authored in project units; …". */
+/** The target's unit text, as the desktop's: "Units: …. Values are authored in project units; …", or the surface-quality rows' texts. */
 export function unitText(session, key) {
+  const us = session.unitSystem !== "SI";
+  if (key === "SQ_COVERAGE") return "Percent of the cell's area per land use (0–100; a cell's percents add to at most 100). Polygon and raster sources give each class's share of the cell's area; the class lookup maps class values to land uses.";
+  if (key === "SQ_LOADING") return "Initial buildup: " + (us ? "lb/ac" : "kg/ha") + " (project units), divided among the cell's covered land uses.";
+  if (key === "SQ_CURB") return "Curb length: " + (us ? "ft" : "m") + " (project length units).";
+  if (key === "SQ_INITIAL") return "Initial concentration in the species' units (water age in hours, temperature in °C) in water standing on the cell at the start. This sets an initial value, not a sustained load.";
   const t = aquiferTargets.find((x) => x.key === key);
   if (!t) return "";
   const len = session.unitSystem === "SI" ? "m" : "ft",
@@ -389,4 +396,465 @@ export function restoreAquifer(session, before) {
   const g = session.solver.surface2d.groundwater;
   for (let i = g.rows.length - 1; i >= before.rows; i--) g.removeRow(i);
   for (const [cell, tag] of before.tags) session.setCell("cell.tag", cell, tag);
+}
+
+// ---- Surface-quality rows (R3b) --------------------------------------------------------------------
+/** The desktop's surface-quality targets (groundwaterassigndialog.cpp, Phase 3b): key, label, the table, its section, the TAG stem. */
+export const surfaceTargets = [
+  { key: "SQ_COVERAGE", label: "Land-use coverage [2D_COVERAGES]", table: "coverage", section: "[2D_COVERAGES]", stem: "COVERAGE" },
+  { key: "SQ_LOADING", label: "Initial buildup [2D_LOADINGS]", table: "loading", section: "[2D_LOADINGS]", stem: "LOADING" },
+  { key: "SQ_CURB", label: "Curb length [2D_CURB_LENGTH]", table: "curb", section: "[2D_CURB_LENGTH]", stem: "CURB" },
+  { key: "SQ_INITIAL", label: "Surface initial concentration [2D_INITIAL_QUALITY]", table: "initQuality", section: "[2D_INITIAL_QUALITY]", stem: "SURFACE_IQ" },
+];
+
+/** Why surface quality cannot be edited, or null (the desktop's processLockReason; the workbench's Simulation options row). */
+export function qualityLock(session) {
+  return /^YES$/i.test(String(session.solver.options.get("IGNORE_QUALITY") ?? "").trim()) ? "Water quality is off. Set IGNORE_QUALITY to NO under Simulation options to edit it." : null;
+}
+
+/**
+ * A number as Qt writes it with 'g': `precision` significant digits (15: the desktop's displayNumber; 6:
+ * QString::arg), or (null) the shortest round trip, choosing whichever of the fixed and exponent forms is
+ * shorter (QString::number(v, 'g', QLocale::FloatingPointShortest); qlocale_tools.cpp resolveFormat).
+ */
+export function gText(v, precision = null) {
+  if (Number.isNaN(v)) return "nan";
+  if (!Number.isFinite(v)) return v > 0 ? "inf" : "-inf";
+  if (v === 0) return Object.is(v, -0) ? "-0" : "0";
+  const [m, ex] = (precision === null ? v.toExponential() : v.toExponential(precision - 1)).split("e");
+  const e = Number(ex),
+    decpt = e + 1,
+    digits = m.replace("-", "").replace(".", "").replace(/0+$/, "") || "0",
+    n = digits.length;
+  // Shortest: the exponent form adds a separator, a sign and two digits; the decimal form pads zeros.
+  const bias = 4 + (n <= decpt && n > 1 ? 1 : n === 1 && decpt <= 0 ? -1 : 0);
+  const fixed = precision === null ? (decpt <= 0 ? 1 - decpt <= bias : decpt <= n || decpt <= n + bias) : e >= -4 && e < precision;
+  const s = fixed
+    ? decpt <= 0
+      ? "0." + "0".repeat(-decpt) + digits
+      : decpt >= digits.length
+        ? digits + "0".repeat(decpt - digits.length)
+        : digits.slice(0, decpt) + "." + digits.slice(decpt)
+    : digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "") + "e" + (e < 0 ? "-" : "+") + String(Math.abs(e)).padStart(2, "0");
+  return (v < 0 ? "-" : "") + s;
+}
+const same = (a, b) => String(a).toUpperCase() === String(b).toUpperCase();
+/** A map with its keys in QMap order (UTF-16 code units). */
+const sorted = (map) => new Map([...map].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+const samePercents = (a, b) => !!a && !!b && a.size === b.size && [...a].every(([k, v]) => b.has(k) && b.get(k) === v);
+/** "Urban 60 %, Grass 40 %" (the desktop's coverageText), or "(none)". */
+const coverageText = (percents) => (percents.size ? [...sorted(percents)].map(([k, v]) => k + " " + gText(v) + " %").join(", ") : "(none)");
+/** A polygon's area (open ring), as MeshKit cellSignedArea's magnitude. */
+const polygonArea = (ring) => Math.abs(ring.reduce((s, p, i) => s + p[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * p[1], 0) / 2);
+const validTagName = (tag) => tag.length <= 60 && /^[^\s";[\]]+$/.test(tag);
+
+/**
+ * "1=Urban, 2=Grass" → class → land use as the model spells it (the desktop's parseClassLookup: land uses
+ * matched without case); blank text is an empty lookup (class values are land-use names). Returns {lookup} or {error}.
+ */
+export function parseClassLookup(text, landUses) {
+  const lookup = new Map();
+  for (const pair of String(text ?? "").split(",").filter((p) => p.length)) {
+    const eq = pair.indexOf("="),
+      key = pair.slice(0, Math.max(eq, 0)).trim(),
+      use = pair.slice(eq + 1).trim();
+    let canonical = "";
+    for (const known of landUses) if (same(known, use)) canonical = known;
+    if (eq <= 0 || !key || !canonical) return { error: 'Class lookup entry "' + pair.trim() + '" must read class=land use, with a land use from [LANDUSES].' };
+    lookup.set(key, canonical);
+  }
+  return { lookup };
+}
+/**
+ * Class area fractions (0..1 of the cell) → land-use percents (the desktop's sharesToPercents): through the
+ * lookup, or (an empty lookup) each class read as a land-use name; `lost` is the fraction in classes that
+ * name no land use.
+ */
+export function sharesToPercents(fractions, lookup, landUses) {
+  const percents = new Map();
+  let lost = 0;
+  for (const [key, f] of sorted(fractions)) {
+    let use = "";
+    if (lookup.size) use = lookup.get(key) ?? "";
+    else for (const known of landUses) if (same(known, key)) use = known;
+    if (!use) {
+      lost += f;
+      continue;
+    }
+    percents.set(use, (percents.get(use) ?? 0) + 100 * f);
+  }
+  return { percents: sorted(percents), lost };
+}
+
+/** Each tag's sections whose TAG rows use it (the desktop's tagReferences, and the dialog's [2D_INFILTRATION_DEFAULTS]). */
+export function tagReferences(session) {
+  const refs = new Map();
+  const add = (tag, section) => {
+    if (!tag) return;
+    const list = refs.get(tag) ?? [];
+    if (!list.includes(section)) list.push(section);
+    refs.set(tag, list);
+  };
+  const sf = session.solver.surface2d;
+  try {
+    for (const r of sf.groundwater.rows) if (r.scope === 1) add(r.tag, "[2D_AQUIFER]");
+  } catch {
+    // no aquifer rows to name
+  }
+  for (const [table, section] of [
+    ["coverage", "[2D_COVERAGES]"],
+    ["loading", "[2D_LOADINGS]"],
+    ["curb", "[2D_CURB_LENGTH]"],
+    ["initQuality", "[2D_INITIAL_QUALITY]"],
+    ["gwParams", "[GW_TRANSPORT_PARAMS]"],
+    ["gwSorption", "[GW_SORPTION]"],
+    ["gwInitialQuality", "[GW_INITIAL_QUALITY]"],
+  ])
+    for (const r of readScopedRows(session, table)) if (r.scope === "TAG") add(r.target, section);
+  for (const r of readGwSources(session)) if (r.scope === "TAG") add(r.target, "[GW_SOURCES]");
+  for (const [tag] of sf.infiltration.defaults.entries()) if (tag !== "*") add(tag, "[2D_INFILTRATION_DEFAULTS]");
+  return refs;
+}
+
+/** The table's rows as the row service reads them: scope, tag, cell (0-based), species, value or land-use percents. */
+const fromTable = (t) => (r) => ({
+  scope: r.scope,
+  tag: r.scope === "TAG" ? String(r.target) : "",
+  cell: r.scope === "CELL" ? Number(r.target) - 1 : -1,
+  name: t.table === "loading" || t.table === "initQuality" ? String(r.values.species) : "",
+  value: t.table === "coverage" ? null : Number(t.table === "curb" ? r.values.length : r.values.value),
+  percents:
+    t.table === "coverage"
+      ? sorted(
+          new Map(
+            Object.entries(r.values)
+              .filter(([, v]) => v !== "" && v !== null && v !== undefined)
+              .map(([k, v]) => [k, Number(v)]),
+          ),
+        )
+      : null,
+});
+const toTable = (t) => (r) => ({
+  scope: r.scope,
+  target: r.scope === "TAG" ? r.tag : r.scope === "CELL" ? String(r.cell + 1) : "",
+  values: t.table === "coverage" ? Object.fromEntries(r.percents) : t.table === "curb" ? { length: r.value } : { species: r.name, value: r.value },
+});
+const named = (t) => t.table === "loading" || t.table === "initQuality";
+/** A row of the assigned species (any scope; every row when the section has none), species matched without case. */
+const sameKey = (t, row, name) => !named(t) || same(row.name, name);
+/** The row a cell resolves to: its CELL row, else its tag's, else all cells' (the desktop's effectiveRow). */
+function effectiveRow(rows, t, name, cell, tag) {
+  let global = null,
+    tagged = null;
+  for (const row of rows) {
+    if (!sameKey(t, row, name)) continue;
+    if (row.scope === "CELL" && row.cell === cell) return row;
+    if (row.scope === "TAG" && tag && row.tag === tag && !tagged) tagged = row;
+    if (row.scope === "GLOBAL" && !global) global = row;
+  }
+  return tagged ?? global;
+}
+const rowText = (t, row) => (!row ? "(none)" : t.table === "coverage" ? coverageText(row.percents) : gText(row.value));
+const rowsKey = (rows) => JSON.stringify(rows.map((r) => [r.scope, r.tag, r.cell, r.name, r.value, r.percents ? [...r.percents] : null]));
+
+/**
+ * The desktop's previewRowAssignment (spatialassignment.cpp): per-cell values (or land-use percents) → the
+ * section's next rows, CELL rows upserted per cell (cells already resolving to the value left alone) or
+ * one TAG row (removing the CELL rows that would hide it, tagging the cells). `r` = {t, rows, tags, names,
+ * landUses, cells, values, percents, skipNoData, name, strategy, tag, allowRetag, tagUsage}.
+ */
+function previewRows(r) {
+  const { t } = r,
+    coverage = t.table === "coverage",
+    notes = [];
+  if (!r.cells.length || (coverage ? r.percents.length : r.values.length) !== r.cells.length) return { error: "Select cells and provide one value per cell." };
+  let name = "";
+  if (named(t)) {
+    for (const known of r.names) if (same(known, r.name)) name = known;
+    if (!name) return { error: "Choose a species from the model." };
+  }
+  const items = [],
+    skipped = [],
+    seen = new Set();
+  for (let i = 0; i < r.cells.length; i++) {
+    const cell = r.cells[i];
+    if (!(cell >= 0 && cell < r.tags.length) || seen.has(cell)) return { error: "A target cell is out of range or repeated." };
+    seen.add(cell);
+    const item = { cell, value: coverage ? NaN : r.values[i], percents: new Map() };
+    let noData = coverage ? !r.percents[i].size : Number.isNaN(item.value);
+    if (coverage) {
+      let sum = 0;
+      for (const [key, v] of sorted(r.percents[i])) {
+        let use = "";
+        for (const known of r.landUses) if (same(known, key)) use = known;
+        if (!use) return { error: '"' + key + '" is not a land use of the model.' };
+        if (!Number.isFinite(v) || v < 0 || v > 100) return { error: "Cell " + (cell + 1) + ": a coverage percent must be 0 to 100." };
+        if (v > 0) {
+          item.percents.set(use, (item.percents.get(use) ?? 0) + v);
+          sum += v;
+        }
+      }
+      if (sum > 100 + 1e-9) return { error: "Cell " + (cell + 1) + ": the coverage percents add to " + gText(sum, 6) + ", more than 100." };
+      item.percents = sorted(item.percents);
+      noData = !item.percents.size;
+    }
+    if (noData) {
+      if (!r.skipNoData) return { error: "Cell " + (cell + 1) + " has no source value. Choose to preserve cells without coverage, or fix the source." };
+      skipped.push(cell);
+      continue;
+    }
+    if (!coverage && (!Number.isFinite(item.value) || item.value < 0)) return { error: "Cell " + (cell + 1) + " has a nonfinite or negative value." };
+    items.push(item);
+  }
+  if (!items.length) return { error: "No target cells have usable source values." };
+  // The write strategy.
+  const sameValue = (a, b) => (coverage ? samePercents(a.percents, b.percents) : a.value === b.value);
+  const uniform = items.every((it) => sameValue(it, items[0])),
+    scope = new Set(items.map((it) => it.cell)),
+    members = new Map();
+  for (const g of r.tags) members.set(g, (members.get(g) ?? 0) + 1);
+  const first = r.tags[items[0].cell],
+    shared = items.every((it) => r.tags[it.cell] === first);
+  let tag = String(r.tag ?? "").trim();
+  if (!tag) {
+    if (shared && first && members.get(first) === items.length) tag = first; // the scope is exactly one existing tag
+    else for (let n = 1; !tag || members.has(tag); n++) tag = t.stem + "_" + n;
+  }
+  let inside = 0;
+  const leaving = new Map();
+  for (const it of items) {
+    const old = r.tags[it.cell];
+    if (old === tag) inside++;
+    else if (old) leaving.set(old, (leaving.get(old) ?? 0) + 1);
+  }
+  const outside = (members.get(tag) ?? 0) - inside;
+  let why = "";
+  if (!uniform) why = "the assigned values differ between cells";
+  else if (!validTagName(tag)) why = '"' + tag + "\" is not a usable tag (no spaces, quotes, ';' or brackets; at most 60 characters)";
+  else if (outside > 0) why = "tag " + tag + " is also carried by " + outside + " cell(s) outside the assignment, which the TAG row would change too";
+  const leavingText = [...sorted(leaving)].map(([k, n]) => {
+    const used = r.tagUsage.get(k) ?? [];
+    return n + " cell(s) leave tag " + k + (used.length ? " and stop inheriting its " + used.join(", ") + " rows" : " (no TAG rows use it)");
+  });
+  if (!why && leaving.size && !r.allowRetag) why = "cells would be moved out of another tag (" + leavingText.join("; ") + ")";
+  let useTag = false;
+  if (r.strategy === "TAG") {
+    if (why) return { error: "One TAG row cannot be written: " + why + "." };
+    useTag = true;
+  } else if (r.strategy === "AUTO") {
+    useTag = !why && items.length >= 2;
+    notes.push(useTag ? "Automatic: one TAG row (" + tag + "), because every cell gets the same value." : "Automatic: one CELL row per cell, because " + (items.length < 2 ? "only one cell is assigned" : why) + ".");
+  }
+  const withValue = (row, it) => (coverage ? { ...row, value: null, percents: it.percents } : { ...row, value: it.value, percents: null });
+  const rows = [...r.rows],
+    byCell = [...items].sort((a, b) => a.cell - b.cell),
+    out = { cells: [], oldValues: [], newValues: [], unchanged: [], skipped, retag: [], removedCellRows: 0, tagRow: false, tag: "", notes };
+  if (useTag) {
+    const row = withValue({ scope: "TAG", tag, cell: -1, name }, byCell[0]);
+    const at = rows.findIndex((x) => x.scope === "TAG" && x.tag === tag && sameKey(t, x, name));
+    if (at >= 0) rows[at] = row;
+    else rows.push(row);
+    for (let i = rows.length - 1; i >= 0; i--)
+      if (rows[i].scope === "CELL" && scope.has(rows[i].cell) && sameKey(t, rows[i], name)) {
+        rows.splice(i, 1);
+        out.removedCellRows++;
+      }
+    for (const it of byCell) {
+      out.cells.push(it.cell);
+      out.oldValues.push(rowText(t, effectiveRow(r.rows, t, name, it.cell, r.tags[it.cell])));
+      out.newValues.push(rowText(t, row));
+      if (r.tags[it.cell] !== tag) out.retag.push([it.cell, r.tags[it.cell], tag]);
+    }
+    out.tagRow = true;
+    out.tag = tag;
+    if (out.retag.length) notes.push(out.retag.length + " cell(s) are tagged " + tag + ".");
+    if (leavingText.length) notes.push("Retagged: " + leavingText.join("; ") + ".");
+    if (out.removedCellRows) notes.push(out.removedCellRows + " CELL row(s) of these cells are replaced by the TAG row.");
+  } else {
+    const cellRow = new Map();
+    for (let i = 0; i < rows.length; i++)
+      if (rows[i].scope === "CELL" && sameKey(t, rows[i], name)) {
+        if (cellRow.has(rows[i].cell)) return { error: "Cell " + (rows[i].cell + 1) + " has duplicate " + t.section + " rows; resolve them first." };
+        cellRow.set(rows[i].cell, i);
+      }
+    for (const it of byCell) {
+      const old = effectiveRow(r.rows, t, name, it.cell, r.tags[it.cell]);
+      if (old && (coverage ? samePercents(old.percents, it.percents) : old.value === it.value)) {
+        out.unchanged.push(it.cell);
+        continue;
+      }
+      const row = withValue({ scope: "CELL", tag: "", cell: it.cell, name }, it);
+      if (cellRow.has(it.cell)) rows[cellRow.get(it.cell)] = row;
+      else rows.push(row);
+      out.cells.push(it.cell);
+      out.oldValues.push(rowText(t, old));
+      out.newValues.push(rowText(t, row));
+    }
+  }
+  out.rows = rows;
+  out.changed = out.retag.length > 0 || rowsKey(rows) !== rowsKey(r.rows);
+  return out;
+}
+
+/** Land-use percents per cell from a feature layer's class field or a raster's classes, with the desktop's share note; or {error}. */
+async function coveragePercents(session, cells, rings, areas, o, lookup, landUses) {
+  const percents = [];
+  let mapped = 0,
+    unmapped = 0,
+    total = 0;
+  const fold = (fractions, cellArea, covered) => {
+    const { percents: p, lost } = sharesToPercents(fractions, lookup, landUses);
+    unmapped += lost * cellArea;
+    mapped += covered - lost * cellArea;
+    percents.push(p);
+  };
+  const share = (what) => "Land-use shares: " + gText((100 * mapped) / total, 15) + " % of the selected area maps to land uses, " + gText((100 * unmapped) / total, 15) + " % lies in classes without a land use, " + gText((100 * (total - mapped - unmapped)) / total, 15) + " % has no " + what + ".";
+  if (o.route === "vector") {
+    const layer = o.vector;
+    if (!layer) return { error: "Choose a source file." };
+    if (!layer.fields.some((f) => f.name === o.field)) return { error: 'Field "' + (o.field ?? "") + '" is not in the source layer.' };
+    const r = vectorCellShares(layer.features, o.field, rings);
+    if (r.overlap) return { error: "Cell " + (cells[r.overlap.index] + 1) + " is covered by overlapping source polygons (" + gText(r.overlap.percent, 6) + " % of its area). Resolve the overlap before assigning shares." };
+    for (const a of areas) total += a;
+    r.shares.forEach((fractions, k) => {
+      if (!fractions) return void percents.push(new Map());
+      let covered = 0;
+      for (const f of fractions.values()) covered += f;
+      fold(fractions, areas[k], covered * areas[k]);
+    });
+    return { percents, note: total > 0 ? share("polygon") : null };
+  }
+  if (!o.raster) return { error: "Choose a source file." };
+  let raster;
+  try {
+    raster = await rasterOf(o.raster);
+  } catch (e) {
+    return { error: e.message || String(e) };
+  }
+  const band = Number(o.band);
+  if (!(Number.isInteger(band) && band >= 1 && band <= raster.bands.length)) return { error: "The raster has no band " + o.band + "." };
+  if (!(await sameProjectedCrs(o.place, raster.epsg))) return { error: "Area integration requires the raster and mesh to share an equivalent projected CRS. Prepare the raster in the mesh CRS; geographic and different projections are unsupported." };
+  const z = zonalCellAreas(raster, band - 1, rings, { categorical: true, cellIds: cells });
+  if (z.error) return z;
+  for (let i = 0; i < cells.length; i++) {
+    total += z.cellAreas[i];
+    const fractions = new Map([...z.classAreas[i]].map(([k, a]) => [String(k), a / z.cellAreas[i]]));
+    fold(fractions, z.cellAreas[i], z.validAreas[i]);
+  }
+  return { percents, note: total > 0 ? share("raster value") : null };
+}
+
+/**
+ * A surface-quality assignment's plan, as the desktop's Phase 3b preview: `o` = {target (SQ_*), scope,
+ * route, value, landUse (manual coverage), lookup (class → land use), species, vector, field, raster,
+ * band, place, sampling, scale, offset, skipNoData, strategy ("AUTO" | "CELL" | "TAG"), tag, allowRetag}.
+ * Returns {kind: "rows", section, cells, rows (preview, the first 500: cell, before, after as text),
+ * unchanged, skipped, tagRow, tag, retag ([cell, before, after]), notes, after (the table's next rows),
+ * changed} or {error}.
+ */
+export async function rowAssignPlan(session, o) {
+  const t = surfaceTargets.find((x) => x.key === o.target);
+  if (!t) return { error: "Unknown surface-quality target." };
+  const lock = qualityLock(session);
+  if (lock) return { error: lock };
+  const rows = readScopedRows(session, t.table).map(fromTable(t)),
+    tags = session.cells.tag.map((g) => String(g ?? "")),
+    landUses = session.landuseIds();
+  const scope = resolveScope(session, o.scope);
+  if (scope.error) return scope;
+  const cells = scope.cells,
+    rings = cells.map((i) => cellRing(session, i)),
+    areas = rings.map(polygonArea),
+    notes = [];
+  let values = [],
+    percents = [];
+  if (t.table === "coverage") {
+    if (o.route === "manual") {
+      const use = String(o.landUse ?? "");
+      if (!use) return { error: "The model has no land uses; add them under [LANDUSES]." };
+      const v = Number(o.value);
+      if (o.value === "" || o.value === null || o.value === undefined || !Number.isFinite(v)) return { error: "Enter a finite value." };
+      percents = cells.map(() => new Map([[use, v]]));
+    } else {
+      const parsed = parseClassLookup(o.lookup, landUses);
+      if (parsed.error) return parsed;
+      if (o.route === "raster" && !parsed.lookup.size) return { error: "Raster classes are numbers: enter a class lookup such as 1=Urban, 2=Grass." };
+      if (o.route === "vector" && !String(o.field ?? "").trim()) return { error: "Choose the field that holds each polygon's land-use class." };
+      if (o.route !== "vector" && o.route !== "raster") return { error: "Choose an input method." };
+      const shares = await coveragePercents(session, cells, rings, areas, o, parsed.lookup, landUses);
+      if (shares.error) return shares;
+      percents = shares.percents;
+      if (shares.note) notes.push(shares.note);
+    }
+  } else {
+    const source = await sourceValues(session, cells, o);
+    if (source.error) return source;
+    values = source.values;
+  }
+  const strategy = ["AUTO", "CELL", "TAG"].includes(o.strategy) ? o.strategy : "AUTO";
+  const plan = previewRows({
+    t,
+    rows,
+    tags,
+    landUses,
+    names: named(t) ? surfaceSpecies(session, t.table === "initQuality").map(([v]) => v) : [],
+    cells,
+    values,
+    percents,
+    skipNoData: !!o.skipNoData,
+    name: o.species,
+    strategy,
+    tag: o.tag,
+    allowRetag: !!o.allowRetag,
+    tagUsage: strategy === "CELL" ? new Map() : tagReferences(session),
+  });
+  if (plan.error) return plan;
+  notes.push(...plan.notes);
+  if (t.table === "loading") {
+    // The buildup's mass over the cells it reaches (value × cell area, per acre or hectare).
+    const us = session.unitSystem !== "SI",
+      counted = new Set([...plan.cells, ...plan.unchanged]);
+    let mass = 0;
+    cells.forEach((c, i) => {
+      if (Number.isFinite(values[i]) && counted.has(c)) mass += (values[i] * areas[i]) / (us ? 43560 : 10000);
+    });
+    notes.push("Integrated initial buildup over the assigned cells: " + gText(mass, 15) + " " + (us ? "lb" : "kg") + ".");
+  }
+  return {
+    kind: "rows",
+    section: t.section,
+    cells: plan.cells,
+    rows: plan.cells.slice(0, PREVIEW_ROWS).map((c, k) => ({ cell: c + 1, before: plan.oldValues[k], after: plan.newValues[k] })),
+    unchanged: plan.unchanged,
+    skipped: plan.skipped,
+    tagRow: plan.tagRow,
+    tag: plan.tag,
+    retag: plan.retag,
+    notes,
+    after: plan.rows.map(toTable(t)),
+    changed: plan.changed,
+  };
+}
+
+/** Write the plan: the tags first, then the section's rows (one edit); a refused write puts the rows and tags back. */
+export async function assignRows(session, o) {
+  const plan = await rowAssignPlan(session, o);
+  if (plan.error) throw new Error(plan.error);
+  if (!plan.changed) throw new Error("Nothing changes: every cell already has this value.");
+  const t = surfaceTargets.find((x) => x.key === o.target),
+    before = { table: t.table, rows: readScopedRows(session, t.table), tags: plan.retag.map(([cell, from]) => [cell, from]) };
+  try {
+    for (const [cell, , to] of plan.retag) session.setCell("cell.tag", cell, to);
+    setScopedRows(session, t.table, plan.after, { anyTag: true });
+  } catch (e) {
+    restoreRows(session, before);
+    throw new Error((e.message || String(e)) + " The previous rows and tags were restored.");
+  }
+  return { before, changed: plan.cells.length };
+}
+
+/** Put the section's rows and the tags back (the `before` of assignRows). */
+export function restoreRows(session, before) {
+  for (const [cell, tag] of before.tags) session.setCell("cell.tag", cell, tag);
+  setScopedRows(session, before.table, before.rows, { anyTag: true });
 }

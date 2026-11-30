@@ -279,7 +279,7 @@ export class Editor {
     if (kind === "controls") return this.showRules();
     if (kind === "events") return this.showEvents();
     if (kind === "userflags") return this.showUserFlags();
-    if (kind === "quality2d") return this.showScoped(kind, ["coverage", "loading", "curb", "initQuality", "bedQuality"], current);
+    if (kind === "quality2d") return this.showScoped(kind, ["coverage", "loading", "curb", "initQuality", "bedQuality"], current, { after: async () => this.spatialAssignCard(null, "quality2d") });
     if (kind === "infil2d") return this.showScoped(kind, ["infilDefaults"], current);
     if (kind === "snow2d") return this.showScoped(kind, ["snow"], current, { groups: true });
     if (kind === "transport") return this.showScoped(kind, ["ardDispersion", "ardBoundaries", "ardSources"], current, { groups: true });
@@ -819,14 +819,20 @@ export class Editor {
       }),
     );
   }
-  /** R3a: the desktop's "Assign spatial values" (Model › Assign Groundwater…), opened on Ks; from a cell card with that cell as a scope. */
-  spatialAssignCard(invoking = null) {
+  /**
+   * R3a/R3b: the desktop's "Assign spatial values" (Model › Assign Groundwater…), opened on Ks (the 2D
+   * groundwater page, a cell card: that cell as a scope) or on land-use coverage (the 2D surface quality page).
+   */
+  spatialAssignCard(invoking = null, from = invoking === null ? "gw2d" : "cell") {
     const open = node("button", { type: "button", className: "tb ghost", textContent: "Assign spatial values…" });
-    open.onclick = () => this.openSpatialAssign(invoking);
-    const text = "Aquifer properties ([2D_AQUIFER]) of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as cell rows or one TAG row.";
+    open.onclick = () => this.openSpatialAssign(invoking, from);
+    const text =
+      from === "quality2d"
+        ? "Land-use coverage, initial buildup, curb length or initial concentration of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer or a raster: written as CELL rows or one TAG row."
+        : "Aquifer properties ([2D_AQUIFER]) or surface-quality rows of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as cell rows or one TAG row.";
     return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "Assign spatial values" }), node("p", { className: "hint", textContent: text }), open);
   }
-  async openSpatialAssign(invoking = null) {
+  async openSpatialAssign(invoking = null, from = invoking === null ? "gw2d" : "cell") {
     const rasters = this.rasters?.() || [],
       vectors = this.vectors?.() || [],
       cells = this.selectedCells();
@@ -851,15 +857,16 @@ export class Editor {
       "Assign spatial values",
       spatialAssignView({
         info,
-        target: "KS",
+        target: from === "quality2d" ? "SQ_COVERAGE" : "KS",
         selected: cells.length,
         invoking,
         rasters: rasters.map((r) => [r.id, r.name, r.bands]),
         vectors: vectors.map((v) => [v.id, v.name, v.fields]),
-        onPreview: (o) => this.call("aquiferAssignPlan", options(o)),
+        onPreview: (o) => this.call(o.target.startsWith("SQ_") ? "rowAssignPlan" : "aquiferAssignPlan", options(o)),
         onApply: async (o) => {
-          const r = await this.call("assignAquifer", options(o));
-          this.edits.push({ op: "aquiferassign", kind: invoking === null ? "gw2d" : "cell", key: invoking === null ? null : String(invoking), before: r.before });
+          const rows = o.target.startsWith("SQ_"),
+            r = await this.call(rows ? "assignRows" : "assignAquifer", options(o));
+          this.edits.push({ op: rows ? "rowassign" : "aquiferassign", kind: from, key: invoking === null ? null : String(invoking), before: r.before });
           this.closeDialog();
           this.note();
           this.show();
@@ -1447,6 +1454,7 @@ export class Editor {
       else if (edit.op === "useseries") await this.call("restore", edit.before.token); // A3: the deck as it was
       else if (edit.op === "meshassign") await this.call("restoreMeshData", edit.before); // R2: every field put back
       else if (edit.op === "aquiferassign") await this.call("restoreAquifer", edit.before); // R3a: the appended rows and the tags
+      else if (edit.op === "rowassign") await this.call("restoreRows", edit.before); // R3b: the section's rows and the tags
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);

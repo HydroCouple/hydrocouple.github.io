@@ -34,8 +34,11 @@ test("2D coverage, buildup and curb length: scopes, checks, written, reopened, u
   refuse("coverage", [{ scope: "CELL", target: "99", values: { URBAN: 10 } }], /a cell is a number from 1 to 2/);
   refuse("coverage", [{ scope: "GLOBAL", target: "", values: {} }], /cover at least one land use/);
   refuse("coverage", [{ scope: "GLOBAL", target: "", values: { URBAN: 10 } }, { scope: "GLOBAL", target: "", values: { PARK: 10 } }], /repeats an earlier row/);
-  refuse("loading", [{ scope: "GLOBAL", target: "", values: { species: "NOPE", value: 1 } }], /choose a pollutant/);
-  refuse("curb", [{ scope: "GLOBAL", target: "", values: { length: 0 } }], /curb length must be above 0/);
+  refuse("loading", [{ scope: "GLOBAL", target: "", values: { species: "NOPE", value: 1 } }], /choose a species \(TSS\)/);
+  refuse("curb", [{ scope: "GLOBAL", target: "", values: { length: -1 } }], /the curb length cannot be negative/);
+  refuse("curb", [{ scope: "GLOBAL", target: "", values: { length: "" } }], /enter the curb length/);
+  assert.deepEqual(s.setScopedRows("curb", [{ scope: "GLOBAL", target: "", values: { length: 0 } }]), [], "0 is a curb length (the engine refuses only < 0)");
+  s.setScopedRows("curb", []);
   const before = s.setScopedRows("coverage", [{ scope: "GLOBAL", target: "", values: { URBAN: 60, PARK: 40 } }, { scope: "TAG", target: "ROAD", values: { URBAN: 100, PARK: "" } }]);
   assert.deepEqual(before, []);
   s.setScopedRows("loading", [{ scope: "CELL", target: "2", values: { species: "tss", value: 5 } }]);

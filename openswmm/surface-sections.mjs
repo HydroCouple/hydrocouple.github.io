@@ -27,24 +27,42 @@ export function species(session) {
   if (yes(o.get("HEAT_TRANSPORT"))) list.push(["__TEMPERATURE__", "Temperature"]);
   return list;
 }
+/**
+ * The surface species, as the desktop's (mesh2dsectionrowmodel.cpp surfaceSpecies): the pollutants, the
+ * reaction species that are not wall species, then (`reserved`) water age and temperature when on.
+ */
+export function surfaceSpecies(session, reserved) {
+  const o = session.solver.options,
+    list = session.pollutantIds().map((p) => [p, p]);
+  let bulk = [];
+  try {
+    bulk = [...session.solver.reactions.species].filter((sp) => !sp.isWall).map((sp) => sp.name);
+  } catch {
+    bulk = [];
+  }
+  for (const sp of bulk) if (sp && !list.some(([v]) => v === sp)) list.push([sp, sp]);
+  if (reserved && yes(o.get("WATER_AGE"))) list.push(["__WATER_AGE__", "Water age"]);
+  if (reserved && yes(o.get("HEAT_TRANSPORT"))) list.push(["__TEMPERATURE__", "Temperature"]);
+  return list;
+}
 /** A quality section ([2D_INITIAL_QUALITY], [2D_INITIAL_BED_QUALITY]) on `sf` through its getter and setters. */
-const qualitySection = (title, rows, set, remove, note) => ({
+const qualitySection = (title, rows, set, remove, note, list = species) => ({
   title,
   columns: (session) => [
-    { key: "species", label: "Species", type: "choice", choices: species(session).map(([v]) => v), labels: Object.fromEntries(species(session)) },
+    { key: "species", label: "Species", type: "choice", choices: list(session).map(([v]) => v), labels: Object.fromEntries(list(session)) },
     { key: "value", label: "Concentration", type: "number" },
   ],
   read: (sf) => sf[rows].map((r) => ({ scope: CellScope[r.scope], target: target(r), values: { species: r.species, value: r.conc } })),
   check: (session, row, label) => {
-    const known = species(session).find(([v]) => same(v, row.values.species));
-    if (!known) return label + ": choose a species (" + species(session).map(([, l]) => l).join(", ") + ").";
+    const known = list(session).find(([v]) => same(v, row.values.species));
+    if (!known) return label + ": choose a species (" + list(session).map(([, l]) => l).join(", ") + ").";
     const v = Number(row.values.value);
     if (row.values.value === "" || !Number.isFinite(v)) return label + ": enter the concentration.";
     if (v < 0) return label + ": the concentration cannot be negative."; // the engine refuses it for every species
     return null;
   },
   key: (row) => String(row.values.species).toUpperCase(),
-  canon: (session, row) => ({ ...row, values: { ...row.values, species: species(session).find(([v]) => same(v, row.values.species))[0] } }),
+  canon: (session, row) => ({ ...row, values: { ...row.values, species: list(session).find(([v]) => same(v, row.values.species))[0] } }),
   clear: (sf) => {
     for (let i = sf[rows].length - 1; i >= 0; i--) sf[remove](i);
   },
@@ -105,17 +123,18 @@ const sections = {
   loading: {
     title: "2D initial buildup",
     columns: (session) => [
-      { key: "species", label: "Species", type: "choice", choices: session.pollutantIds() },
+      { key: "species", label: "Species", type: "choice", choices: surfaceSpecies(session, false).map(([v]) => v) },
       { key: "value", label: "Initial buildup (" + (session.unitSystem === "SI" ? "mass/hectare" : "mass/acre") + ")", type: "number" },
     ],
     read: (sf) => sf.quality.loadings.map((l) => ({ scope: CellScope[l.scope], target: target(l), values: { species: l.species, value: l.value } })),
     check: (session, row, label) => {
-      if (!session.pollutantIds().some((p) => same(p, row.values.species))) return label + ": choose a pollutant.";
+      const list = surfaceSpecies(session, false);
+      if (!list.some(([v]) => same(v, row.values.species))) return label + ": choose a species (" + (list.map(([, l]) => l).join(", ") || "none: add a pollutant") + ").";
       if (!(Number(row.values.value) >= 0)) return label + ": the buildup cannot be negative.";
       return null;
     },
     key: (row) => String(row.values.species).toUpperCase(),
-    canon: (session, row) => ({ ...row, values: { ...row.values, species: session.pollutantIds().find((p) => same(p, row.values.species)) } }),
+    canon: (session, row) => ({ ...row, values: { ...row.values, species: surfaceSpecies(session, false).find(([v]) => same(v, row.values.species))[0] } }),
     clear: (sf) => {
       for (let i = sf.quality.loadings.length - 1; i >= 0; i--) sf.quality.removeLoading(i);
     },
@@ -126,7 +145,11 @@ const sections = {
     title: "2D curb length",
     columns: (session) => [{ key: "length", label: "Curb length (" + (session.unitSystem === "SI" ? "m" : "ft") + ")", type: "number" }],
     read: (sf) => sf.quality.curbLengths.map((c) => ({ scope: CellScope[c.scope], target: target(c), values: { length: c.length } })),
-    check: (session, row, label) => (Number(row.values.length) > 0 ? null : label + ": the curb length must be above 0."),
+    check: (session, row, label) => {
+      const v = row.values.length;
+      if (v === "" || v === null || v === undefined || !Number.isFinite(Number(v))) return label + ": enter the curb length.";
+      return Number(v) < 0 ? label + ": the curb length cannot be negative." : null; // the engine refuses only < 0
+    },
     clear: (sf) => {
       for (let i = sf.quality.curbLengths.length - 1; i >= 0; i--) sf.quality.removeCurbLength(i);
     },
@@ -134,7 +157,7 @@ const sections = {
     note: "Curb length on the cells, for land uses whose buildup is per curb length.",
   },
 };
-sections.initQuality = qualitySection("2D initial quality", "initialQuality", "setInitialQuality", "removeInitialQuality", "Concentration of the water standing on the cells at the start, in each species' units (temperature in °C, water age in hours).");
+sections.initQuality = qualitySection("2D initial quality", "initialQuality", "setInitialQuality", "removeInitialQuality", "Concentration of the water standing on the cells at the start, in each species' units (temperature in °C, water age in hours).", (session) => surfaceSpecies(session, true));
 sections.bedQuality = qualitySection("2D initial bed quality", "initialBedQuality", "setInitialBedQuality", "removeInitialBedQuality", "Concentration of the bed's pore water at the start, in each species' units.");
 sections.infilDefaults = {
   title: "2D infiltration defaults",
@@ -469,8 +492,12 @@ export function readScopedRows(session, name) {
   return sections[name].read(session.solver.surface2d, session);
 }
 
-/** Replace a section's rows, all checked first; returns the rows there were (undo). */
-export function setScopedRows(session, name, rows) {
+/**
+ * Replace a section's rows, all checked first; returns the rows there were (undo). `anyTag` (Assign spatial
+ * values, R3b) asks a TAG row for a nonblank tag only, as the desktop's row model: a retag may leave a tag
+ * that no cell carries, and its rows stay.
+ */
+export function setScopedRows(session, name, rows, { anyTag = false } = {}) {
   const sec = sections[name];
   if (!sec) throw new Error("No 2D section " + name + ".");
   const before = readScopedRows(session, name),
@@ -483,7 +510,8 @@ export function setScopedRows(session, name, rows) {
     const scope = sec.scopes === null ? "NONE" : row.scope,
       t = String(row.target ?? "").trim();
     if (sec.scopes !== null && !(scope in (sec.scopes || scopes))) return errors.push(label + ": choose " + Object.values(sec.scopes || scopes).join(", ").toLowerCase() + ".");
-    if (scope === "TAG" && !tags.includes(t)) return errors.push(label + ": no cell has the tag " + (t || "(blank)") + (tags.length ? " (tags: " + tags.join(", ") + ")." : "; this mesh has no tags."));
+    if (scope === "TAG" && anyTag && !t) return errors.push(label + ": choose a mesh tag.");
+    if (scope === "TAG" && !anyTag && !tags.includes(t)) return errors.push(label + ": no cell has the tag " + (t || "(blank)") + (tags.length ? " (tags: " + tags.join(", ") + ")." : "; this mesh has no tags."));
     if (scope === "CELL" && !(Number.isInteger(Number(t)) && Number(t) >= 1 && Number(t) <= cells)) return errors.push(label + ": a cell is a number from 1 to " + cells + ".");
     const problem = sec.check(session, row, label);
     if (problem) return errors.push(problem);
