@@ -138,6 +138,7 @@ test("heat tables: source overrides and spatial properties, the desktop's rules,
   assert.throws(() => spatial([{ property: "GROUND_SOURCE", scope: "CELL2D", element: "1", value: 1 }]), /link or a network tag only/);
   assert.throws(() => spatial([{ property: "ALBEDO", scope: "CELL2D", element: "0", value: 0.2 }]), /number from 1 to 8/);
   assert.throws(() => spatial([{ property: "ALBEDO", scope: "TAG", element: "nosuch", value: 0.2 }]), /tagged nosuch/);
+  assert.throws(() => spatial([{ property: "ALBEDO", scope: "MESH_TAG", element: "VAULT", value: 0.1 }]), /no 2D cell is tagged VAULT/, "the engine compares tags exactly");
   assert.throws(() => spatial([{ property: "SKY_VIEW", scope: "NODE", element: node, value: 1.5 }]), /between 0 and 1/);
   assert.throws(() => spatial([{ property: "GROUND_SOURCE", scope: "LINK", element: link, value: 0.5 }]), /0 \(prescribed\) or 1/);
   const rows = [

@@ -57,7 +57,7 @@ export function checkGwSources(session, rows) {
     names.add(name.toUpperCase());
     const t = String(r.target ?? "").trim();
     if (!(r.scope in sourceScopes)) errors.push(at + ": choose where it is (" + Object.values(sourceScopes).join(", ").toLowerCase() + ").");
-    else if (r.scope === "TAG" && !tags.some((x) => same(x, t))) errors.push(at + ": no cell has the tag " + (t || "(blank)") + (tags.length ? " (tags: " + tags.join(", ") + ")." : "; this mesh has no tags."));
+    else if (r.scope === "TAG" && !tags.includes(t)) errors.push(at + ": no cell has the tag " + (t || "(blank)") + (tags.length ? " (tags: " + tags.join(", ") + ")." : "; this mesh has no tags."));
     else if (r.scope === "CELL" && !(Number.isInteger(Number(t)) && t !== "" && Number(t) >= 1 && Number(t) <= cells)) errors.push(at + ": a cell is a number from 1 to " + cells + ".");
     else if (r.scope === "XY" && !(Number.isFinite(Number(r.x)) && Number.isFinite(Number(r.y)) && !blank(r.x) && !blank(r.y))) errors.push(at + ": enter the point's x and y.");
     if (!seriesOk(r.series)) errors.push(at + ": no time series " + r.series + ".");
@@ -99,7 +99,7 @@ export function setGwSources(session, rows) {
       tr.setSource({
         name,
         scope: CellScope[r.scope === "XY" ? "CELL" : r.scope],
-        tag: r.scope === "TAG" ? canon(tags, t) : "",
+        tag: r.scope === "TAG" ? t : "",
         cell: r.scope === "CELL" ? Number(t) - 1 : r.scope === "XY" ? 0 : -1, // XY: the engine places it in its nearest cell
         flow: s ? 0 : Number(r.flow),
         flowTimeseries: s,

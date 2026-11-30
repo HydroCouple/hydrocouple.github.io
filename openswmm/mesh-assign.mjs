@@ -250,14 +250,14 @@ export async function infilLookupPlan(session, o) {
   let next = records,
     changes = 0;
   if (o.writeAs === "tag") {
-    const tags = new Map(C.tag.filter(Boolean).map((g) => [g.toUpperCase(), g])),
+    const tags = new Set(C.tag.filter(Boolean)),
       byKey = new Map();
     cells.forEach((cell, k) => {
       if (k1[k] === null || (k2 && k2[k] === null)) return noData++;
       const key = String(k1[k]) + (k2 ? "|" + k2[k] : "");
       if (byKey.has(key)) return;
       const row = lookupRow(t, String(k1[k]), k2 ? String(k2[k]) : "");
-      byKey.set(key, { row, tag: tags.get(key.toUpperCase()) }); // the key names a region tag (as the desktop's)
+      byKey.set(key, { row, tag: tags.has(key) ? key : undefined }); // the key names a region tag, spelled exactly (as the desktop's)
     });
     next = [...records];
     for (const [key, { row, tag }] of byKey) {
@@ -269,7 +269,7 @@ export async function infilLookupPlan(session, o) {
         unmatchedTags++;
         continue;
       }
-      const at = next.findLastIndex((r) => r.cell < 0 && same(r.tag, tag));
+      const at = next.findLastIndex((r) => r.cell < 0 && r.tag === tag);
       if (at >= 0 && sameRow(next[at].row, row)) continue;
       const rec = { cell: -1, tag: at >= 0 ? next[at].tag : tag, row: { ...row, params: [...row.params] }, destExplicit: row.dest !== 0 };
       if (at >= 0) next[at] = rec;
@@ -282,13 +282,13 @@ export async function infilLookupPlan(session, o) {
       byTag = new Map();
     for (const r of records)
       if (r.cell >= 0) own.set(r.cell, r.row);
-      else byTag.set(String(r.tag).toUpperCase(), r.row);
+      else byTag.set(String(r.tag), r.row);
     const set = new Map();
     cells.forEach((cell, k) => {
       if (k1[k] === null || (k2 && k2[k] === null)) return noData++;
       const row = lookupRow(t, String(k1[k]), k2 ? String(k2[k]) : "");
       if (!row) return unmatched++;
-      const tag = String(C.tag[cell] || "").toUpperCase(),
+      const tag = String(C.tag[cell] || ""),
         inheritedRow = (tag && byTag.get(tag)) ?? byTag.get("*") ?? null;
       if (!own.has(cell) && o.keepInherited && sameRow(inheritedRow, row)) return inherited++;
       if (sameRow(own.get(cell), row)) return;

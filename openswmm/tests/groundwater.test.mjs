@@ -114,6 +114,7 @@ test("groundwater sources: the desktop's checks, written, reopened (a point in i
   refuse([ok, { ...ok, name: "WELL1" }], /Source WELL1 is named twice/);
   refuse([{ ...ok, target: "9" }], /a cell is a number from 1 to 8/);
   refuse([{ ...ok, scope: "TAG", target: "nope" }], /no cell has the tag nope \(tags: vault\)/);
+  refuse([{ ...ok, scope: "TAG", target: "VAULT" }], /no cell has the tag VAULT \(tags: vault\)/); // the engine compares tags exactly
   refuse([{ ...ok, scope: "XY", x: "", y: 3 }], /enter the point's x and y/);
   refuse([{ ...ok, series: "NOPE" }], /no time series NOPE/);
   refuse([{ ...ok, flow: "" }], /enter the flow \(m³\/s\) or choose a time series/);
@@ -124,14 +125,14 @@ test("groundwater sources: the desktop's checks, written, reopened (a point in i
   assert.deepEqual(s.gwSources().rows, [], "a refusal writes nothing");
   const rows = [
     ok,
-    { name: "Bank", scope: "TAG", target: "VAULT", x: "", y: "", flow: -0.002, series: "", scale: "", terms: [{ species: "TSS", kind: "MASS", value: "", series: "rain_ts" }] },
+    { name: "Bank", scope: "TAG", target: "vault", x: "", y: "", flow: -0.002, series: "", scale: "", terms: [{ species: "TSS", kind: "MASS", value: "", series: "rain_ts" }] },
     { name: "Spread", scope: "GLOBAL", target: "", x: "", y: "", flow: "", series: "RAIN_TS", scale: 1, terms: [] },
     { name: "Pt", scope: "XY", target: "", x: 15, y: 12, flow: 0.005, series: "", scale: 1, terms: [] },
   ];
   const before = s.setGwSources(rows);
   assert.deepEqual(before, []);
   const out = decoder.decode(s.writeAll()["m.inp"]);
-  assert.deepEqual(lines(out, "[GW_SOURCES]").map((l) => l.replace(/0\.0050000000000000001/, "0.005")), ["Well1 CELL 3 FLOW 0.01 SCALE 2 TSS CONC 10", "Bank TAG vault FLOW -0.002 TSS MASS RAIN_TS", "Spread * FLOW RAIN_TS", "Pt XY 15 12 FLOW 0.005"], "names, tags and series as the model spells them");
+  assert.deepEqual(lines(out, "[GW_SOURCES]").map((l) => l.replace(/0\.0050000000000000001/, "0.005")), ["Well1 CELL 3 FLOW 0.01 SCALE 2 TSS CONC 10", "Bank TAG vault FLOW -0.002 TSS MASS RAIN_TS", "Spread * FLOW RAIN_TS", "Pt XY 15 12 FLOW 0.005"], "names and series as the model spells them");
   const t = await open(out);
   const back = t.gwSources().rows;
   assert.deepEqual(back.map((r) => [r.name, r.scope, r.target, r.scale, r.series]), [["Well1", "CELL", "3", 2, ""], ["Bank", "TAG", "vault", 1, ""], ["Spread", "GLOBAL", "", 1, "RAIN_TS"], ["Pt", "XY", "", 1, ""]]);

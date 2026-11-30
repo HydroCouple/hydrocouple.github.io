@@ -59,7 +59,7 @@ export async function heatRasterPlan(session, o) {
   if (o.scope === "CELL2D") {
     const cells = session.cells;
     if (!cells?.mannings?.length) return { error: "The model has no available 2D mesh." };
-    const chosen = cells.verts.map((_, i) => i).filter((i) => !tag || same(cells.tag[i], tag));
+    const chosen = cells.verts.map((_, i) => i).filter((i) => !tag || cells.tag[i] === tag);
     if (!chosen.length) return { error: "No 2D cells match the selected mesh region tag." };
     const rings = chosen.map((i) => cells.verts[i].map((v) => [cells.vx[v], cells.vy[v]]));
     const { values } = cellValues(raster, band, to, rings, "mean");
@@ -67,7 +67,7 @@ export async function heatRasterPlan(session, o) {
   } else if (o.scope === "NODE") {
     const ids = s.nodes.ids,
       xy = s.spatial.nodeCoords().data;
-    const chosen = ids.map((id, i) => i).filter((i) => !tag || same(s.nodes.get(ids[i]).tag, tag));
+    const chosen = ids.map((id, i) => i).filter((i) => !tag || s.nodes.get(ids[i]).tag === tag);
     const points = chosen.map((i) => [xy[2 * i], xy[2 * i + 1]]);
     const resolved = await sampleAt(raster, model, points);
     chosen.forEach((i, k) => {
@@ -81,7 +81,7 @@ export async function heatRasterPlan(session, o) {
       ids = s.links.ids;
     for (let i = 0; i < ids.length; i++) {
       if (int((p) => raw.swmm_link_get_type(h, i, p)) !== 0) continue; // conduits only
-      if (tag && !same(s.links.get(ids[i]).tag, tag)) continue;
+      if (tag && s.links.get(ids[i]).tag !== tag) continue;
       const line = session.polyline(i); // the start node, the interior vertices, the end node
       const length = line.slice(1).reduce((t, p, k) => t + Math.hypot(p[0] - line[k][0], p[1] - line[k][1]), 0);
       if (!line.every((p) => p.every(Number.isFinite)) || !(length > 0)) {

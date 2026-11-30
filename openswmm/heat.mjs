@@ -554,14 +554,14 @@ const tables = {
       if (v.property === "GROUND_SOURCE" && v.scope !== "TAG" && v.scope !== "LINK") return label + ": the ground heat source is set on a link or a network tag only.";
       if (v.scope === "NODE" && nodeId(x, t) === undefined) return label + ": no node " + (t || "named") + ".";
       if (v.scope === "LINK" && linkId(x, t) === undefined) return label + ": no link " + (t || "named") + ".";
-      if (v.scope === "TAG" && !networkTags(x).some((g) => same(g, t))) return label + ": no node or link is tagged " + (t || "(blank)") + ".";
+      if (v.scope === "TAG" && !networkTags(x).includes(t)) return label + ": no node or link is tagged " + (t || "(blank)") + ".";
       if ((v.scope === "MESH_TAG" || v.scope === "CELL2D") && !cellCount(session)) return label + ": this model has no 2D surface.";
-      if (v.scope === "MESH_TAG" && !meshTags(session).some((g) => same(g, t))) return label + ": no 2D cell is tagged " + (t || "(blank)") + ".";
+      if (v.scope === "MESH_TAG" && !meshTags(session).includes(t)) return label + ": no 2D cell is tagged " + (t || "(blank)") + ".";
       if (v.scope === "CELL2D" && !(/^\d+$/.test(t) && +t >= 1 && +t <= cellCount(session))) return label + ": a 2D cell is a number from 1 to " + cellCount(session) + ".";
       const problem = attributeProblem(v.property, v.value);
       return problem ? label + ": " + problem + "." : null;
     },
-    key: (row) => row.values.property + "|" + row.values.scope + "|" + target(null, row.values).toUpperCase(),
+    key: (row) => row.values.property + "|" + row.values.scope + "|" + (row.values.scope === "NODE" || row.values.scope === "LINK" ? target(null, row.values).toUpperCase() : target(null, row.values)), // tags exact, as the engine's
     replace: (session, rows) => {
       const o = session.solver.heat.elementOverrides;
       for (let i = o.length - 1; i >= 0; i--) o.remove(i);
@@ -576,7 +576,6 @@ function target(x, v) {
   if (!x) return v.scope === "CELL2D" ? String(Number(t)) : t;
   if (v.scope === "NODE") return nodeId(x, t);
   if (v.scope === "LINK") return linkId(x, t);
-  if (v.scope === "TAG") return networkTags(x).find((g) => same(g, t));
   return v.scope === "CELL2D" ? String(Number(t)) : t;
 }
 export const heatTables = Object.keys(tables);

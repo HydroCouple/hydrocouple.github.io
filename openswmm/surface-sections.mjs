@@ -483,21 +483,21 @@ export function setScopedRows(session, name, rows) {
     const scope = sec.scopes === null ? "NONE" : row.scope,
       t = String(row.target ?? "").trim();
     if (sec.scopes !== null && !(scope in (sec.scopes || scopes))) return errors.push(label + ": choose " + Object.values(sec.scopes || scopes).join(", ").toLowerCase() + ".");
-    if (scope === "TAG" && !tags.some((x) => same(x, t))) return errors.push(label + ": no cell has the tag " + (t || "(blank)") + (tags.length ? " (tags: " + tags.join(", ") + ")." : "; this mesh has no tags."));
+    if (scope === "TAG" && !tags.includes(t)) return errors.push(label + ": no cell has the tag " + (t || "(blank)") + (tags.length ? " (tags: " + tags.join(", ") + ")." : "; this mesh has no tags."));
     if (scope === "CELL" && !(Number.isInteger(Number(t)) && Number(t) >= 1 && Number(t) <= cells)) return errors.push(label + ": a cell is a number from 1 to " + cells + ".");
     const problem = sec.check(session, row, label);
     if (problem) return errors.push(problem);
-    const key = scope + ":" + (scope === "GLOBAL" ? "*" : t.toUpperCase()) + ":" + (sec.key ? sec.key(row) : "");
+    const key = scope + ":" + (scope === "GLOBAL" ? "*" : t) + ":" + (sec.key ? sec.key(row) : "");
     if (seen.has(key)) errors.push(label + " repeats an earlier row" + (sec.scopes === null ? "" : "'s scope" + (sec.key ? " and " + (sec.keyName || "species") : "")) + ".");
     seen.add(key);
   });
   if (errors.length) throw new Error(errors.join(" "));
   const sf = session.solver.surface2d;
-  // Tags as the mesh spells them, cells 0-based.
+  // Cells 0-based.
   const placed = rows.map((given) => {
     const row = sec.canon ? sec.canon(session, given) : given,
       t = String(row.target ?? "").trim();
-    return { ...row, at: row.scope === "TAG" ? { tag: tags.find((x) => same(x, t)) } : row.scope === "CELL" ? { cell: Number(t) - 1 } : {} };
+    return { ...row, at: row.scope === "TAG" ? { tag: t } : row.scope === "CELL" ? { cell: Number(t) - 1 } : {} };
   });
   if (sec.replace) sec.replace(sf, placed, session);
   else {

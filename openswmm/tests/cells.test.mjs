@@ -161,7 +161,7 @@ test("a selection of cells: a value on them, undone; the cells with a tag; this 
   assert.throws(() => s.setCells("cell.init_u", [1, 99], 1), /No such surface cells/);
   s.restoreCells("cell.init_hgl", r.cells, r.before);
   assert.deepEqual([row(s, 1, "cell.init_hgl"), row(s, 3, "cell.init_hgl")], ["", ""]);
-  assert.deepEqual([s.cellsTagged("VAULT"), s.cellsTagged("")], [[6], []]);
+  assert.deepEqual([s.cellsTagged("vault"), s.cellsTagged("VAULT"), s.cellsTagged("")], [[6], [], []], "tags spelled exactly, as the engine compares them");
   // Infiltration: cell 0's own row to cells 1-3; then cell 4's default (no own row) takes theirs away.
   set(s, 0, "infiltration", { use: "own", method: "CONSTANT", p1: 2, p2: "", p3: "", p4: "", p5: "" });
   const undo = s.copyCellGroup("0", "infiltration", [0, 1, 2, 3]);

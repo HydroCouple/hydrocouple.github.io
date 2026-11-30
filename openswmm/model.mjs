@@ -3186,10 +3186,10 @@ export class ModelSession {
   cellTags() {
     return [...this.cells.tag];
   }
-  /** The cells (0-based) with a tag (as the engine matches tags: case aside). */
+  /** The cells (0-based) with a tag, spelled exactly (the engine compares tags exactly). */
   cellsTagged(tag) {
-    const t = String(tag).toUpperCase();
-    return t ? this.cells.tag.flatMap((x, i) => (String(x).toUpperCase() === t ? [i] : [])) : [];
+    const t = String(tag);
+    return t ? this.cells.tag.flatMap((x, i) => (x === t ? [i] : [])) : [];
   }
   /** Give edges what edge `key` has in one group (edge-groups.mjs); returns their values before. */
   copyEdgeGroup(key, group, edges) {

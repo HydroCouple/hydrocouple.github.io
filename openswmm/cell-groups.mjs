@@ -44,7 +44,7 @@ function infiltrationGroup(session, i) {
   // Before a run the engine resolves only the cell's own row; the default is its tag's, else all cells'.
   const defaults = inf.defaults.entries(),
     tag = session.cells.tag[i],
-    byTag = tag ? defaults.find(([t]) => same(t, tag)) : undefined,
+    byTag = tag ? defaults.find(([t]) => t === tag) : undefined,
     fallback = byTag ?? defaults.find(([t]) => t === "*"),
     row = isOverride ? ownRow : fallback?.[1] ?? { method: null, params: [] },
     name = row.method === null ? null : methodOf(row.method);
@@ -239,9 +239,9 @@ const resolvedRows = (session, records, list) => {
     byTag = new Map();
   for (const r of records)
     if (r.cell >= 0) own.set(r.cell, r.row);
-    else byTag.set(String(r.tag).toUpperCase(), r.row);
+    else byTag.set(String(r.tag), r.row);
   return list.map((c) => {
-    const tag = String(session.cells.tag[c] || "").toUpperCase();
+    const tag = String(session.cells.tag[c] || "");
     return own.get(c) ?? (tag && byTag.get(tag)) ?? byTag.get("*") ?? null;
   });
 };
@@ -296,7 +296,7 @@ export function assignInfiltration(session, cells, values) {
   if (writeAs === "tag") {
     tag = sharedTag(session, list);
     if (!tag) throw new Error("The selection no longer shares one region tag.");
-    const at = records.findLastIndex((r) => r.cell < 0 && same(r.tag, tag));
+    const at = records.findLastIndex((r) => r.cell < 0 && r.tag === tag);
     if (at < 0 || !sameRow(records[at].row, row)) {
       changed = 1;
       const rec = { cell: -1, tag: at >= 0 ? records[at].tag : tag, row, destExplicit: dest !== 0 };

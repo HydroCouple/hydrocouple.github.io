@@ -30,12 +30,13 @@ test("2D coverage, buildup and curb length: scopes, checks, written, reopened, u
   const refuse = (name, rows, re) => assert.throws(() => s.setScopedRows(name, rows), re);
   refuse("coverage", [{ scope: "GLOBAL", target: "", values: { URBAN: 70, PARK: 40 } }], /cover 110 %, more than 100 %/);
   refuse("coverage", [{ scope: "TAG", target: "SIDEWALK", values: { URBAN: 10 } }], /no cell has the tag SIDEWALK \(tags: ROAD\)/);
+  refuse("coverage", [{ scope: "TAG", target: "road", values: { URBAN: 10 } }], /no cell has the tag road \(tags: ROAD\)/); // the engine compares tags exactly
   refuse("coverage", [{ scope: "CELL", target: "99", values: { URBAN: 10 } }], /a cell is a number from 1 to 2/);
   refuse("coverage", [{ scope: "GLOBAL", target: "", values: {} }], /cover at least one land use/);
   refuse("coverage", [{ scope: "GLOBAL", target: "", values: { URBAN: 10 } }, { scope: "GLOBAL", target: "", values: { PARK: 10 } }], /repeats an earlier row/);
   refuse("loading", [{ scope: "GLOBAL", target: "", values: { species: "NOPE", value: 1 } }], /choose a pollutant/);
   refuse("curb", [{ scope: "GLOBAL", target: "", values: { length: 0 } }], /curb length must be above 0/);
-  const before = s.setScopedRows("coverage", [{ scope: "GLOBAL", target: "", values: { URBAN: 60, PARK: 40 } }, { scope: "TAG", target: "road", values: { URBAN: 100, PARK: "" } }]);
+  const before = s.setScopedRows("coverage", [{ scope: "GLOBAL", target: "", values: { URBAN: 60, PARK: 40 } }, { scope: "TAG", target: "ROAD", values: { URBAN: 100, PARK: "" } }]);
   assert.deepEqual(before, []);
   s.setScopedRows("loading", [{ scope: "CELL", target: "2", values: { species: "tss", value: 5 } }]);
   s.setScopedRows("curb", [{ scope: "TAG", target: "ROAD", values: { length: 120 } }]);
@@ -71,7 +72,7 @@ test("2D initial and bed quality: species checked (the engine takes any name), s
   assert.deepEqual(q.columns[0].choices, ["TSS"]);
   assert.throws(() => s.setScopedRows("initQuality", [{ scope: "GLOBAL", target: "", values: { species: "NOPE", value: 1 } }]), /choose a species \(TSS\)/);
   assert.throws(() => s.setScopedRows("initQuality", [{ scope: "GLOBAL", target: "", values: { species: "TSS", value: -1 } }]), /cannot be negative/);
-  const before = s.setScopedRows("initQuality", [{ scope: "GLOBAL", target: "", values: { species: "TSS", value: 1.5 } }, { scope: "TAG", target: "road", values: { species: "tss", value: 2 } }, { scope: "CELL", target: "2", values: { species: "TSS", value: 3 } }]);
+  const before = s.setScopedRows("initQuality", [{ scope: "GLOBAL", target: "", values: { species: "TSS", value: 1.5 } }, { scope: "TAG", target: "ROAD", values: { species: "tss", value: 2 } }, { scope: "CELL", target: "2", values: { species: "TSS", value: 3 } }]);
   s.setScopedRows("bedQuality", [{ scope: "GLOBAL", target: "", values: { species: "TSS", value: 4 } }]);
   const out = decoder.decode(s.writeAll()["m.inp"]);
   assert.deepEqual(lines(out, "[2D_INITIAL_QUALITY]"), ["* TSS 1.5", "TAG ROAD TSS 2", "CELL 2 TSS 3"]);
