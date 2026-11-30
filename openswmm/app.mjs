@@ -30,6 +30,8 @@ import { profilePanel } from "./profile-view.mjs";
 import { vertexValues } from "./depth-style.mjs";
 import { scenarioPanel } from "./scenarios.mjs";
 import { dataPanel } from "./data-panel.mjs";
+import { readCollections } from "./observations.mjs";
+import { observationsView } from "./observations-view.mjs";
 const $ = (id) => document.getElementById(id),
   decoder = new TextDecoder(),
   encoder = new TextEncoder();
@@ -42,7 +44,8 @@ let config = {},
   loadId = 0,
   preview = {},
   placed = null, // where the current model sits on the globe (crs.mjs), null for local coordinates
-  placeSeq = 0;
+  placeSeq = 0,
+  observations = { collections: [], problems: [] }; // the project's observation collections (O1b)
 const status = (s) => {
   $("status").textContent = s;
 };
@@ -56,6 +59,7 @@ const layers = new LayerTree({ reducedMotion: matchMedia("(prefers-reduced-motio
 const symbolStyle = new SymbolStyle();
 layersPanel($("layertree"), layers, {
   symbols: symbolStyle,
+  onObservations: () => openObservations(),
   onStyle: (leaf) =>
     styledLeaves.includes(leaf)
       ? dialog(
@@ -133,7 +137,7 @@ function sameVertices(run, deck) {
 /** Show a geometry on the map and list what it holds in the layer tree. */
 function showGeometry(geo, place) {
   // A run's geometry carries no groundwater sources: the deck's stay on the map, and in the count (E3d-8).
-  layers.setContent(contentOf(geo.gwSources ? geo : { ...geo, gwSources: view.gwSources }));
+  layers.setContent(contentOf({ ...(geo.gwSources ? geo : { ...geo, gwSources: view.gwSources }), stations: view.stations }));
   view.geometry(geo, place);
   attributesChanged(); // V4c
   // Keep what the new geometry still has (the same model after Apply); drop the rest.
@@ -249,7 +253,7 @@ function showNetwork({ network, links, mapUnits }, select) {
   preview = { ...preview, network, links, mapUnits };
   view.setNetwork(network);
   attributesChanged(); // V4c
-  layers.setContent(contentOf(view.geo));
+  layers.setContent(contentOf({ ...view.geo, stations: view.stations }));
   selection.set(select ? [select] : selection.items.filter((item) => view.shapeOf(item)), "app");
 }
 /**
@@ -473,6 +477,34 @@ function install(p, r = null) {
   finishUI();
   status(r ? "Reopened local results." : "Ready to run.");
   editor.load(p);
+  showStations();
+}
+/**
+ * O1b: the project's observation collections (observations/<dataset>/, as the desktop's plugin saves
+ * them) read again; their located stations on the map and counted in the layer tree's Time series.
+ */
+function showStations() {
+  observations = project ? readCollections(project.inputs) : { collections: [], problems: [] };
+  const stations = observations.collections.flatMap((c) => c.locations.filter((l) => l.lon !== null && l.lat !== null).map((l) => ({ id: l.id, title: l.title, lon: l.lon, lat: l.lat, dataset: c.id })));
+  view.setStations(stations);
+  layers.setContent(contentOf({ ...view.geo, gwSources: view.gwSources, stations }));
+  if (observations.problems.length) status(observations.problems.length + " observation collection" + (observations.problems.length === 1 ? "" : "s") + " could not be read: " + observations.problems.join(" "));
+}
+/** The desktop's "View observations…": the collections' series, the chart and samples of one. */
+function openObservations(initial) {
+  if (!observations.collections.length) return status("This project has no observations: download some from the Data panel.");
+  dialog(
+    "Time series",
+    observationsView({
+      ...observations,
+      initial,
+      onZoom: (id, c) => {
+        const l = c.locations.find((x) => x.id === id);
+        if (l && view.placement) view.zoomTo([{ at: view.placement.fromLonLat(l.lon, l.lat) }]);
+      },
+      onExport: (name, text) => download(new Blob([text], { type: "text/csv" }), name),
+    }),
+  );
 }
 /** Inspector and Layers panel lines for where the model sits; `note` is a map status message. */
 function showPlacement(place, note) {
@@ -1263,6 +1295,7 @@ function saveObservations(files, descriptor) {
   project = { ...project, inputs: { ...project.inputs, ...Object.fromEntries(Object.entries(files).map(([name, text]) => [dir + name, encoder.encode(text)])) } };
   $("inspinputs").textContent = Object.keys(project.inputs).length;
   persist();
+  showStations();
   return dir;
 }
 function syncRail() {

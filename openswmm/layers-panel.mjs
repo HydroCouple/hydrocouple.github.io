@@ -20,7 +20,7 @@ const rgba = (hex, a) => "rgba(" + rgbOf(hex).join(",") + "," + a + ")";
  * default); CSS swatches for the surface rows, the mesh ones tinted by their symbol.
  */
 export function swatch(leaf, s = symbolDefaults[leaf]) {
-  const css = leaf.startsWith("bm-") ? "map" : { depth: "ramp", streaks: "streak", meshfill: "meshfill", edges: "mesh", boundaries: "boundary", gwsources: "gwsource", basemap: "map", buildings: "buildings", labels: "label" }[leaf];
+  const css = leaf.startsWith("bm-") ? "map" : { depth: "ramp", streaks: "streak", meshfill: "meshfill", edges: "mesh", boundaries: "boundary", gwsources: "gwsource", stations: "station", basemap: "map", buildings: "buildings", labels: "label" }[leaf];
   if (css) {
     const sw = el("span", { className: "sw " + css, ariaHidden: "true" }); // decoration: not part of a row's name
     if (leaf === "meshfill" && s)
@@ -58,7 +58,7 @@ export function swatch(leaf, s = symbolDefaults[leaf]) {
  * `onStyle` opens a layer's style (water depth, flow streaks, a SWMM kind's or the mesh's symbol);
  * `onAddBasemap` opens the basemap picker; the swatches follow `symbols`
  */
-export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {}) {
+export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, symbols } = {}) {
   const checks = new Map(), // id → checkbox (leaves, groups, categories)
     rows = new Map(), // leaf → row element
     groupBoxes = new Map(), // group id → element
@@ -102,6 +102,13 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, symbols } = {
       style.innerHTML = '<svg aria-hidden="true"><use href="#i-sliders" /></svg>';
       style.onclick = () => onStyle(leaf);
       row.append(style);
+    }
+    if (leaf === "stations" && onObservations) {
+      // The desktop's "View observations…": the collections' series, samples and chart.
+      const browse = el("button", { type: "button", className: "tb icon ghost layer-style", ariaLabel: "View observations", title: "View observations…" });
+      browse.innerHTML = '<svg aria-hidden="true"><use href="#i-table" /></svg>';
+      browse.onclick = () => onObservations();
+      row.append(browse);
     }
     if (leaf === "streaks") {
       // Colored by speed: the ramp and its range.

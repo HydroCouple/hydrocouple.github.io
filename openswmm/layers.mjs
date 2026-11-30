@@ -104,6 +104,7 @@ const leafLabels = {
   edges: "Mesh edges",
   boundaries: "Boundary conditions",
   gwsources: "Groundwater sources",
+  stations: "Observation stations",
   basemap: "Mapbox outdoors",
   buildings: "3D buildings",
 };
@@ -121,6 +122,8 @@ const tree = [
     ],
   },
   { id: "meshes", label: "Meshes", groups: [{ id: null, label: null, rows: ["meshfill", "edges", "boundaries", "gwsources"] }] },
+  // The project's observation collections (O1b): their stations, listed when the project has any.
+  { id: "timeseries", label: "Time series", groups: [{ id: null, label: null, rows: ["stations"] }] },
   // The basemap is the Mapbox canvas under the drawing canvas, so it always paints at the bottom. Its
   // 3D buildings are extruded in the 3D view only (view.mjs set3D).
   { id: "basemaps", label: "Basemaps", fixed: true, groups: [{ id: null, label: null, rows: ["buildings", "basemap"] }] },
@@ -135,6 +138,7 @@ export function contentOf(geo) {
     for (const [kind, list] of Object.entries(network)) if (Array.isArray(list)) counts[kind] = list.length; // not network.ids
   } else counts.conduits = geo?.links?.length || 0;
   counts.gwsources = geo?.gwSources?.length || 0; // the sources the map draws (E3d-8)
+  counts.stations = geo?.stations?.length || 0; // the observation stations the map draws (O1b)
   return counts;
 }
 

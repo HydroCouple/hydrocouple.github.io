@@ -13,7 +13,7 @@ test("categories follow the desktop's seed order and the top of the tree paints 
   const layers = new LayerTree();
   const labels = layers.categories().map((c) => c.label);
   assert.deepEqual(labels, desktopOrder.filter((l) => labels.includes(l)));
-  assert.deepEqual(labels, ["SWMM 2D Outputs", "SWMM", "Meshes", "Basemaps"]);
+  assert.deepEqual(labels, ["SWMM 2D Outputs", "SWMM", "Meshes", "Time series", "Basemaps"]);
   assert.deepEqual(
     layers.categories().find((c) => c.id === "swmm").groups.map((g) => [g.label, g.rows]),
     [
@@ -73,13 +73,13 @@ test("moving categories keeps the basemap at the bottom; opacity is clamped", ()
   const layers = new LayerTree();
   layers.setContent({ cells: 4, junctions: 1 });
   assert.equal(layers.canMove("outputs2d", -1), false);
-  assert.equal(layers.canMove("meshes", 1), false, "the basemap below is fixed");
+  assert.equal(layers.canMove("timeseries", 1), false, "the basemap below is fixed");
   assert.equal(layers.canMove("basemaps", -1), false);
   layers.move("swmm", -1);
-  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "basemaps"]);
-  assert.deepEqual(layers.paintOrder(), ["basemaps", "meshes", "outputs2d", "swmm"]);
-  layers.move("meshes", 1); // refused
-  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "basemaps"]);
+  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "basemaps"]);
+  assert.deepEqual(layers.paintOrder(), ["basemaps", "meshes", "outputs2d", "swmm"], "no stations: Time series is not listed");
+  layers.move("timeseries", 1); // refused
+  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "basemaps"]);
   layers.setOpacity("swmm", 1.7);
   assert.equal(layers.opacity("swmm"), 1);
   layers.setOpacity("swmm", 0.35);

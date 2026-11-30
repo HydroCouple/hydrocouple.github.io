@@ -578,6 +578,37 @@ main {
   border-radius: 50%;
   background: radial-gradient(circle, #0e7490 0 2px, transparent 2.5px);
 }
+/* Observation stations (O1b): the map's marker, a violet square (view.mjs observationColor). */
+.sw.station {
+  background: #7c3aed;
+  border: 1.5px solid #fff;
+  outline: 1px solid #7c3aed;
+}
+.observations .obs-series {
+  max-height: 180px;
+  overflow: auto;
+}
+.observations .obs-series tr {
+  cursor: pointer;
+}
+.observations .obs-series tr.on td {
+  background: var(--accent-soft);
+}
+.observations .obs-plot {
+  position: relative;
+}
+.observations .obs-chart {
+  display: block;
+  width: 100%;
+  height: 220px;
+}
+.observations .obs-samples {
+  max-height: 200px;
+  overflow: auto;
+}
+dialog:has(.observations) {
+  width: min(1040px, 96vw);
+}
 .sw.streak {
   background: #fff;
   border: 1.5px solid #143347;

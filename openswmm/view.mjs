@@ -134,7 +134,7 @@ function networkOf(s) {
  */
 /** The groundwater source markers' color (a teal that reads over water, terrain and both themes). */
 export const gwSourceColor = "#0e7490";
-/** The Data panel's previewed USGS sites (O1a). */
+/** The Data panel's previewed USGS sites (O1a) and the project's observation stations (O1b). */
 export const observationColor = "#7c3aed";
 export function gwSourceMarkers(rows = []) {
   const out = [];
@@ -741,6 +741,12 @@ export class ModelView {
     this.obsAt = null;
     this.draw();
   }
+  /** The project's observation stations (O1b): `[{id, title, lon, lat}]`, drawn as squares. */
+  setStations(stations) {
+    this.stations = stations;
+    this.stationsAt = null;
+    this.draw();
+  }
   /** The model's bounds on the globe, `[[west, south], [east, north]]`, from its four corners. */
   lonLatBounds() {
     const [l, b, r, t] = this.bounds;
@@ -796,7 +802,7 @@ export class ModelView {
       [l, r, b, t] = [Math.min(l, x), Math.max(r, x), Math.min(b, y), Math.max(t, y)];
     };
     for (const item of items) {
-      const shape = this.shapeOf(item);
+      const shape = item.at ? { point: item.at } : this.shapeOf(item); // `at`: a model point (O1b's stations)
       if (!shape) continue;
       if (shape.point) add(shape.point);
       for (const p of shape.line || shape.ring || []) add(p);
@@ -2005,6 +2011,20 @@ export class ModelView {
       }
     }
     c.globalAlpha = 1;
+    // The project's observation stations (O1b): a violet square with a white edge. Not in 3D.
+    if (!this.mode3d && L.visible("stations") && this.stations?.length && this.placement) {
+      if (this.stationsAt?.placement !== this.placement) this.stationsAt = { placement: this.placement, xy: this.stations.map((s) => this.placement.fromLonLat(s.lon, s.lat)) };
+      c.globalAlpha = L.opacity("timeseries");
+      for (const [x, y] of this.stationsAt.xy) {
+        const [px, py] = this.project(x, y);
+        c.fillStyle = observationColor;
+        c.fillRect(px - 5, py - 5, 10, 10);
+        c.strokeStyle = "#ffffff";
+        c.lineWidth = 2;
+        c.strokeRect(px - 5, py - 5, 10, 10);
+      }
+      c.globalAlpha = 1;
+    }
     // The Data panel's USGS sites (O1a): a ring, filled when checked; model coordinates kept while the
     // placement holds. Not in 3D.
     if (!this.mode3d && this.obsSites?.length && this.placement) {
