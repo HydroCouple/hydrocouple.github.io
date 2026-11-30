@@ -63,8 +63,8 @@ test("polygons: centroid, area-weighted mean, majority, text fields, outside", (
   assert.deepEqual([mean.values[1], mean.noData, mean.mode], [null, 1, "mean"]);
   assert.equal(vectorCellValues(features, "cn", true, [cell], "centroid").values[0], 20, "the centroid (5.5, 2.5) is over B");
   assert.equal(vectorCellValues(features, "cn", true, [cell], "majority").values[0], 20);
-  assert.deepEqual(vectorCellValues(features, "soil", false, [cell], "auto"), { values: ["B"], noData: 0, mode: "majority" }, "a text field: majority");
-  assert.deepEqual(vectorCellValues(features, "cn", true, [cell], "auto"), { values: [20], noData: 0, mode: "majority" }, "whole numbers: a class code");
+  assert.deepEqual(vectorCellValues(features, "soil", false, [cell], "auto"), { values: ["B"], noData: 0, nonNumeric: 0, mode: "majority" }, "a text field: majority");
+  assert.deepEqual(vectorCellValues(features, "cn", true, [cell], "auto"), { values: [20], noData: 0, nonNumeric: 0, mode: "majority" }, "whole numbers: a class code");
   const real = vectorCellValues(features, "k", true, [cell], "auto");
   assert.ok(real.mode === "mean" && close(real.values[0], (0.5 * 3 + 2 * 6) / 9), "a real field: the mean");
   assert.deepEqual(vectorCellValues(features, "text", true, [cell, sq(1, 1, 1)], "centroid").values, [null, 7.5], "text parsed as a number; what does not parse is no value");
@@ -103,7 +103,7 @@ test("points: natural neighbors reproduce a linear field inside their network; o
     const r = vectorCellValues(features, "z", true, [cell], "nn", { laplace });
     assert.ok(close(r.values[0], 3 * cx - 2 * cy + 1, 1e-9), (laplace ? "Laplace " : "Sibson ") + r.values[0]);
   }
-  assert.deepEqual(vectorCellValues(features, "z", true, [sq(50, 50, 1)], "nn"), { values: [null], noData: 1, mode: "nn" }, "outside the hull: left alone");
+  assert.deepEqual(vectorCellValues(features, "z", true, [sq(50, 50, 1)], "nn"), { values: [null], noData: 1, nonNumeric: 0, mode: "nn" }, "outside the hull: left alone");
   assert.match(vectorCellValues(features, "w", true, [cell], "nn").error, /at least 3 point features carrying w; found 0/);
   assert.match(vectorCellValues(features.slice(0, 2), "z", true, [cell], "nn").error, /found 2/);
   // A polygon seeds at its envelope center: the center site as a 2 × 2 square gives the same value.

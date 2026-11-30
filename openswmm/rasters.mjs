@@ -273,6 +273,115 @@ export function cellValues(r, band, toRaster, rings, mode = "mean") {
   return { values, noData };
 }
 
+// ---- Exact pixel ∩ cell overlap (R3: the desktop's rasterfluxintegration.cpp zonal integration) ----
+/** Compensated (Kahan) summation, as the desktop's Sum. */
+class Sum {
+  value = 0;
+  correction = 0;
+  add(v) {
+    const y = v - this.correction,
+      t = this.value + y;
+    this.correction = t - this.value - y;
+    this.value = t;
+  }
+}
+/** A polygon's area by a compensated fan about its first vertex (absolute). */
+function fanArea(p) {
+  if (p.length < 3) return 0;
+  const s = new Sum();
+  for (let i = 1; i + 1 < p.length; i++) s.add((p[i][0] - p[0][0]) * (p[i + 1][1] - p[0][1]) - (p[i][1] - p[0][1]) * (p[i + 1][0] - p[0][0]));
+  return Math.abs(s.value) * 0.5;
+}
+/** A convex polygon clipped to one axis-aligned line (axis 0: x, 1: y; `minimum` keeps ≥ edge). */
+function clipAxis(input, axis, edge, minimum) {
+  const out = [];
+  if (!input.length) return out;
+  let previous = input[input.length - 1],
+    pv = previous[axis],
+    pin = minimum ? pv >= edge : pv <= edge;
+  for (const current of input) {
+    const cv = current[axis],
+      cin = minimum ? cv >= edge : cv <= edge;
+    if (cin !== pin) {
+      const t = (edge - pv) / (cv - pv),
+        at = [previous[0] + (current[0] - previous[0]) * t, previous[1] + (current[1] - previous[1]) * t];
+      at[axis] = edge;
+      out.push(at);
+    }
+    if (cin) out.push(current);
+    [previous, pv, pin] = [current, cv, cin];
+  }
+  return out;
+}
+/** A strictly convex, nondegenerate triangle or quad (the desktop's convex()). */
+export function convexCell(p) {
+  if (p.length !== 3 && p.length !== 4) return false;
+  let sign = 0;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i],
+      b = p[(i + 1) % p.length],
+      c = p[(i + 2) % p.length],
+      z = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    if (!Number.isFinite(z) || z === 0) return false;
+    if (sign && Math.sign(sign) !== Math.sign(z)) return false;
+    sign = z;
+  }
+  return fanArea(p) > 0;
+}
+/**
+ * Each cell's exact overlap with `band`'s valid pixels, as the desktop's integrateRasterZonal: the cell
+ * (`rings`, corners in the raster's CRS) in pixel coordinates, clipped to every pixel it touches;
+ * `means` the area-weighted mean of value × scale + offset over the valid covered area (null when none),
+ * `classAreas` (categorical) the covered area per whole class value, `validAreas` and `cellAreas` (in
+ * squared raster units). Returns that or {error} for a cell that is not a convex triangle or quad.
+ */
+export function zonalCellAreas(r, band, rings, { scale = 1, offset = 0, categorical = false, cellIds = null } = {}) {
+  if (!Number.isFinite(scale) || !Number.isFinite(offset)) return { error: "Source scale and offset must be finite." };
+  const pixelArea = Math.abs(r.resolution[0] * r.resolution[1]),
+    data = r.bands[band],
+    out = { means: [], classAreas: [], validAreas: [], cellAreas: [] };
+  for (let i = 0; i < rings.length; i++) {
+    if (!convexCell(rings[i])) return { error: "Cell " + ((cellIds ? cellIds[i] : i) + 1) + " needs a nondegenerate triangle or convex quadrilateral." };
+    const cell = rings[i].map(([x, y]) => pixelOf(r, x, y));
+    const xs = cell.map((p) => p[0]),
+      ys = cell.map((p) => p[1]);
+    const clamp = (v, hi) => Math.min(Math.max(v, 0), hi);
+    const x0 = clamp(Math.floor(Math.min(...xs)), r.width),
+      x1 = clamp(Math.ceil(Math.max(...xs)), r.width),
+      y0 = clamp(Math.floor(Math.min(...ys)), r.height),
+      y1 = clamp(Math.ceil(Math.max(...ys)), r.height);
+    const cellArea = fanArea(cell) * pixelArea;
+    const valid = new Sum(),
+      weighted = new Sum(),
+      classes = new Map();
+    for (let y = y0; y < y1; y++) {
+      const band0 = clipAxis(clipAxis(cell, 1, y, true), 1, y + 1, false);
+      if (band0.length < 3) continue;
+      for (let x = x0; x < x1; x++) {
+        const v = data[y * r.width + x];
+        if (!Number.isFinite(v) || v === r.nodata) continue;
+        const a = fanArea(clipAxis(clipAxis(band0, 0, x, true), 0, x + 1, false)) * pixelArea;
+        if (!(a > 0)) continue;
+        valid.add(a);
+        if (categorical) {
+          const k = Math.round(v);
+          if (!classes.has(k)) classes.set(k, new Sum());
+          classes.get(k).add(a);
+        } else {
+          const value = v * scale + offset;
+          if (!Number.isFinite(value)) return { error: "A raster value is not finite after scale and offset." };
+          weighted.add(value * a);
+        }
+      }
+    }
+    out.cellAreas.push(cellArea);
+    out.validAreas.push(Math.min(cellArea, valid.value));
+    out.means.push(!categorical && valid.value > 0 ? weighted.value / valid.value : null);
+    out.classAreas.push(new Map([...classes].map(([k, s]) => [k, s.value])));
+  }
+  return out;
+}
+
 /**
  * `band` at a fractional pixel position, bilinear between the four nearest pixel centers (as the
  * desktop's centroid sampling); a no-data neighbor falls back to the pixel under the point. Null outside.

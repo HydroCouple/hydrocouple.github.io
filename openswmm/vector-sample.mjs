@@ -104,9 +104,13 @@ const usable = (v) => v !== null && v !== undefined && String(v).trim() !== "";
 /**
  * Each cell's value of `field` (rings: model corners, 3 or 4 per cell), read as a number (`numeric`) or
  * as text (trimmed: a lookup key). `mode`: "centroid", "mean", "majority", "auto" or "nn" (`laplace` for
- * the Laplace variant). Returns {values: (number | string | null)[], noData, mode (resolved)} or {error}.
+ * the Laplace variant). Returns {values: (number | string | null)[], noData (no polygon), nonNumeric (the
+ * polygons there have no usable value), mode (resolved)} or {error}. `rejectOverlaps` (R3, the desktop's
+ * Assign spatial values) refuses a cell whose centroid two polygons contain, named by `cellIds`; and, with
+ * `sampleWithoutValues`, polygons that carry no usable value are sampled (their cells count as
+ * nonNumeric) instead of refusing the layer.
  */
-export function vectorCellValues(features, field, numeric, rings, mode, { laplace = false } = {}) {
+export function vectorCellValues(features, field, numeric, rings, mode, { laplace = false, rejectOverlaps = false, cellIds = null, sampleWithoutValues = false } = {}) {
   if (mode === "mean" && !numeric) return { error: "An area-weighted mean needs a numeric field; choose majority for " + field + "." };
   const value = (f) => {
     const v = f.properties[field];
@@ -115,7 +119,8 @@ export function vectorCellValues(features, field, numeric, rings, mode, { laplac
     const x = typeof v === "number" ? v : Number(String(v).trim());
     return Number.isFinite(x) ? x : null;
   };
-  let noData = 0;
+  let noData = 0,
+    nonNumeric = 0;
   if (mode === "nn") {
     if (!numeric) return { error: "Natural-neighbor interpolation needs a numeric field." };
     const sites = [],
@@ -139,7 +144,7 @@ export function vectorCellValues(features, field, numeric, rings, mode, { laplac
       }
       return w.reduce((s, [i, x]) => s + x * vals[i], 0);
     });
-    return { values, noData, mode: "nn" };
+    return { values, noData, nonNumeric, mode: "nn" };
   }
   // Every polygon in feature order, its feature's value (null for none): the desktop reads them all.
   const items = [];
@@ -148,18 +153,21 @@ export function vectorCellValues(features, field, numeric, rings, mode, { laplac
     for (const polygon of f.parts.polygons) items.push({ polygon, value: v, order: k });
   });
   const valued = items.filter((it) => it.value !== null);
-  if (!valued.length) return { error: "The layer has no polygons with a " + field + " value." };
+  if (!valued.length && !sampleWithoutValues) return { error: "The layer has no polygons with a " + field + " value." };
   // Automatic: a text or whole-number field is a class code (majority); a real one a quantity (mean).
   const resolved = mode === "auto" ? (numeric && valued.some((it) => !Number.isInteger(it.value)) ? "mean" : "majority") : mode;
   const near = gridIndex(items);
-  const values = rings.map((ring) => {
+  let overlap = -1;
+  const values = rings.map((ring, i) => {
     const candidates = near(bbox(ring));
     if (resolved === "centroid") {
       // The first containing polygon wins (meshassignmentsampling.cpp:990), its value or none.
       const [x, y] = cellCentroid(ring),
-        hit = candidates.find((k) => inPolygon(x, y, items[k].polygon));
-      if (hit !== undefined && items[hit].value !== null) return items[hit].value;
-      noData++;
+        hits = candidates.filter((k) => inPolygon(x, y, items[k].polygon));
+      if (rejectOverlaps && hits.length > 1 && new Set(hits.map((k) => items[k].order)).size > 1 && overlap < 0) overlap = i;
+      if (hits.length && items[hits[0]].value !== null) return items[hits[0]].value;
+      if (hits.length) nonNumeric++;
+      else noData++;
       return null;
     }
     // Each feature's share of the cell (its polygons together), features without a value left out.
@@ -170,7 +178,9 @@ export function vectorCellValues(features, field, numeric, rings, mode, { laplac
       if (a > 0) shares.set(items[k].order, [items[k].value, (shares.get(items[k].order)?.[1] ?? 0) + a]);
     }
     if (!shares.size) {
-      noData++;
+      // Polygons without a value cover it: the desktop's non-numeric source (the batch is refused in R3).
+      if (candidates.some((k) => items[k].value === null && overlapArea(items[k].polygon, ring) > 0)) nonNumeric++;
+      else noData++;
       return null;
     }
     // Majority: the feature with the largest share; the first in order on a tie (the desktop's bestW).
@@ -180,5 +190,6 @@ export function vectorCellValues(features, field, numeric, rings, mode, { laplac
     for (const [v, a] of shares.values()) [sum, total] = [sum + v * a, total + a];
     return sum / total;
   });
-  return { values, noData, mode: resolved };
+  if (overlap >= 0) return { error: "Cell " + ((cellIds ? cellIds[overlap] : overlap) + 1) + " intersects overlapping source polygons. Resolve the conflict before assigning." };
+  return { values, noData, nonNumeric, mode: resolved };
 }

@@ -15,6 +15,7 @@ import { rawOf as rawOfModule, withInt as withIntValue } from "./vendor/engine/m
 import { cellGroups, applyCellGroup, copyCellGroup, infiltrationAssignData, assignInfiltration } from "./cell-groups.mjs";
 import { heatRasterPlan, assignHeatRaster } from "./heat-raster.mjs";
 import { meshAssignPlan, assignMeshData, restoreMeshData, infilLookupPlan, assignInfilLookup } from "./mesh-assign.mjs";
+import { aquiferTargets, unitText, groundwaterLock, aquiferAssignPlan, assignAquifer, restoreAquifer } from "./spatial-assign.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
@@ -3159,6 +3160,22 @@ export class ModelSession {
   /** Put the cells back (the `before` of assignMeshData). */
   restoreMeshData(before) {
     restoreMeshData(this, before);
+  }
+  /** Assign spatial values (R3a, spatial-assign.mjs): the targets with their unit texts, the lock, the mesh's tags. */
+  spatialAssignInfo() {
+    return { targets: aquiferTargets.map((t) => ({ key: t.key, label: t.label, units: unitText(this, t.key) })), lock: groundwaterLock(this), tags: [...new Set(this.cells.tag.filter(Boolean))].sort() };
+  }
+  /** Assign spatial values to aquifer properties: the reviewed changes, nothing written. */
+  aquiferAssignPlan(options) {
+    return aquiferAssignPlan(this, options);
+  }
+  /** The aquifer assignment written (tags, then rows; one edit); returns `{before, changed}`. */
+  assignAquifer(options) {
+    return assignAquifer(this, options);
+  }
+  /** Put the aquifer rows and tags back (the `before` of assignAquifer). */
+  restoreAquifer(before) {
+    restoreAquifer(this, before);
   }
   /** Put the given cells' values back (the `before` of `setCells`). */
   restoreCells(path, cells, values) {

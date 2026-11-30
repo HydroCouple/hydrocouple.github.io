@@ -25,6 +25,7 @@ import { infilAssignView } from "./infil-assign-view.mjs";
 import { heatRasterView } from "./heat-raster-view.mjs";
 import { rasterProperties, objectScopes } from "./heat-raster.mjs";
 import { meshAssignView } from "./mesh-assign-view.mjs";
+import { spatialAssignView } from "./spatial-assign-view.mjs";
 import { samplings } from "./mesh-assign.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
@@ -284,7 +285,7 @@ export class Editor {
     if (kind === "transport") return this.showScoped(kind, ["ardDispersion", "ardBoundaries", "ardSources"], current, { groups: true });
     if (kind === "heat") return this.showScoped(kind, ["heatSourceOverrides", "heatSpatial"], current, { groups: true, more: () => this.heatRasterCard(), after: () => this.heatOverviewCard() });
     if (kind === "age") return this.showScoped(kind, ["ageSourceOverrides"], current, { groups: true });
-    if (kind === "gw2d") return this.showScoped(kind, ["aquifer", "nodeBeds", "aquiferLinks"], current, { groups: true, more: () => this.gwSourcesCard() });
+    if (kind === "gw2d") return this.showScoped(kind, ["aquifer", "nodeBeds", "aquiferLinks"], current, { groups: true, more: () => this.gwSourcesCard(), after: async () => this.spatialAssignCard() });
     if (kind === "gwtransport2d") return this.showScoped(kind, ["gwParams", "gwSorption", "gwInitialQuality"], current, { groups: true });
     if (kind === "reactions") return this.showReactions();
     if (qualityKinds.includes(kind) && !key) return this.showQuality(kind, null, props, current);
@@ -309,7 +310,7 @@ export class Editor {
       if (kind === "vertex") this.showVertexSelection(key, props);
       if (kind === "cell") await this.showCellCouplings(key, props, current);
       if (kind === "cell") await this.showCellSelection(key, rows, groups || [], props, current);
-      if (kind === "cell" && current()) props.append(this.meshAssignCard()); // R2
+      if (kind === "cell" && current()) props.append(this.meshAssignCard(), this.spatialAssignCard(Number(key))); // R2, R3a
       if (kind === "node" || kind === "link") this.showConvert(kind, key, props);
       if (kind === "node" || kind === "link") await this.showReferences(kind, key, props, current);
       if (kind === "subcatchment") await this.showSubLinks(key, props, current);
@@ -810,6 +811,55 @@ export class Editor {
             const r = await this.call("assignMeshData", options(o));
             this.edits.push({ op: "meshassign", kind: "cell", key, before: r.before });
           }
+          this.closeDialog();
+          this.note();
+          this.show();
+        },
+        onCancel: () => this.closeDialog(),
+      }),
+    );
+  }
+  /** R3a: the desktop's "Assign spatial values" (Model › Assign Groundwater…), opened on Ks; from a cell card with that cell as a scope. */
+  spatialAssignCard(invoking = null) {
+    const open = node("button", { type: "button", className: "tb ghost", textContent: "Assign spatial values…" });
+    open.onclick = () => this.openSpatialAssign(invoking);
+    const text = "Aquifer properties ([2D_AQUIFER]) of the selected cells, a tag, numbered cells or a polygon, from a constant, a feature layer's field or a raster band: written as cell rows or one TAG row.";
+    return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "Assign spatial values" }), node("p", { className: "hint", textContent: text }), open);
+  }
+  async openSpatialAssign(invoking = null) {
+    const rasters = this.rasters?.() || [],
+      vectors = this.vectors?.() || [],
+      cells = this.selectedCells();
+    let info;
+    try {
+      info = await this.call("spatialAssignInfo");
+    } catch (e) {
+      return this.fail(e);
+    }
+    const options = (o) => {
+      const r = o.route === "raster" ? rasters.find((x) => x.id === o.sourceId) : null,
+        v = o.route === "vector" ? vectors.find((x) => x.id === o.sourceId) : null;
+      return {
+        ...o,
+        scope: { ...o.scope, cells: o.scope.mode === "invoking" ? [invoking] : cells },
+        raster: r ? { name: r.name, bytes: r.bytes } : null,
+        vector: v ? { name: v.name, features: v.features, fields: v.fields } : null,
+        place: this.place?.(),
+      };
+    };
+    this.openDialog(
+      "Assign spatial values",
+      spatialAssignView({
+        info,
+        target: "KS",
+        selected: cells.length,
+        invoking,
+        rasters: rasters.map((r) => [r.id, r.name, r.bands]),
+        vectors: vectors.map((v) => [v.id, v.name, v.fields]),
+        onPreview: (o) => this.call("aquiferAssignPlan", options(o)),
+        onApply: async (o) => {
+          const r = await this.call("assignAquifer", options(o));
+          this.edits.push({ op: "aquiferassign", kind: invoking === null ? "gw2d" : "cell", key: invoking === null ? null : String(invoking), before: r.before });
           this.closeDialog();
           this.note();
           this.show();
@@ -1396,6 +1446,7 @@ export class Editor {
       else if (edit.op === "gageassign") await this.call("restoreGageAssignment", edit.before);
       else if (edit.op === "useseries") await this.call("restore", edit.before.token); // A3: the deck as it was
       else if (edit.op === "meshassign") await this.call("restoreMeshData", edit.before); // R2: every field put back
+      else if (edit.op === "aquiferassign") await this.call("restoreAquifer", edit.before); // R3a: the appended rows and the tags
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);
