@@ -1,6 +1,6 @@
 // Assemble model runtimes under this static Pages app. Run after building MeshKit.
 // node prepare.mjs --engine <engine package root> --mesh <MeshKit repo> --jszip <JSZip package>
-//   --proj4 <proj4 package> --epsg <epsg-index package> --geotiff <geotiff package>
+//   --proj4 <proj4 package> --epsg <epsg-index package> --geotiff <geotiff package> --sqljs <sql.js package>
 //   [--simd <SIMD dist>] [--threads <threads dist>]
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -19,6 +19,8 @@ const { values: args } = parseArgs({
     epsg: { type: "string" },
     // Raster layers (rasters.mjs): geotiff.js reads GeoTIFFs in the browser.
     geotiff: { type: "string" },
+    // GeoPackage feature layers (geopackage.mjs): sql.js, SQLite in WebAssembly.
+    sqljs: { type: "string" },
     simd: { type: "string" },
     // Multi-threaded engine (OPENSWMM_WASM_THREADS=ON build): used when the page is crossOriginIsolated.
     threads: { type: "string" },
@@ -30,14 +32,15 @@ const fail = (message) => {
   console.error("prepare.mjs: " + message);
   process.exit(2);
 };
-for (const key of ["engine", "mesh", "jszip", "proj4", "epsg", "geotiff"])
+for (const key of ["engine", "mesh", "jszip", "proj4", "epsg", "geotiff", "sqljs"])
   if (!args[key]) fail("--" + key + " is required");
 const engine = resolve(args.engine),
   mesh = resolve(args.mesh),
   jszip = resolve(args.jszip),
   proj4 = resolve(args.proj4),
   epsg = resolve(args.epsg),
-  geotiffPackage = resolve(args.geotiff);
+  geotiffPackage = resolve(args.geotiff),
+  sqljsPackage = resolve(args.sqljs);
 // The token comes from the environment (CI sets it, possibly empty); a local restage without the
 // variable keeps the token already in config.json instead of silently dropping it.
 let token = (process.env.MAPBOX_PUBLIC_TOKEN || "").trim();
@@ -100,6 +103,13 @@ await stage(
 );
 // Raster layers (rasters.mjs): geotiff.js (MIT), its self-contained browser bundle, loaded on demand.
 await stage([join(geotiffPackage, "dist-browser/geotiff.js"), join(geotiffPackage, "LICENSE")], "geotiff");
+// GeoPackage feature layers (geopackage.mjs): sql.js (MIT). Its loader declares initSqlJs for CommonJS and
+// AMD only; Node reads it as CommonJS, a browser through an ES module that exports it (written here).
+await stage([join(sqljsPackage, "dist/sql-wasm.js"), join(sqljsPackage, "dist/sql-wasm.wasm"), join(sqljsPackage, "LICENSE")], "sqljs");
+await writeFile(
+  join(root, "vendor/sqljs/sql-wasm.mjs"),
+  "var module, exports, define; // sql.js declares initSqlJs for CommonJS / AMD; as an ES module it is exported below\n" + (await readFile(join(sqljsPackage, "dist/sql-wasm.js"), "utf8")) + "\nexport default initSqlJs;\n",
+);
 // Model placement (crs.mjs): proj4js (MIT) and every projected and geographic EPSG system as a
 // PROJ string, taken from the epsg-index package (ISC) so a model's CRS resolves offline.
 await stage([join(proj4, "dist/proj4.js"), join(proj4, "LICENSE.md")], "proj4");

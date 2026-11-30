@@ -36,6 +36,7 @@ import { assignmentView } from "./assignment-view.mjs";
 import { openRaster, defaultStyle, modelToRaster } from "./rasters.mjs";
 import { rasterStyleView } from "./raster-style-view.mjs";
 import { parseGeoJson, placeLayer } from "./features.mjs";
+import { readGeoPackage } from "./geopackage.mjs";
 const $ = (id) => document.getElementById(id),
   decoder = new TextDecoder(),
   encoder = new TextEncoder();
@@ -496,7 +497,12 @@ function install(p, r = null) {
   loadRasters();
   loadFeatures();
 }
-/** F0: the project's feature layers (GeoJSON under features/), read again; drawn once the model is placed. */
+/** The layers of a feature file: a GeoJSON file's one, or a GeoPackage's feature tables (named "file · table"). */
+async function readFeatureFile(name, bytes) {
+  if (/\.gpkg$/i.test(name)) return (await readGeoPackage(name, bytes)).map((L) => ({ ...L, name: name + " · " + L.name }));
+  return [parseGeoJson(name, decoder.decode(bytes))];
+}
+/** F0/F1: the project's feature layers (GeoJSON and GeoPackage files under features/), read again; drawn once the model is placed. */
 async function loadFeatures() {
   const mine = ++featureSeq;
   layers.clearFeatureLayers();
@@ -504,14 +510,18 @@ async function loadFeatures() {
   view.setFeatureLayers([]);
   if (!project) return;
   for (const path of Object.keys(project.inputs)
-    .filter((p) => /^features\/[^/]+\.(geo)?json$/i.test(p))
-    .sort())
+    .filter((p) => /^features\/[^/]+\.((geo)?json|gpkg)$/i.test(p))
+    .sort()) {
+    let list;
     try {
-      const layer = parseGeoJson(path.slice("features/".length), decoder.decode(project.inputs[path]));
-      featureLayers.unshift({ id: layers.addFeatureLayer(layer.name), path, layer });
+      list = await readFeatureFile(path.slice("features/".length), project.inputs[path]);
     } catch (e) {
       status(e.message);
+      continue;
     }
+    if (mine !== featureSeq) return;
+    for (const layer of list) featureLayers.unshift({ id: layers.addFeatureLayer(layer.name), path, layer });
+  }
   if (mine === featureSeq) await linkFeatures();
 }
 /** The feature layers on the map, placed through the model's placement (a local model shows none, and says so). */
@@ -534,36 +544,39 @@ $("featureinput").onchange = async () => {
   if (!file) return;
   if (!project) return status("Open a model first: a feature layer is kept in its project.");
   const bytes = new Uint8Array(await file.arrayBuffer());
-  let layer;
-  try {
-    layer = parseGeoJson(file.name, decoder.decode(bytes));
-  } catch (e) {
-    return status(e.message);
-  }
   const base = file.name.replace(/[^\w.-]+/g, "_"),
     dot = base.lastIndexOf(".");
   let name = base,
     k = 1;
   while (project.inputs["features/" + name]) name = base.slice(0, dot) + "_" + ++k + base.slice(dot);
+  let list;
+  try {
+    list = await readFeatureFile(name, bytes);
+  } catch (e) {
+    return status(e.message);
+  }
   const path = "features/" + name;
   project = { ...project, inputs: { ...project.inputs, [path]: bytes } };
   $("inspinputs").textContent = Object.keys(project.inputs).length;
   persist();
-  featureLayers.unshift({ id: layers.addFeatureLayer(name), path, layer: { ...layer, name } });
+  for (const layer of list) featureLayers.unshift({ id: layers.addFeatureLayer(layer.name), path, layer });
   await linkFeatures();
-  status("Feature layer " + name + " added: " + layer.features.length + " feature" + (layer.features.length === 1 ? "" : "s") + ", " + layer.fields.length + " field" + (layer.fields.length === 1 ? "" : "s") + ", EPSG:" + layer.epsg + ".");
+  const n = list.reduce((s, L) => s + L.features.length, 0);
+  status("Feature layer" + (list.length === 1 ? " " + list[0].name : "s " + list.map((L) => L.name).join(", ")) + " added: " + n + " feature" + (n === 1 ? "" : "s") + (list.length === 1 ? ", " + list[0].fields.length + " field" + (list[0].fields.length === 1 ? "" : "s") + ", EPSG:" + list[0].epsg : "") + ".");
 };
+/** Remove a feature file from the project: a GeoPackage goes with every table it lists (the project keeps files, not tables). */
 function removeFeatures(id) {
   const L = featureLayers.find((x) => x.id === id);
   if (!L) return;
-  featureLayers = featureLayers.filter((x) => x !== L);
-  layers.removeFeatureLayer(id);
+  const gone = featureLayers.filter((x) => x.path === L.path);
+  featureLayers = featureLayers.filter((x) => x.path !== L.path);
+  for (const x of gone) layers.removeFeatureLayer(x.id);
   const { [L.path]: _gone, ...inputs } = project.inputs;
   project = { ...project, inputs };
   $("inspinputs").textContent = Object.keys(project.inputs).length;
   persist();
   linkFeatures();
-  status("Feature layer " + L.layer.name + " removed from the project.");
+  status((gone.length === 1 ? "Feature layer " + L.layer.name : "Feature layers " + gone.map((x) => x.layer.name).join(", ") + " (one file)") + " removed from the project.");
 }
 /**
  * R0: the project's GeoTIFF raster layers (inputs under rasters/), opened again for this project and
