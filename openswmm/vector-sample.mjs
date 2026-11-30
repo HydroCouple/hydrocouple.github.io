@@ -1,9 +1,10 @@
 /**
  * Cell values from a feature layer's field (interaction phase R2v), as the desktop's vector sampling in
- * Assign 2D Cell Data (meshassignmentsampling.cpp): over polygons, the one containing a cell's centroid,
- * or the overlay — each polygon's share of the cell's footprint (clipped to it, holes taken out) giving
- * the area-weighted mean or the largest share (majority; automatic picks it for a text or whole-number
- * field, a class code, and the mean for a real one); over scattered features (each one's envelope center,
+ * Assign 2D Cell Data (meshassignmentsampling.cpp): over polygons, the first (in feature order) containing
+ * a cell's centroid, or the overlay — each feature's share of the cell's footprint (its polygons clipped
+ * to it, holes taken out) giving the area-weighted mean or the feature with the largest share (majority;
+ * automatic picks it for a text or whole-number field, a class code, and the mean for a real one); over
+ * scattered features (each one's envelope center,
  * exact for points), natural-neighbor interpolation at the centroid (Sibson or Laplace, nn-weights.mjs;
  * a cell outside the seeds' hull is left alone, as the desktop's). Numeric values are read as the
  * desktop's (text parsed as a number; what does not parse is no value). Features are in model
@@ -140,37 +141,43 @@ export function vectorCellValues(features, field, numeric, rings, mode, { laplac
     });
     return { values, noData, mode: "nn" };
   }
+  // Every polygon in feature order, its feature's value (null for none): the desktop reads them all.
   const items = [];
   features.forEach((f, k) => {
     const v = value(f);
-    if (v === null) return;
     for (const polygon of f.parts.polygons) items.push({ polygon, value: v, order: k });
   });
-  if (!items.length) return { error: "The layer has no polygons with a " + field + " value." };
+  const valued = items.filter((it) => it.value !== null);
+  if (!valued.length) return { error: "The layer has no polygons with a " + field + " value." };
   // Automatic: a text or whole-number field is a class code (majority); a real one a quantity (mean).
-  const resolved = mode === "auto" ? (numeric && items.some((it) => !Number.isInteger(it.value)) ? "mean" : "majority") : mode;
+  const resolved = mode === "auto" ? (numeric && valued.some((it) => !Number.isInteger(it.value)) ? "mean" : "majority") : mode;
   const near = gridIndex(items);
   const values = rings.map((ring) => {
     const candidates = near(bbox(ring));
     if (resolved === "centroid") {
-      const [x, y] = cellCentroid(ring);
-      for (let k = candidates.length - 1; k >= 0; k--) if (inPolygon(x, y, items[candidates[k]].polygon)) return items[candidates[k]].value; // the last feature is on top
+      // The first containing polygon wins (meshassignmentsampling.cpp:990), its value or none.
+      const [x, y] = cellCentroid(ring),
+        hit = candidates.find((k) => inPolygon(x, y, items[k].polygon));
+      if (hit !== undefined && items[hit].value !== null) return items[hit].value;
       noData++;
       return null;
     }
+    // Each feature's share of the cell (its polygons together), features without a value left out.
     const shares = new Map();
     for (const k of candidates) {
+      if (items[k].value === null) continue;
       const a = overlapArea(items[k].polygon, ring);
-      if (a > 0) shares.set(items[k].value, (shares.get(items[k].value) ?? 0) + a);
+      if (a > 0) shares.set(items[k].order, [items[k].value, (shares.get(items[k].order)?.[1] ?? 0) + a]);
     }
     if (!shares.size) {
       noData++;
       return null;
     }
-    if (resolved === "majority") return [...shares].reduce((best, s) => (s[1] > best[1] ? s : best))[0];
+    // Majority: the feature with the largest share; the first in order on a tie (the desktop's bestW).
+    if (resolved === "majority") return [...shares.values()].reduce((best, s) => (s[1] > best[1] ? s : best))[0];
     let sum = 0,
       total = 0;
-    for (const [v, a] of shares) [sum, total] = [sum + v * a, total + a];
+    for (const [v, a] of shares.values()) [sum, total] = [sum + v * a, total + a];
     return sum / total;
   });
   return { values, noData, mode: resolved };

@@ -72,6 +72,23 @@ test("polygons: centroid, area-weighted mean, majority, text fields, outside", (
   assert.match(vectorCellValues(features, "nope", true, [cell], "mean").error, /no polygons with a nope value/);
 });
 
+test("overlapping polygons as the desktop's: the first containing the centroid, the feature with the largest share", () => {
+  const poly = (ring, v) => ({ parts: { points: [], lines: [], polygons: [[ring]] }, properties: { v } });
+  const cell = sq(0, 0, 10);
+  // Two polygons both under the centroid (5, 5): the first in feature order gives the value.
+  assert.equal(vectorCellValues([poly(sq(0, 0, 10), 1), poly(sq(2, 2, 6), 2)], "v", true, [cell], "centroid").values[0], 1);
+  // The first containing polygon has no value: the cell has none (the next polygon is not asked).
+  assert.deepEqual(vectorCellValues([poly(sq(0, 0, 10), null), poly(sq(2, 2, 6), 2)], "v", true, [cell], "centroid").values, [null]);
+  // Majority by feature: 30 % and 30 % of value 1 lose to one feature's 40 % of value 2.
+  const strips = [poly([[0, 0], [3, 0], [3, 10], [0, 10]], 1), poly([[3, 0], [6, 0], [6, 10], [3, 10]], 1), poly([[6, 0], [10, 0], [10, 10], [6, 10]], 2)];
+  assert.equal(vectorCellValues(strips, "v", true, [cell], "majority").values[0], 2);
+  // A tie: the first feature in order.
+  assert.equal(vectorCellValues([poly([[0, 0], [5, 0], [5, 10], [0, 10]], 7), poly([[5, 0], [10, 0], [10, 10], [5, 10]], 8)], "v", true, [cell], "majority").values[0], 7);
+  // A MultiPolygon feature's parts count together.
+  const multi = { parts: { points: [], lines: [], polygons: [[[[0, 0], [3, 0], [3, 10], [0, 10]]], [[[3, 0], [6, 0], [6, 10], [3, 10]]]] }, properties: { v: 1 } };
+  assert.equal(vectorCellValues([multi, strips[2]], "v", true, [cell], "majority").values[0], 1);
+});
+
 test("points: natural neighbors reproduce a linear field inside their network; outside it a cell is left alone", () => {
   const ring = (r, n, phase) => Array.from({ length: n }, (_, k) => [r * Math.cos((2 * k * Math.PI) / n + phase), r * Math.sin((2 * k * Math.PI) / n + phase)]);
   const sites = [[0, 0], ...ring(2, 8, 0.1), ...ring(6, 10, 0.3)];
