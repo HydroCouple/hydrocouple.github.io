@@ -24,6 +24,8 @@ import { gageAssignView } from "./gage-assign-view.mjs";
 import { infilAssignView } from "./infil-assign-view.mjs";
 import { heatRasterView } from "./heat-raster-view.mjs";
 import { rasterProperties, objectScopes } from "./heat-raster.mjs";
+import { meshAssignView } from "./mesh-assign-view.mjs";
+import { samplings } from "./mesh-assign.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
   options: "Simulation options",
@@ -94,7 +96,8 @@ export class Editor {
    * @param {{length: (points: number[][]) => number}} o.measure a polyline's length on the map in the
    *   model's units (a moved node's or reshaped link's conduits take it, as with the desktop's auto-length)
    */
-  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, place }) {
+  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, place, download }) {
+    this.download = download; // R2b: a file for the user (a lookup table's CSV)
     this.runFile = runFile; // the current run's output ending in a suffix, or null (H5a: the heat overview)
     this.rasters = rasters; // R1: the project's raster layers [{id, name, bands, bytes}]
     this.place = place; // R1: where the model sits ({crs, anchor}), for sampling a raster in the session
@@ -305,6 +308,7 @@ export class Editor {
       if (kind === "vertex") this.showVertexSelection(key, props);
       if (kind === "cell") await this.showCellCouplings(key, props, current);
       if (kind === "cell") await this.showCellSelection(key, rows, groups || [], props, current);
+      if (kind === "cell" && current()) props.append(this.meshAssignCard()); // R2
       if (kind === "node" || kind === "link") this.showConvert(kind, key, props);
       if (kind === "node" || kind === "link") await this.showReferences(kind, key, props, current);
       if (kind === "subcatchment") await this.showSubLinks(key, props, current);
@@ -759,6 +763,53 @@ export class Editor {
     open.onclick = () => this.openHeatRaster();
     const text = rasters.length ? "Sample a raster layer's band at nodes, along conduits or over 2D cells into Spatial properties rows." : "Add a raster layer (File › Add raster layer…) to assign heat properties from it.";
     return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "From a raster layer" }), node("p", { className: "hint", textContent: text }), open);
+  }
+  /** R2: the desktop's "Assign 2D Cell Data" from a raster layer — cell parameters sampled over the cells. */
+  meshAssignCard() {
+    const rasters = this.rasters?.() || [];
+    const open = node("button", { type: "button", className: "tb ghost", textContent: "Assign 2D cell data…", disabled: !rasters.length });
+    open.onclick = () => this.openMeshAssign();
+    const text = rasters.length ? "Manning n, initial depth, water surface or velocity of every cell, or of the selected ones, from a raster layer's bands." : "Add a raster layer (File › Add raster layer…) to assign cell parameters from it.";
+    return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "From a raster layer" }), node("p", { className: "hint", textContent: text }), open);
+  }
+  async openMeshAssign() {
+    const rasters = this.rasters?.() || [],
+      cells = this.selectedCells();
+    let fields;
+    try {
+      fields = await this.call("meshAssignFields");
+    } catch (e) {
+      return this.fail(e);
+    }
+    const options = (o) => {
+      const r = rasters.find((x) => x.id === o.rasterId);
+      return { ...o, raster: { name: r.name, bytes: r.bytes }, place: this.place?.(), cells: o.selected ? cells : null };
+    };
+    this.openDialog(
+      "Assign 2D Cell Data",
+      meshAssignView({
+        rasters: rasters.map((r) => [r.id, r.name, r.bands]),
+        fields,
+        samplings,
+        selected: cells.length,
+        onPreview: (o) => this.call(o.mode === "lookup" ? "infilLookupPlan" : "meshAssignPlan", options(o)),
+        onSaveCsv: (name, text) => this.download?.(new Blob([text], { type: "text/csv" }), name),
+        onApply: async (o) => {
+          const key = $("cellindex")?.value || "0";
+          if (o.mode === "lookup") {
+            const r = await this.call("assignInfilLookup", options(o));
+            this.edits.push({ op: "group", kind: "cell", key, group: "infiltration", before: { restore: r.restore } });
+          } else {
+            const r = await this.call("assignMeshData", options(o));
+            this.edits.push({ op: "meshassign", kind: "cell", key, before: r.before });
+          }
+          this.closeDialog();
+          this.note();
+          this.show();
+        },
+        onCancel: () => this.closeDialog(),
+      }),
+    );
   }
   openHeatRaster() {
     const rasters = this.rasters?.() || [];
@@ -1337,6 +1388,7 @@ export class Editor {
       else if (edit.op === "autocouple") await this.call("restoreVertexCouplings", edit.before);
       else if (edit.op === "gageassign") await this.call("restoreGageAssignment", edit.before);
       else if (edit.op === "useseries") await this.call("restore", edit.before.token); // A3: the deck as it was
+      else if (edit.op === "meshassign") await this.call("restoreMeshData", edit.before); // R2: every field put back
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);

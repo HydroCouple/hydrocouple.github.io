@@ -14,6 +14,7 @@ import { eligibleGages, computePlan, isGeneratedName, rdiiMember, groupMember } 
 import { rawOf as rawOfModule, withInt as withIntValue } from "./vendor/engine/mem.js";
 import { cellGroups, applyCellGroup, copyCellGroup, infiltrationAssignData, assignInfiltration } from "./cell-groups.mjs";
 import { heatRasterPlan, assignHeatRaster } from "./heat-raster.mjs";
+import { meshAssignPlan, assignMeshData, restoreMeshData, infilLookupPlan, assignInfilLookup } from "./mesh-assign.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
@@ -3126,6 +3127,38 @@ export class ModelSession {
     const before = cells.map((i) => cellValue(this, f, i));
     for (const i of cells) this.setCell(path, i, value); // the first refuses a bad value before any change
     return { count: cells.length, cells, before };
+  }
+  /** The numeric cell fields Assign 2D Cell Data writes (R2): [path, label]. */
+  meshAssignFields() {
+    return Object.entries(cellFields)
+      .filter(([, f]) => f.type === "float")
+      .map(([path, f]) => [path, f.label]);
+  }
+  /** The given cells' values of a field (blank where unset). */
+  cellFieldValues(path, cells) {
+    const f = cellFields[path];
+    if (!f) throw new Error("No cell attribute " + path + ".");
+    return cells.map((i) => cellValue(this, f, i));
+  }
+  /** Assign 2D Cell Data from a raster (R2, mesh-assign.mjs): the changes, nothing written. */
+  meshAssignPlan(options) {
+    return meshAssignPlan(this, options);
+  }
+  /** Assign 2D Cell Data from a raster: every field written (one edit); returns `{before, changed}`. */
+  assignMeshData(options) {
+    return assignMeshData(this, options);
+  }
+  /** The classified infiltration lookup (R2b): the changes, nothing written. */
+  infilLookupPlan(options) {
+    return infilLookupPlan(this, options);
+  }
+  /** The classified infiltration lookup written (one edit); returns `{restore, changed}` (the infiltration group's undo). */
+  assignInfilLookup(options) {
+    return assignInfilLookup(this, options);
+  }
+  /** Put the cells back (the `before` of assignMeshData). */
+  restoreMeshData(before) {
+    restoreMeshData(this, before);
   }
   /** Put the given cells' values back (the `before` of `setCells`). */
   restoreCells(path, cells, values) {

@@ -186,6 +186,7 @@ const editor = new Editor({
   // R1: the raster layers the session samples, and where the model sits.
   rasters: () => rasterLayers.map((L) => ({ id: L.id, name: L.raster.name, bands: L.raster.bands.length, bytes: project.inputs[L.path] })),
   place: () => ({ crs: preview.crs || null, anchor: project?.anchor || null }),
+  download: (blob, name) => download(blob, name), // R2b: a lookup table's CSV
   runFile: (suffix) => {
     const path = run && Object.keys(run.files).find((p) => p.endsWith(suffix));
     return path ? run.files[path] : null;

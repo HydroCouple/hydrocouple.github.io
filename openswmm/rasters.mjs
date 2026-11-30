@@ -272,3 +272,27 @@ export function cellValues(r, band, toRaster, rings, mode = "mean") {
   });
   return { values, noData };
 }
+
+/**
+ * `band` at a fractional pixel position, bilinear between the four nearest pixel centers (as the
+ * desktop's centroid sampling); a no-data neighbor falls back to the pixel under the point. Null outside.
+ */
+export function bilinearAt(r, band, column, row) {
+  const x = column - 0.5,
+    y = row - 0.5,
+    c0 = Math.floor(x),
+    w0 = Math.floor(y),
+    fx = x - c0,
+    fy = y - w0;
+  const v = [
+    [c0, w0],
+    [c0 + 1, w0],
+    [c0, w0 + 1],
+    [c0 + 1, w0 + 1],
+  ].map(([c, w]) => valueAt(r, band, Math.min(Math.max(c, 0), r.width - 1), Math.min(Math.max(w, 0), r.height - 1)));
+  if (v.some((x) => x === null)) return valueAt(r, band, column, row);
+  return (1 - fy) * ((1 - fx) * v[0] + fx * v[1]) + fy * ((1 - fx) * v[2] + fx * v[3]);
+}
+
+/** Whether a band holds whole numbers by type (an integer band is a class map: majority, as the desktop). */
+export const integerBand = (r, band) => !(r.bands[band] instanceof Float32Array || r.bands[band] instanceof Float64Array);
