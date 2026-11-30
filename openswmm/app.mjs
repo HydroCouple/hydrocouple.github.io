@@ -33,6 +33,8 @@ import { dataPanel } from "./data-panel.mjs";
 import { readCollections } from "./observations.mjs";
 import { observationsView } from "./observations-view.mjs";
 import { assignmentView } from "./assignment-view.mjs";
+import { openRaster, defaultStyle, modelToRaster } from "./rasters.mjs";
+import { rasterStyleView } from "./raster-style-view.mjs";
 const $ = (id) => document.getElementById(id),
   decoder = new TextDecoder(),
   encoder = new TextEncoder();
@@ -46,7 +48,9 @@ let config = {},
   preview = {},
   placed = null, // where the current model sits on the globe (crs.mjs), null for local coordinates
   placeSeq = 0,
-  observations = { collections: [], problems: [] }; // the project's observation collections (O1b)
+  observations = { collections: [], problems: [] }, // the project's observation collections (O1b)
+  rasterLayers = [], // the project's raster layers (R0): [{id, path, raster, style}], top first
+  rasterSeq = 0;
 const status = (s) => {
   $("status").textContent = s;
 };
@@ -61,6 +65,8 @@ const symbolStyle = new SymbolStyle();
 layersPanel($("layertree"), layers, {
   symbols: symbolStyle,
   onObservations: () => openObservations(),
+  onRasterStyle: (id) => styleRaster(id),
+  onRemoveRaster: (id) => removeRaster(id),
   onStyle: (leaf) =>
     styledLeaves.includes(leaf)
       ? dialog(
@@ -479,6 +485,101 @@ function install(p, r = null) {
   status(r ? "Reopened local results." : "Ready to run.");
   editor.load(p);
   showStations();
+  loadRasters();
+}
+/**
+ * R0: the project's GeoTIFF raster layers (inputs under rasters/), opened again for this project and
+ * listed in the layer tree's Raster Layers; drawn once the model is placed (linkRasters).
+ */
+async function loadRasters() {
+  const mine = ++rasterSeq;
+  layers.clearRasters();
+  rasterLayers = [];
+  view.setRasters([]);
+  if (!project) return;
+  const paths = Object.keys(project.inputs)
+    .filter((p) => /^rasters\/[^/]+\.tiff?$/i.test(p))
+    .sort();
+  for (const path of paths) {
+    let raster;
+    try {
+      raster = await openRaster(path.slice("rasters/".length), project.inputs[path]);
+    } catch (e) {
+      if (mine === rasterSeq) status(e.message);
+      continue;
+    }
+    if (mine !== rasterSeq) return;
+    rasterLayers.unshift({ id: layers.addRaster(raster.name), path, raster, style: defaultStyle(raster) });
+  }
+  await linkRasters();
+}
+/** The raster layers on the map: each tied to the model's placement (a local model shows none, and says so). */
+async function linkRasters() {
+  const mine = rasterSeq,
+    list = [];
+  for (const L of rasterLayers)
+    try {
+      list.push({ ...L, toRaster: await modelToRaster(L.raster, placed) });
+    } catch (e) {
+      if (mine === rasterSeq) status(L.raster.name + " is not drawn: " + (e.message || e));
+    }
+  if (mine === rasterSeq) view.setRasters(list);
+}
+$("addraster").onclick = () => $("rasterinput").click();
+$("addraster").addEventListener("click", () => closeMenus());
+$("rasterinput").onchange = async () => {
+  const file = $("rasterinput").files[0];
+  $("rasterinput").value = "";
+  if (!file) return;
+  if (!project) return status("Open a model first: a raster layer is kept in its project.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let raster;
+  try {
+    raster = await openRaster(file.name, bytes);
+  } catch (e) {
+    return status(e.message);
+  }
+  // A name of its own in rasters/ (a second file of the same name gets _2, _3 …).
+  const base = file.name.replace(/[^\w.-]+/g, "_"),
+    dot = base.lastIndexOf(".");
+  let name = base,
+    k = 1;
+  while (project.inputs["rasters/" + name]) name = base.slice(0, dot) + "_" + ++k + base.slice(dot);
+  const path = "rasters/" + name;
+  project = { ...project, inputs: { ...project.inputs, [path]: bytes } };
+  $("inspinputs").textContent = Object.keys(project.inputs).length;
+  persist();
+  rasterLayers.unshift({ id: layers.addRaster(name), path, raster: { ...raster, name }, style: defaultStyle(raster) });
+  await linkRasters();
+  status("Raster layer " + name + " added: " + raster.width + " × " + raster.height + " cells, EPSG:" + raster.epsg + ".");
+};
+function removeRaster(id) {
+  const L = rasterLayers.find((x) => x.id === id);
+  if (!L) return;
+  rasterLayers = rasterLayers.filter((x) => x !== L);
+  layers.removeRaster(id);
+  const { [L.path]: _gone, ...inputs } = project.inputs;
+  project = { ...project, inputs };
+  $("inspinputs").textContent = Object.keys(project.inputs).length;
+  persist();
+  linkRasters();
+  status("Raster layer " + L.raster.name + " removed from the project.");
+}
+function styleRaster(id) {
+  const L = rasterLayers.find((x) => x.id === id);
+  if (!L) return;
+  dialog(
+    L.raster.name + " style",
+    rasterStyleView({
+      raster: L.raster,
+      style: L.style,
+      onApply: (style) => {
+        L.style = style;
+        linkRasters();
+      },
+      onClose: () => $("dialog").close(),
+    }),
+  );
 }
 /**
  * O1b: the project's observation collections (observations/<dataset>/, as the desktop's plugin saves
@@ -546,6 +647,7 @@ async function placeModel(crs) {
     placed = place;
     view.setPlacement(place);
     showPlacement(place, "");
+    linkRasters(); // R0: rasters wait for the model's place
   } catch (e) {
     if (mine !== placeSeq) return;
     basemapsOff();

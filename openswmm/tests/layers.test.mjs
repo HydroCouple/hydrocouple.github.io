@@ -13,7 +13,7 @@ test("categories follow the desktop's seed order and the top of the tree paints 
   const layers = new LayerTree();
   const labels = layers.categories().map((c) => c.label);
   assert.deepEqual(labels, desktopOrder.filter((l) => labels.includes(l)));
-  assert.deepEqual(labels, ["SWMM 2D Outputs", "SWMM", "Meshes", "Time series", "Basemaps"]);
+  assert.deepEqual(labels, ["SWMM 2D Outputs", "SWMM", "Meshes", "Time series", "Raster Layers", "Basemaps"]);
   assert.deepEqual(
     layers.categories().find((c) => c.id === "swmm").groups.map((g) => [g.label, g.rows]),
     [
@@ -73,13 +73,13 @@ test("moving categories keeps the basemap at the bottom; opacity is clamped", ()
   const layers = new LayerTree();
   layers.setContent({ cells: 4, junctions: 1 });
   assert.equal(layers.canMove("outputs2d", -1), false);
-  assert.equal(layers.canMove("timeseries", 1), false, "the basemap below is fixed");
+  assert.equal(layers.canMove("rasters", 1), false, "the basemap below is fixed");
   assert.equal(layers.canMove("basemaps", -1), false);
   layers.move("swmm", -1);
-  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "basemaps"]);
-  assert.deepEqual(layers.paintOrder(), ["basemaps", "meshes", "outputs2d", "swmm"], "no stations: Time series is not listed");
-  layers.move("timeseries", 1); // refused
-  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "basemaps"]);
+  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "rasters", "basemaps"]);
+  assert.deepEqual(layers.paintOrder(), ["basemaps", "meshes", "outputs2d", "swmm"], "no stations or rasters: not listed");
+  layers.move("rasters", 1); // refused
+  assert.deepEqual(layers.order, ["swmm", "outputs2d", "meshes", "timeseries", "rasters", "basemaps"]);
   layers.setOpacity("swmm", 1.7);
   assert.equal(layers.opacity("swmm"), 1);
   layers.setOpacity("swmm", 0.35);
@@ -201,4 +201,24 @@ test("the basemap stack: a Mapbox style row at the bottom, rasters added on top,
   again.setEnabled("basemap", false);
   again.setVisible(mine, true);
   assert.equal(again.visible(mine), false);
+});
+
+test("raster layers (R0): rows added on top, switched on, listed only while present, removed", () => {
+  const layers = new LayerTree();
+  layers.setContent({ cells: 4, junctions: 1 });
+  const seen = [];
+  layers.addEventListener("change", ({ detail }) => detail.kind === "rasters" && seen.push(detail.id));
+  assert.equal(layers.present("rasters"), false);
+  const a = layers.addRaster("dem.tif"),
+    b = layers.addRaster("rgb.tif");
+  assert.deepEqual([a, b, layers.leaves("rasters")], ["ras-1", "ras-2", ["ras-2", "ras-1"]], "the newest on top");
+  assert.deepEqual([layers.label(a), layers.count(a), layers.visible(a), layers.isLeaf(b)], ["dem.tif", null, true, true]);
+  assert.deepEqual(layers.paintOrder(), ["basemaps", "rasters", "meshes", "swmm", "outputs2d"]);
+  layers.setVisible("rasters", false);
+  assert.equal(layers.state("rasters"), "off");
+  layers.removeRaster(a);
+  assert.deepEqual(layers.leaves("rasters"), ["ras-2"]);
+  layers.clearRasters();
+  assert.equal(layers.present("rasters"), false);
+  assert.deepEqual(seen, ["ras-1", "ras-2", "ras-1", null]);
 });

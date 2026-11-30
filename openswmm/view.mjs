@@ -7,6 +7,7 @@ import { addHint, moveHint, vertexHint } from "./edit-tools.mjs";
 import { deckLabels } from "./labels.mjs";
 import { SymbolStyle, elevationColor, markerPoints } from "./symbol-style.mjs";
 import { meshEdges, edgeKey, boundaryPath, boundaryRows, boundaryStyles } from "./mesh-edges.mjs";
+import { colorTable, rasterPixels, pixelOf, valueAt } from "./rasters.mjs";
 /** Snap distances of the add tools (px): a node under the pointer, a conduit to insert on. */
 const SNAP_NODE = 10,
   SNAP_LINK = 6;
@@ -277,7 +278,7 @@ export class ModelView {
           this.drag[3] + e.clientY - this.drag[1],
         ];
         this.draw();
-      }
+      } else this.probeRasters(e.offsetX, e.offsetY);
     };
     this.canvas.onpointerup = (e) => {
       if (this.editing) return this.editUp();
@@ -746,6 +747,53 @@ export class ModelView {
     this.stations = stations;
     this.stationsAt = null;
     this.draw();
+  }
+  /**
+   * The project's raster layers (R0): `[{id, raster, style, toRaster}]` (rasters.mjs; `toRaster` from
+   * model coordinates to the raster's CRS), top first. Drawn under the model in the layer tree's order.
+   */
+  setRasters(list) {
+    this.rasters = list;
+    this.draw();
+  }
+  /** Each visible raster as an image over the view at half resolution, kept until the view or its style changes. Not in 3D. */
+  drawRasters(c) {
+    if (this.mode3d || !this.rasters?.length) return;
+    const w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight,
+      W = Math.ceil(w / 2),
+      H = Math.ceil(h / 2);
+    const view = this.map ? [this.map.getCenter().lng, this.map.getCenter().lat, this.map.getZoom(), this.map.getBearing(), this.map.getPitch()] : [this.zoom, ...this.pan, ...(this.bounds || [])];
+    for (const L of [...this.rasters].reverse()) {
+      if (!this.layers.visible(L.id)) continue;
+      const key = [w, h, ...view, JSON.stringify(L.style)].join();
+      if (L.cache?.key !== key) {
+        const table = colorTable(elevationColor, L.style.ramp, L.style.invert),
+          px = rasterPixels(L.raster, L.style, table, W, H, (x, y) => L.toRaster(...this.unproject(2 * x, 2 * y)));
+        const image = L.cache?.image ?? document.createElement("canvas");
+        [image.width, image.height] = [W, H];
+        image.getContext("2d").putImageData(new ImageData(px, W, H), 0, 0);
+        L.cache = { key, image };
+      }
+      c.imageSmoothingEnabled = false;
+      c.drawImage(L.cache.image, 0, 0, w, h);
+      c.imageSmoothingEnabled = true;
+    }
+  }
+  /** The visible rasters' values under a screen point, in the probe while nothing is selected (R0). */
+  probeRasters(px, py) {
+    if (!this.rasters?.length || this.selection?.items?.length) return;
+    const parts = [];
+    let at;
+    for (const L of this.rasters) {
+      if (!this.layers.visible(L.id)) continue;
+      at ??= this.unproject(px, py);
+      const [c, w] = pixelOf(L.raster, ...L.toRaster(...at)),
+        values = L.raster.bands.map((_, b) => valueAt(L.raster, b, c, w));
+      if (values.some((v) => v !== null)) parts.push(L.raster.name + ": " + values.map((v) => (v === null ? "no data" : String(+v.toPrecision(6)))).join(", "));
+    }
+    const text = parts.join(" · ") || "Select an object to inspect";
+    if (el("probe").textContent !== text) el("probe").textContent = text;
   }
   /** The model's bounds on the globe, `[[west, south], [east, north]]`, from its four corners. */
   lonLatBounds() {
@@ -1662,6 +1710,7 @@ export class ModelView {
     const vertices = () => PV || (PV = this.projectVertices());
     // Each category's own paint order; the categories go bottom → top as the tree says.
     const paint = {
+      rasters: () => this.drawRasters(c),
       meshes: () => {
         const fill = L.visible("meshfill"),
           edges = L.visible("edges");
@@ -2485,6 +2534,7 @@ export class ModelView {
       if (this.editing) this.editMove(e.point.x, e.point.y);
       else if (this.tool === "add") this.addMove(e.point.x, e.point.y);
       else if (this.tool === "move" || this.tool === "vertex") this.editHover(e.point.x, e.point.y);
+      else this.probeRasters(e.point.x, e.point.y);
     });
     // A press on a node, gage or vertex drags it instead of the map.
     this.map.on("mousedown", (e) => {

@@ -20,7 +20,7 @@ const rgba = (hex, a) => "rgba(" + rgbOf(hex).join(",") + "," + a + ")";
  * default); CSS swatches for the surface rows, the mesh ones tinted by their symbol.
  */
 export function swatch(leaf, s = symbolDefaults[leaf]) {
-  const css = leaf.startsWith("bm-") ? "map" : { depth: "ramp", streaks: "streak", meshfill: "meshfill", edges: "mesh", boundaries: "boundary", gwsources: "gwsource", stations: "station", basemap: "map", buildings: "buildings", labels: "label" }[leaf];
+  const css = leaf.startsWith("bm-") ? "map" : leaf.startsWith("ras-") ? "raster" : { depth: "ramp", streaks: "streak", meshfill: "meshfill", edges: "mesh", boundaries: "boundary", gwsources: "gwsource", stations: "station", basemap: "map", buildings: "buildings", labels: "label" }[leaf];
   if (css) {
     const sw = el("span", { className: "sw " + css, ariaHidden: "true" }); // decoration: not part of a row's name
     if (leaf === "meshfill" && s)
@@ -58,7 +58,7 @@ export function swatch(leaf, s = symbolDefaults[leaf]) {
  * `onStyle` opens a layer's style (water depth, flow streaks, a SWMM kind's or the mesh's symbol);
  * `onAddBasemap` opens the basemap picker; the swatches follow `symbols`
  */
-export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, symbols } = {}) {
+export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, onRasterStyle, onRemoveRaster, symbols } = {}) {
   const checks = new Map(), // id → checkbox (leaves, groups, categories)
     rows = new Map(), // leaf → row element
     groupBoxes = new Map(), // group id → element
@@ -72,7 +72,7 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
     checks.set(id, box);
     return box;
   };
-  let note, scale, legendRow, ramp, classes, bmRows, streakLegend, streakRamp, streakScale, boundaryLegend;
+  let note, scale, legendRow, ramp, classes, bmRows, rasterRows, streakLegend, streakRamp, streakScale, boundaryLegend;
   const resultLegends = new Map(); // V4b: a network kind's classes when it is colored by a result
   const swatches = new Map(); // styled leaf → its swatch
   const swatchOf = (leaf) => {
@@ -143,6 +143,19 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
       legendRow = el("div", { className: "layer-legend" }, ramp, classes, scale);
       host.append(legendRow);
     }
+    if (leaf.startsWith("ras-")) {
+      // A raster layer (R0): its style (band, ramp, range) and remove.
+      const name = layers.label(leaf);
+      for (const [label, icon, onclick] of [
+        [name + " style", "i-sliders", () => onRasterStyle?.(leaf)],
+        ["Remove " + name, "i-close", () => onRemoveRaster?.(leaf)],
+      ]) {
+        const t = el("button", { type: "button", className: "tb icon ghost layer-style", ariaLabel: label, title: label });
+        t.innerHTML = '<svg aria-hidden="true"><use href="#' + icon + '" /></svg>';
+        t.onclick = onclick;
+        row.append(t);
+      }
+    }
     if (leaf.startsWith("bm-")) {
       // A stacked raster basemap: its order among the rasters, its own opacity, remove.
       const name = layers.label(leaf),
@@ -189,7 +202,12 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
         box.append(
           el("label", { className: "check layer-sub" }, checkbox(group.id), el("span", { textContent: group.label })),
         );
-      if (cat.id === "basemaps") {
+      if (cat.id === "rasters") {
+        // Raster rows are rebuilt when rasters come and go.
+        rasterRows = el("div", { className: "layer-bmrows" });
+        box.append(rasterRows);
+        for (const leaf of layers.leaves("rasters")) leafRow(leaf, rasterRows, false);
+      } else if (cat.id === "basemaps") {
         // The basemap stack is rebuilt when it changes (rows come and go); what follows it stays.
         bmRows = el("div", { className: "layer-bmrows" });
         box.append(bmRows);
@@ -293,6 +311,11 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
     }
   }
   layers.addEventListener("change", ({ detail }) => {
+    if (detail.kind === "rasters") {
+      for (const leaf of [...rows.keys()]) if (leaf.startsWith("ras-")) [rows, checks, counts].forEach((m) => m.delete(leaf));
+      rasterRows.replaceChildren();
+      for (const leaf of layers.leaves("rasters")) leafRow(leaf, rasterRows, false);
+    }
     if (detail.kind === "basemaps") {
       for (const leaf of [...rows.keys()]) if (leaf === "buildings" || leaf === "basemap" || leaf.startsWith("bm-")) [rows, checks, counts].forEach((m) => m.delete(leaf));
       bmRows.replaceChildren();

@@ -1,6 +1,7 @@
 // Assemble model runtimes under this static Pages app. Run after building MeshKit.
 // node prepare.mjs --engine <engine package root> --mesh <MeshKit repo> --jszip <JSZip package>
-//   --proj4 <proj4 package> --epsg <epsg-index package> [--simd <SIMD dist>] [--threads <threads dist>]
+//   --proj4 <proj4 package> --epsg <epsg-index package> --geotiff <geotiff package>
+//   [--simd <SIMD dist>] [--threads <threads dist>]
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -16,6 +17,8 @@ const { values: args } = parseArgs({
     // Model placement: proj4js and the EPSG registry (epsg-index) it takes its definitions from.
     proj4: { type: "string" },
     epsg: { type: "string" },
+    // Raster layers (rasters.mjs): geotiff.js reads GeoTIFFs in the browser.
+    geotiff: { type: "string" },
     simd: { type: "string" },
     // Multi-threaded engine (OPENSWMM_WASM_THREADS=ON build): used when the page is crossOriginIsolated.
     threads: { type: "string" },
@@ -27,13 +30,14 @@ const fail = (message) => {
   console.error("prepare.mjs: " + message);
   process.exit(2);
 };
-for (const key of ["engine", "mesh", "jszip", "proj4", "epsg"])
+for (const key of ["engine", "mesh", "jszip", "proj4", "epsg", "geotiff"])
   if (!args[key]) fail("--" + key + " is required");
 const engine = resolve(args.engine),
   mesh = resolve(args.mesh),
   jszip = resolve(args.jszip),
   proj4 = resolve(args.proj4),
-  epsg = resolve(args.epsg);
+  epsg = resolve(args.epsg),
+  geotiffPackage = resolve(args.geotiff);
 // The token comes from the environment (CI sets it, possibly empty); a local restage without the
 // variable keeps the token already in config.json instead of silently dropping it.
 let token = (process.env.MAPBOX_PUBLIC_TOKEN || "").trim();
@@ -94,6 +98,8 @@ await stage(
   [join(jszip, "dist/jszip.min.js"), join(jszip, "LICENSE.markdown")],
   "zip",
 );
+// Raster layers (rasters.mjs): geotiff.js (MIT), its self-contained browser bundle, loaded on demand.
+await stage([join(geotiffPackage, "dist-browser/geotiff.js"), join(geotiffPackage, "LICENSE")], "geotiff");
 // Model placement (crs.mjs): proj4js (MIT) and every projected and geographic EPSG system as a
 // PROJ string, taken from the epsg-index package (ISC) so a model's CRS resolves offline.
 await stage([join(proj4, "dist/proj4.js"), join(proj4, "LICENSE.md")], "proj4");
