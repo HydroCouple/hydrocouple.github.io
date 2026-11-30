@@ -106,7 +106,7 @@ const sections = {
     title: "2D initial buildup",
     columns: (session) => [
       { key: "species", label: "Species", type: "choice", choices: session.pollutantIds() },
-      { key: "value", label: "Initial buildup (" + (session.unitSystem === 0 ? "mass/acre" : "mass/hectare") + ")", type: "number" },
+      { key: "value", label: "Initial buildup (" + (session.unitSystem === "SI" ? "mass/hectare" : "mass/acre") + ")", type: "number" },
     ],
     read: (sf) => sf.quality.loadings.map((l) => ({ scope: CellScope[l.scope], target: target(l), values: { species: l.species, value: l.value } })),
     check: (session, row, label) => {
@@ -124,7 +124,7 @@ const sections = {
   },
   curb: {
     title: "2D curb length",
-    columns: (session) => [{ key: "length", label: "Curb length (" + (session.unitSystem === 0 ? "ft" : "m") + ")", type: "number" }],
+    columns: (session) => [{ key: "length", label: "Curb length (" + (session.unitSystem === "SI" ? "m" : "ft") + ")", type: "number" }],
     read: (sf) => sf.quality.curbLengths.map((c) => ({ scope: CellScope[c.scope], target: target(c), values: { length: c.length } })),
     check: (session, row, label) => (Number(row.values.length) > 0 ? null : label + ": the curb length must be above 0."),
     clear: (sf) => {
@@ -227,7 +227,7 @@ sections.snow = {
 const soilLaws = ["RUSSO", "GARDNER", "BROOKS_COREY", "VAN_GENUCHTEN"];
 const closures = { "-1": "AUTO", 0: "CLOSED_FORM", 1: "ENSLAVED", 2: "SIGMA" };
 const rowExtras = { PSI_B: 0.2, LAMBDA: 0.4, N: 1.6, L: 0.5 }; // engine defaults: written back only when they differ
-export const unitsOf = (session) => (session.unitSystem === 0 ? { rate: "in/hr", len: "ft", area: "ft²" } : { rate: "mm/hr", len: "m", area: "m²" });
+export const unitsOf = (session) => (session.unitSystem === "SI" ? { rate: "mm/hr", len: "m", area: "m²" } : { rate: "in/hr", len: "ft", area: "ft²" }); // the session's "US" or "SI"
 const num = (v) => (blankish(v) ? NaN : Number(v));
 sections.aquifer = {
   title: "2D aquifer",

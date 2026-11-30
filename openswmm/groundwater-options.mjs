@@ -84,7 +84,7 @@ function cardSpecs(kind) {
     { title: "Groundwater processes", fields: PROCESS.map((k) => all.find((f) => f.key === k)), store: "process" },
   ];
 }
-const unitOf = (session, u) => (u && typeof u === "object" ? u[session.unitSystem === 0 ? "US" : "SI"] : u);
+const unitOf = (session, u) => (u && typeof u === "object" ? u[session.unitSystem === "SI" ? "SI" : "US"] : u);
 
 /** The option cards (sections.mjs shape); a note for a model without a mesh. */
 export function groundwaterGroups(session, kind) {

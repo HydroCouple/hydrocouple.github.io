@@ -2859,7 +2859,7 @@ export class ModelSession {
       columns: [
         { key: "node", label: "Node", type: "choice", choices: this.solver.nodes.ids },
         { key: "cd", label: "Cd (blank: 2D options)", type: "number", blank: true },
-        { key: "area", label: "Area (" + (this.unitSystem === 0 ? "ft²" : "m²") + "; blank: the structure's)", type: "number", blank: true },
+        { key: "area", label: "Area (" + (this.unitSystem === "SI" ? "m²" : "ft²") + "; blank: the structure's)", type: "number", blank: true },
       ],
       rows: map.rows
         .filter((r) => r.triangle === i)

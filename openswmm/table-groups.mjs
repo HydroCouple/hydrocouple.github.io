@@ -167,7 +167,7 @@ export function tableGroups(session, kind, id) {
         key: "ard",
         title: "Transport (ARD)",
         fields: [
-          { name: "disp", label: "Dispersion coefficient", unit: session.unitSystem === 0 ? "ft²/s" : "m²/s", type: "number", value: own ? own.values.value : "" },
+          { name: "disp", label: "Dispersion coefficient", unit: session.unitSystem === "SI" ? "m²/s" : "ft²/s", type: "number", value: own ? own.values.value : "" },
           ...speciesFields(
             session,
             s.rows.filter((r) => same(r.values.element, id)),

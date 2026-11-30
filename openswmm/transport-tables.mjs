@@ -79,7 +79,7 @@ const tables = {
     title: "Conduit dispersion",
     columns: (session) => [
       { key: "conduit", label: "Conduit", type: "choice", choices: conduits(session.solver) },
-      { key: "value", label: "Coefficient (" + (session.unitSystem === 0 ? "ft²/s" : "m²/s") + ")", type: "number" },
+      { key: "value", label: "Coefficient (" + (session.unitSystem === "SI" ? "m²/s" : "ft²/s") + ")", type: "number" },
     ],
     read: (s) => s.transport.conduitDispersion.map((r) => ({ values: { conduit: s.links.getId(r.linkIndex), value: r.value } })),
     check: (session, row, label) => {

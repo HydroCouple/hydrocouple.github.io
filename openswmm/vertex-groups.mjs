@@ -30,7 +30,7 @@ function couplingOf(session, v) {
 export function vertexGroups(session, key) {
   const v = vertexOf(session, key),
     c = session.cells,
-    unit = session.unitSystem === 0 ? "ft" : "m",
+    unit = session.unitSystem === "SI" ? "m" : "ft",
     k = couplingOf(session, v);
   const coupled = { name: "node", in: session.solver.nodes.ids };
   return [
