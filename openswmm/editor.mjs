@@ -96,10 +96,11 @@ export class Editor {
    * @param {{length: (points: number[][]) => number}} o.measure a polyline's length on the map in the
    *   model's units (a moved node's or reshaped link's conduits take it, as with the desktop's auto-length)
    */
-  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, place, download }) {
+  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, vectors, place, download }) {
     this.download = download; // R2b: a file for the user (a lookup table's CSV)
     this.runFile = runFile; // the current run's output ending in a suffix, or null (H5a: the heat overview)
     this.rasters = rasters; // R1: the project's raster layers [{id, name, bands, bytes}]
+    this.vectors = vectors; // R2v: the feature layers placed on the model [{id, name, features (model coordinates), fields}]
     this.place = place; // R1: where the model sits ({crs, anchor}), for sampling a raster in the session
     this.onApply = onApply;
     this.onModel = onModel; // the session's model was opened or edited (V4c: the map rereads its attributes)
@@ -764,16 +765,17 @@ export class Editor {
     const text = rasters.length ? "Sample a raster layer's band at nodes, along conduits or over 2D cells into Spatial properties rows." : "Add a raster layer (File › Add raster layer…) to assign heat properties from it.";
     return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "From a raster layer" }), node("p", { className: "hint", textContent: text }), open);
   }
-  /** R2: the desktop's "Assign 2D Cell Data" from a raster layer — cell parameters sampled over the cells. */
+  /** R2: the desktop's "Assign 2D Cell Data" from a raster or (R2v) a feature layer — cell parameters sampled over the cells. */
   meshAssignCard() {
-    const rasters = this.rasters?.() || [];
-    const open = node("button", { type: "button", className: "tb ghost", textContent: "Assign 2D cell data…", disabled: !rasters.length });
+    const any = (this.rasters?.() || []).length + (this.vectors?.() || []).length > 0;
+    const open = node("button", { type: "button", className: "tb ghost", textContent: "Assign 2D cell data…", disabled: !any });
     open.onclick = () => this.openMeshAssign();
-    const text = rasters.length ? "Manning n, initial depth, water surface or velocity of every cell, or of the selected ones, from a raster layer's bands." : "Add a raster layer (File › Add raster layer…) to assign cell parameters from it.";
-    return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "From a raster layer" }), node("p", { className: "hint", textContent: text }), open);
+    const text = any ? "Manning n, initial depth, water surface or velocity of every cell, or of the selected ones, from a raster layer's bands or a feature layer's fields." : "Add a raster layer (File › Add raster layer…) or a feature layer (File › Add feature layer…) to assign cell parameters from it.";
+    return node("div", { className: "record-card" }, node("h4", { className: "group-title", textContent: "From a raster or feature layer" }), node("p", { className: "hint", textContent: text }), open);
   }
   async openMeshAssign() {
     const rasters = this.rasters?.() || [],
+      vectors = this.vectors?.() || [],
       cells = this.selectedCells();
     let fields;
     try {
@@ -782,6 +784,10 @@ export class Editor {
       return this.fail(e);
     }
     const options = (o) => {
+      if (o.source === "vector") {
+        const v = vectors.find((x) => x.id === o.vectorId);
+        return { ...o, vector: { name: v.name, features: v.features, fields: v.fields }, cells: o.selected ? cells : null };
+      }
       const r = rasters.find((x) => x.id === o.rasterId);
       return { ...o, raster: { name: r.name, bytes: r.bytes }, place: this.place?.(), cells: o.selected ? cells : null };
     };
@@ -789,6 +795,7 @@ export class Editor {
       "Assign 2D Cell Data",
       meshAssignView({
         rasters: rasters.map((r) => [r.id, r.name, r.bands]),
+        vectors: vectors.map((v) => [v.id, v.name, v.fields]),
         fields,
         samplings,
         selected: cells.length,

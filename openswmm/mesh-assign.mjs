@@ -8,12 +8,14 @@
  */
 import { openRaster, modelToRaster, pixelOf, cellValues, bilinearAt, integerBand, valueAt } from "./rasters.mjs";
 import { placement } from "./crs.mjs";
+import { vectorCellValues, cellCentroid } from "./vector-sample.mjs";
 
 export const samplings = [
   ["centroid", "Cell centroid (point sample)"],
   ["auto", "Overlay — automatic (by source type)"],
   ["mean", "Overlay — area-weighted mean"],
   ["majority", "Overlay — majority (largest share)"],
+  ["nn", "Natural neighbor"],
 ];
 const PREVIEW_ROWS = 500;
 
@@ -28,7 +30,10 @@ async function rasterOf({ name, bytes }) {
 /**
  * The plan: {fields: [{path, label, cells, after}], rows (the first 500: cell, parameter, before, after),
  * changes, noData, sampling (as resolved)} or {error}. `o` = {raster: {name, bytes}, place: {crs, anchor},
- * targets: [{path, band (1-based)}], sampling, scale, offset, cells (0-based) or null for all}.
+ * targets: [{path, band (1-based)}], sampling, scale, offset, cells (0-based) or null for all}; or, for a
+ * feature layer (R2v), `vector` = {name, features (model coordinates), fields: [{name, numeric}]} with
+ * targets [{path, field}] and `laplace` for natural-neighbor sampling. As the desktop's, a field's values
+ * are read as numbers (text that does not parse is no value) and are not scaled or offset.
  */
 export async function meshAssignPlan(session, o) {
   const fields = new Map(session.meshAssignFields().map(([path, label]) => [path, label]));
@@ -38,38 +43,48 @@ export async function meshAssignPlan(session, o) {
   if (new Set(o.targets.map((t) => t.path)).size !== o.targets.length) return { error: "Each parameter is a target once." };
   if (o.targets.some((t) => !fields.has(t.path))) return { error: "Choose the target parameters among the cell parameters." };
   if (!samplings.some(([k]) => k === o.sampling)) return { error: "Choose how cells are sampled." };
-  const scale = Number(o.scale ?? 1),
-    offset = Number(o.offset ?? 0);
+  const scale = o.vector ? 1 : Number(o.scale ?? 1),
+    offset = o.vector ? 0 : Number(o.offset ?? 0);
   if (!Number.isFinite(scale) || !Number.isFinite(offset)) return { error: "The scale and offset are numbers." };
-  let raster, model;
-  try {
-    raster = await rasterOf(o.raster);
-    model = await placement(o.place ?? {});
-  } catch (e) {
-    return { error: e.message || String(e) };
-  }
-  if (!model) return { error: "Assign a coordinate system to the model before sampling a raster." };
-  if (o.targets.some((t) => !(Number.isInteger(t.band) && t.band >= 1 && t.band <= raster.bands.length))) return { error: raster.name + " has bands 1 to " + raster.bands.length + "." };
-  const to = await modelToRaster(raster, model);
   const cells = o.cells?.length ? [...new Set(o.cells.map((i) => Math.trunc(Number(i))))].filter((i) => i >= 0 && i < n) : [...Array(n).keys()];
   if (!cells.length) return { error: "No 2D cells are selected." };
   const C = session.cells,
     rings = cells.map((i) => C.verts[i].map((v) => [C.vx[v], C.vy[v]]));
+  // Each target's values from its source: a raster band, or a feature layer's numeric field (R2v).
+  let sample;
+  if (o.vector) {
+    const layer = o.vector,
+      missing = o.targets.find((t) => !layer.fields.some((f) => f.name === t.field));
+    if (missing) return { error: missing.field ? 'Field "' + missing.field + '" is not in ' + layer.name + "." : "Every target row needs a source field." };
+    sample = (t) => vectorCellValues(layer.features, t.field, true, rings, o.sampling, { laplace: !!o.laplace });
+  } else {
+    if (o.sampling === "nn") return { error: "Natural-neighbor sampling takes a point layer, not a raster." };
+    let raster, model;
+    try {
+      raster = await rasterOf(o.raster);
+      model = await placement(o.place ?? {});
+    } catch (e) {
+      return { error: e.message || String(e) };
+    }
+    if (!model) return { error: "Assign a coordinate system to the model before sampling a raster." };
+    if (o.targets.some((t) => !(Number.isInteger(t.band) && t.band >= 1 && t.band <= raster.bands.length))) return { error: raster.name + " has bands 1 to " + raster.bands.length + "." };
+    const to = await modelToRaster(raster, model);
+    sample = (t) => {
+      const band = t.band - 1,
+        mode = o.sampling === "auto" ? (integerBand(raster, band) ? "majority" : "mean") : o.sampling;
+      if (mode !== "centroid") return { ...cellValues(raster, band, to, rings, mode), mode };
+      const values = rings.map((ring) => bilinearAt(raster, band, ...pixelOf(raster, ...to(...cellCentroid(ring)))));
+      return { values, mode };
+    };
+  }
   const rows = [],
     out = [];
   let noData = 0,
     changes = 0;
   for (const t of o.targets) {
-    const band = t.band - 1,
-      mode = o.sampling === "auto" ? (integerBand(raster, band) ? "majority" : "mean") : o.sampling;
-    let values;
-    if (mode === "centroid")
-      values = rings.map((ring) => {
-        const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length,
-          cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
-        return bilinearAt(raster, band, ...pixelOf(raster, ...to(cx, cy)));
-      });
-    else values = cellValues(raster, band, to, rings, mode).values;
+    const sampled = sample(t);
+    if (sampled.error) return { error: sampled.error };
+    const { values, mode } = sampled;
     const before = session.cellFieldValues(t.path, cells),
       field = { path: t.path, label: fields.get(t.path), sampling: mode, cells: [], after: [] };
     values.forEach((v, k) => {
@@ -178,8 +193,9 @@ const sameRow = (a, b) => !!a && !!b && a.method === b.method && a.dest === b.de
  * per-cell overrides (a cell already resolving to its row through its tag left alone when `keepInherited`)
  * or as region defaults (one per key naming an existing region tag). `o` = {raster, place, keyBand,
  * key2Band (or null), table, sampling ("centroid" | "majority"), writeAs ("cells" | "tag"),
- * keepInherited, cells}. Returns {rows (preview), records (the next authored rows), changes, noData,
- * unmatched, inherited, unmatchedTags, writeAs} or {error}.
+ * keepInherited, cells}; or, for a feature layer (R2v), `vector` with keyField and key2Field (a field's
+ * value at the centroid, or the largest share). Returns {rows (preview), records (the next authored rows),
+ * changes, noData, unmatched, inherited, unmatchedTags, writeAs} or {error}.
  */
 export async function infilLookupPlan(session, o) {
   const n = session.cells?.mannings?.length ?? 0;
@@ -187,32 +203,42 @@ export async function infilLookupPlan(session, o) {
   const t = o.table;
   if (!t?.entries?.length && !t?.fallback) return { error: "Add lookup rows (or load a lookup table) first." };
   if (o.sampling !== "centroid" && o.sampling !== "majority") return { error: "Keys are classes: sample them at the centroid or by majority." };
-  let raster, model;
-  try {
-    raster = await rasterOf(o.raster);
-    model = await placement(o.place ?? {});
-  } catch (e) {
-    return { error: e.message || String(e) };
-  }
-  if (!model) return { error: "Assign a coordinate system to the model before sampling a raster." };
-  const bands = [o.keyBand, ...(t.twoKey ? [o.key2Band] : [])];
-  if (bands.some((b) => !(Number.isInteger(b) && b >= 1 && b <= raster.bands.length))) return { error: raster.name + " has bands 1 to " + raster.bands.length + "." };
-  const to = await modelToRaster(raster, model);
   const cells = o.cells?.length ? [...new Set(o.cells.map((i) => Math.trunc(Number(i))))].filter((i) => i >= 0 && i < n) : [...Array(n).keys()];
   if (!cells.length) return { error: "No 2D cells are selected." };
   const C = session.cells,
     rings = cells.map((i) => C.verts[i].map((v) => [C.vx[v], C.vy[v]]));
-  const keysOf = (band) =>
-    o.sampling === "majority"
-      ? cellValues(raster, band - 1, to, rings, "majority").values
-      : rings.map((ring) => {
-          const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length,
-            cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
-          const v = valueAt(raster, band - 1, ...pixelOf(raster, ...to(cx, cy)));
-          return v === null ? null : Math.round(v);
-        });
-  const k1 = keysOf(bands[0]),
-    k2 = t.twoKey ? keysOf(bands[1]) : null;
+  let k1, k2;
+  if (o.vector) {
+    // R2v: a feature layer's field(s) as the keys (their values as trimmed text), at the centroid or the largest share.
+    const layer = o.vector,
+      names = [o.keyField, ...(t.twoKey ? [o.key2Field] : [])];
+    if (names.some((f) => !layer.fields.some((x) => x.name === f))) return { error: t.twoKey ? "Select the two fields that carry the classification keys." : "Select the field that carries the classification key." };
+    const keysOf = (field) => {
+      const r = vectorCellValues(layer.features, field, false, rings, o.sampling);
+      return r.error ? rings.map(() => null) : r.values;
+    };
+    [k1, k2] = [keysOf(names[0]), t.twoKey ? keysOf(names[1]) : null];
+  } else {
+    let raster, model;
+    try {
+      raster = await rasterOf(o.raster);
+      model = await placement(o.place ?? {});
+    } catch (e) {
+      return { error: e.message || String(e) };
+    }
+    if (!model) return { error: "Assign a coordinate system to the model before sampling a raster." };
+    const bands = [o.keyBand, ...(t.twoKey ? [o.key2Band] : [])];
+    if (bands.some((b) => !(Number.isInteger(b) && b >= 1 && b <= raster.bands.length))) return { error: raster.name + " has bands 1 to " + raster.bands.length + "." };
+    const to = await modelToRaster(raster, model);
+    const keysOf = (band) =>
+      o.sampling === "majority"
+        ? cellValues(raster, band - 1, to, rings, "majority").values
+        : rings.map((ring) => {
+            const v = valueAt(raster, band - 1, ...pixelOf(raster, ...to(...cellCentroid(ring))));
+            return v === null ? null : Math.round(v);
+          });
+    [k1, k2] = [keysOf(bands[0]), t.twoKey ? keysOf(bands[1]) : null];
+  }
   const inf = session.solver.surface2d.infiltration,
     records = inf.authoredRows();
   const label = (row) => methodTokens[row.method] + " " + row.params.slice(0, slotsOf[row.method]).join(" ") + (row.dest ? " → " + destTokens[row.dest] : "");

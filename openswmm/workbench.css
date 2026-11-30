@@ -605,6 +605,13 @@ dialog:has(.mesh-assign) {
 .mesh-assign table input[type="text"] {
   min-width: 5em;
 }
+/* R2v: each source's controls under its radio button (as the desktop's), the other source's dimmed. */
+.mesh-assign fieldset.source label.prop {
+  margin-left: 1.75em;
+}
+.mesh-assign fieldset.source label.prop:has(:disabled) {
+  opacity: 0.5;
+}
 /* Observation stations (O1b): the map's marker, a violet square (view.mjs observationColor). */
 .sw.station {
   background: #7c3aed;
