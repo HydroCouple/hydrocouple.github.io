@@ -133,6 +133,13 @@ test("groundwater species follow the transport switches; initial quality's sign 
   assert.throws(() => s.setScopedRows("gwInitialQuality", one({ zone: "LAYER 0", species: "TSS", value: 1 })), /choose the zone/);
   s.setScopedRows("gwInitialQuality", one({ zone: "SAT", species: "__WATER_AGE__", value: -3600 }));
   assert.equal(s.scopedRows("gwInitialQuality").rows[0].values.value, -3600);
+  // The sources table offers the same species (the desktop's speciesChoices), and a source's own species stays.
+  tr.set("TRANSPORT_POLLUTANTS", "NO");
+  assert.deepEqual(s.gwSources().species, [["__WATER_AGE__", "Water age"]]);
+  s.setGwSources([{ name: "W1", scope: "GLOBAL", target: "", x: "", y: "", flow: 0.01, series: "", scale: 1, terms: [{ species: "tss", kind: "CONC", value: 5, series: "" }] }]);
+  assert.deepEqual(s.gwSources().species.map(([v]) => v), ["__WATER_AGE__", "TSS"], "a row's species is still offered");
+  tr.set("TRANSPORT_POLLUTANTS", "YES");
+  s.setGwSources([]);
   // A FILE reference: its rows are not the table's, stay on save, and the note names them.
   const enc = (t) => new TextEncoder().encode(t);
   const f = new ModelSession(await create());

@@ -343,6 +343,7 @@ export async function aquiferAssignPlan(session, o) {
     if (!why && (/[\s";[\]]/.test(tag) || tag.length > 60)) why = '"' + tag + '" is not a usable tag';
     if (!why && (members.get(tag) ?? 0) > inside) why = "tag " + tag + " is also carried by " + ((members.get(tag) ?? 0) - inside) + " cell(s) outside the assignment";
     if (!why && leaving.length && !o.allowRetag) why = "cells would be moved out of tag(s) " + leaving.join(", ") + ", whose rows they would stop inheriting";
+    if (!why) why = orphanedTagReason(tags, assigned.map((a) => a.cell), tag, tagReferences(session));
     if (strategy === "TAG" && why) return { error: "One TAG row cannot be written: " + why + "." };
     if (strategy === "AUTO" && (why || assigned.length < 2)) out.notes.push("Automatic: one CELL override per cell, because " + (why || "only one cell is assigned") + ".");
     else {
@@ -513,6 +514,7 @@ export function tagReferences(session) {
     ["gwParams", "[GW_TRANSPORT_PARAMS]"],
     ["gwSorption", "[GW_SORPTION]"],
     ["gwInitialQuality", "[GW_INITIAL_QUALITY]"],
+    ["bedQuality", "[2D_INITIAL_BED_QUALITY]"],
   ])
     for (const r of readScopedRows(session, table)) if (r.scope === "TAG") add(r.target, section);
   for (const r of readGwSources(session)) if (r.scope === "TAG") add(r.target, "[GW_SOURCES]");
@@ -521,6 +523,30 @@ export function tagReferences(session) {
 }
 
 const gwTable = (t) => t.table === "gwInitialQuality";
+/**
+ * The sections whose TAG rows the engine refuses once no cell carries their tag: the groundwater ones stop the
+ * deck from opening, the 2D quality ones stop a run (r3x/probe-orphan-tags*.log; SurfaceQuality2D.cpp,
+ * SurfaceRouter2D.cpp, GwTransportSections.cpp resolveGwTransport). Loadings, curb length, aquifer and
+ * infiltration-default TAG rows apply to nothing instead.
+ */
+export const strictTagSections = ["[2D_COVERAGES]", "[2D_INITIAL_QUALITY]", "[2D_INITIAL_BED_QUALITY]", "[GW_TRANSPORT_PARAMS]", "[GW_SORPTION]", "[GW_INITIAL_QUALITY]", "[GW_SOURCES]"];
+/**
+ * Why moving the `moved` cells (0-based) to `newTag` would leave a tag on no cell while rows in a strict section
+ * still use it (`usage`: tag → sections, from tagReferences): "moving these cells would leave tag X on no cell, and
+ * the engine refuses [S] rows whose tag no cell carries", tags in name order; "" when none.
+ */
+export function orphanedTagReason(tagsBefore, moved, newTag, usage) {
+  const leaving = new Set(moved),
+    kept = new Set(tagsBefore.filter((t, c) => !leaving.has(c)));
+  const orphaned = [...new Set(moved.map((c) => tagsBefore[c]))].filter((t) => t && t !== newTag && !kept.has(t)).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const parts = [];
+  for (const t of orphaned) {
+    const strict = (usage.get(t) ?? []).filter((s) => strictTagSections.includes(s));
+    if (strict.length) parts.push("moving these cells would leave tag " + t + " on no cell, and the engine refuses " + strict.join(", ") + " rows whose tag no cell carries");
+  }
+  return parts.join("; ");
+}
+
 /** The table's rows as the row service reads them: scope, tag, cell (0-based), species, zone and layer (groundwater: SAT 0, UNSAT 1, LAYER 2 with its layer; else 0 and -1), value or land-use percents. */
 const fromTable = (t) => (r) => ({
   scope: r.scope,
@@ -658,6 +684,7 @@ function previewRows(r) {
     return n + " cell(s) leave tag " + k + (used.length ? " and stop inheriting its " + used.join(", ") + " rows" : " (no TAG rows use it)");
   });
   if (!why && leaving.size && !r.allowRetag) why = "cells would be moved out of another tag (" + leavingText.join("; ") + ")";
+  if (!why) why = orphanedTagReason(r.tags, items.map((it) => it.cell), tag, r.tagUsage);
   let useTag = false;
   if (r.strategy === "TAG") {
     if (why) return { error: "One TAG row cannot be written: " + why + "." };

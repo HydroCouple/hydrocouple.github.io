@@ -11,7 +11,7 @@
  */
 import { parseCrs, resolveCrs } from "./crs.mjs";
 import { fluxCellFlows, convexCell } from "./rasters.mjs";
-import { resolveScope, sourceValues, cellRing, gText, groundwaterLock, gwSnapshot, activeCells, rasterOf, polygonArea, pointInPolygonOrEdge } from "./spatial-assign.mjs";
+import { resolveScope, sourceValues, cellRing, gText, groundwaterLock, gwSnapshot, activeCells, rasterOf, polygonArea, pointInPolygonOrEdge, orphanedTagReason, tagReferences } from "./spatial-assign.mjs";
 import { readGwSources, setGwSources } from "./gw-sources.mjs";
 import { TableType } from "./vendor/engine/index.js";
 
@@ -218,7 +218,8 @@ async function fluxFlows(session, cells, rings, o) {
  * Cell sources from per-cell values (GTA previewGroundwaterTransport, Source): every cell once with a finite
  * value (NaN preserved when asked) and an active aquifer; the prefix a usable name; a region total split by
  * cell area (SCALE); one TAG source for the total, its cells tagged; else one source per cell, skipping cells
- * that add no water and no MASS. Returns {sources (new rows), cells, skipped, retag} or {error}.
+ * that add no water and no MASS; a TAG source that would leave a tag strict rows use on no cell is refused.
+ * Returns {sources (new rows), cells, skipped, retag} or {error}.
  */
 function cellSources(s, cells, values, areas, r) {
   if (!cells.length || cells.length !== values.length) return { error: "Select cells and provide one value per cell." };
@@ -269,6 +270,8 @@ function cellSources(s, cells, values, areas, r) {
     });
     if (outside) return { error: "Tag " + r.tag + " is also carried by " + outside + " cell(s) outside the selection; the TAG source would reach them too. Choose a new tag." };
     if (leaving.length && !r.allowRetag) return { error: "Selected cells carry other tags (" + leaving.join(", ") + "). Allow retagging to move them, or write CELL rows." };
+    const orphan = orphanedTagReason(s.tags, [...scope], r.tag, r.tagUsage);
+    if (orphan) return { error: "One TAG source cannot be written: " + orphan + "." };
     const after = s.tags.map((old, c) => (scope.has(c) ? r.tag : old)),
       active = activeCells(s.aquifers, after);
     for (const c of scope) if (!active[c]) return { error: "Retagging would leave a selected cell without an active aquifer." };
@@ -402,7 +405,7 @@ export async function sourceAssignPlan(session, o) {
       if (source.error) return source;
       values = source.values;
     }
-    plan = cellSources(s, cells, values, areas, { prefix, total, flowSeries, terms, tag, allowRetag: !!o.allowRetag, skipNoData: flux ? o.coverage === "valid-area" : !!o.skipNoData });
+    plan = cellSources(s, cells, values, areas, { prefix, total, flowSeries, terms, tag, allowRetag: !!o.allowRetag, tagUsage: tag ? tagReferences(session) : new Map(), skipNoData: flux ? o.coverage === "valid-area" : !!o.skipNoData });
   }
   if (plan.error) return plan;
   // The preview table: each changed cell's new sources (DLG finishPreview).

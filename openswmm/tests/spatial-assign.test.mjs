@@ -14,13 +14,14 @@
 // extraction sources ([GW_SOURCES]) appended per cell, as a region total split by area, or as one TAG source; species
 // terms and series with the desktop's checks; one source per point feature (CELL, XY, names, unplaced points
 // listed); a raster's water flux density integrated over the exact pixel ∩ cell overlap. R3e: the whole-mesh
-// reviews of ET and seepage defaults and of infiltration ownership.
+// reviews of ET and seepage defaults and of infiltration ownership. Follow-up: a retag never leaves a tag on no cell
+// while rows the engine then refuses still use it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import create from "../vendor/engine/openswmm_engine.js";
 import { ModelSession } from "../model.mjs";
-import { parsePolygonWkt, resolveScope, sourceValues, cellRing, parseClassLookup, sharesToPercents, gText, polygonArea, pointInPolygonOrEdge } from "../spatial-assign.mjs";
+import { parsePolygonWkt, resolveScope, sourceValues, cellRing, parseClassLookup, sharesToPercents, gText, polygonArea, pointInPolygonOrEdge, orphanedTagReason, tagReferences } from "../spatial-assign.mjs";
 import { zonalCellAreas, convexCell } from "../rasters.mjs";
 import { cellCentroid } from "../vector-sample.mjs";
 
@@ -548,6 +549,40 @@ test("sources from point features (CELL and XY, names, unplaced points listed) a
   assert.deepEqual([wf.changed, s.gwSources().rows[0].name], [n, "Assigned_cell_1"]);
   s.restoreSources(wf.before);
   assert.deepEqual(s.gwSources().rows, []);
+  s.close();
+});
+
+test("a retag never leaves a tag on no cell while rows the engine refuses then still use it", async () => {
+  const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
+  const tags0 = [...s.cells.tag],
+    all = [...tags0.keys()];
+  // The rule: only a tag no other cell keeps, and only for the strict sections, in name order.
+  const usage = new Map([["vault", ["[2D_LOADINGS]", "[GW_SORPTION]"]], ["b", ["[2D_COVERAGES]"]]]);
+  assert.equal(orphanedTagReason(["a", "vault", "b", "b"], [1, 2, 3], "NEW", usage), "moving these cells would leave tag b on no cell, and the engine refuses [2D_COVERAGES] rows whose tag no cell carries; moving these cells would leave tag vault on no cell, and the engine refuses [GW_SORPTION] rows whose tag no cell carries");
+  assert.equal(orphanedTagReason(["a", "vault", "b", "b"], [1, 2], "NEW", usage), "moving these cells would leave tag vault on no cell, and the engine refuses [GW_SORPTION] rows whose tag no cell carries", "b keeps cell 4");
+  assert.equal(orphanedTagReason(["a", "vault"], [1], "NEW", new Map([["vault", ["[2D_LOADINGS]", "[2D_AQUIFER]"]]])), "", "loadings and aquifer rows apply to nothing instead");
+  assert.equal(orphanedTagReason(["a", "vault"], [1], "vault", usage), "", "staying in its tag");
+  // A [GW_SORPTION] row on the vault tag: moving its only cell is refused on every TAG path.
+  s.setScopedRows("gwSorption", [{ scope: "TAG", target: "vault", values: { species: "TSS", kd: 0.5, decay: "" } }]);
+  assert.deepEqual(tagReferences(s).get("vault"), ["[GW_SORPTION]"]);
+  const why = "moving these cells would leave tag vault on no cell, and the engine refuses [GW_SORPTION] rows whose tag no cell carries";
+  const coverageAll = (more) => s.rowAssignPlan(coverage({ mode: "all" }, { allowRetag: true, ...more }));
+  assert.equal((await coverageAll({ strategy: "TAG", tag: "LAND" })).error, "One TAG row cannot be written: " + why + ".");
+  const auto = await coverageAll({ strategy: "AUTO" });
+  assert.deepEqual([auto.tagRow, auto.notes[0]], [false, "Automatic: one CELL row per cell, because " + why + "."]);
+  assert.equal((await s.aquiferAssignPlan({ target: "KS", route: "manual", value: 2, scope: { mode: "all" }, strategy: "TAG", tag: "WET", allowRetag: true })).error, "One TAG row cannot be written: " + why + ".");
+  assert.equal((await s.sourceAssignPlan({ target: "FLOW", route: "manual", value: 0.01, scope: { mode: "all" }, strategy: "TAG", tag: "WELLS", allowRetag: true, sourceName: "Assigned", distribution: "total", flowSeries: "", terms: [] })).error, "One TAG source cannot be written: " + why + ".");
+  // Cells that leave vault but not all of it, or a vault used only by buildup rows, still move.
+  assert.equal((await s.rowAssignPlan(coverage({ mode: "cells", text: "1,2" }, { strategy: "TAG", tag: "LAND" }))).tagRow, true);
+  s.setScopedRows("gwSorption", []);
+  s.setScopedRows("loading", [{ scope: "TAG", target: "vault", values: { species: "TSS", value: 3 } }]);
+  assert.equal((await coverageAll({ strategy: "TAG", tag: "LAND" })).tagRow, true);
+  // Bed quality TAG rows are named too (the engine refuses them unmatched).
+  s.setScopedRows("bedQuality", [{ scope: "TAG", target: "vault", values: { species: "TSS", value: 1 } }]);
+  assert.deepEqual(tagReferences(s).get("vault"), ["[2D_LOADINGS]", "[2D_INITIAL_BED_QUALITY]"]);
+  assert.equal((await coverageAll({ strategy: "TAG", tag: "LAND" })).error, "One TAG row cannot be written: moving these cells would leave tag vault on no cell, and the engine refuses [2D_INITIAL_BED_QUALITY] rows whose tag no cell carries.");
+  assert.deepEqual([...s.cells.tag], tags0, "nothing was written");
+  assert.ok(all.length === 8);
   s.close();
 });
 

@@ -7,7 +7,7 @@
  * first, by the desktop's rules. (The map's markers come from the deck: view.mjs sketch.)
  */
 import { CellScope } from "./vendor/engine/index.js";
-import { species } from "./surface-sections.mjs";
+import { species, gwSpecies } from "./surface-sections.mjs";
 
 const same = (a, b) => String(a).toUpperCase() === String(b).toUpperCase();
 const blank = (v) => v === "" || v === null || v === undefined;
@@ -30,12 +30,19 @@ export function readGwSources(session) {
   }));
 }
 
-/** What the dialog offers: the sources, species, time series, tags and cell count. */
+/**
+ * What the dialog offers: the sources, the species (those the aquifer carries — the transport switches, no wall
+ * species — then any a source already names, as the desktop's speciesChoices), time series, tags and cell count.
+ */
 export function gwSourcesData(session) {
   if (!session.cells?.mannings?.length) throw new Error("This model has no 2D surface.");
+  const rows = readGwSources(session),
+    labels = Object.fromEntries(species(session)),
+    choices = gwSpecies(session).map((s) => s.id);
+  for (const r of rows) for (const t of r.terms) if (t.species && !choices.includes(t.species)) choices.push(t.species);
   return {
-    rows: readGwSources(session),
-    species: species(session),
+    rows,
+    species: choices.map((v) => [v, labels[v] ?? v]),
     series: session.timeseriesIds(),
     tags: [...new Set(session.cells.tag.filter(Boolean))].sort(),
     cells: session.cells.mannings.length,
@@ -44,7 +51,8 @@ export function gwSourcesData(session) {
 
 /** Every problem with the rows, as the desktop's Sources tab checks them (empty when they are good). */
 export function checkGwSources(session, rows) {
-  const { species: known, series, tags, cells } = gwSourcesData(session);
+  const { series, tags, cells } = gwSourcesData(session),
+    known = species(session); // what the engine takes (the offered list is narrower)
   const errors = [],
     names = new Set();
   const seriesOk = (s) => blank(s) || series.some((x) => same(x, s));
@@ -87,7 +95,8 @@ export function setGwSources(session, rows) {
   const errors = checkGwSources(session, rows);
   if (errors.length) throw new Error(errors.join(" "));
   const before = readGwSources(session),
-    { species: known, series, tags } = gwSourcesData(session),
+    { series, tags } = gwSourcesData(session),
+    known = species(session),
     tr = session.solver.surface2d.groundwater.transport;
   const canon = (list, v) => list.find((x) => same(x, v)) ?? v;
   const put = (list) => {
