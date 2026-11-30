@@ -1,6 +1,7 @@
 /**
- * The Assign spatial values dialog (interaction phases R3a-R3d), as the desktop's groundwaterassigndialog.cpp:
- * the target (aquifer properties; the groundwater initial concentration with its species, zone and soil layer;
+ * The Assign spatial values dialog (interaction phases R3a-R3e), as the desktop's groundwaterassigndialog.cpp:
+ * the target (aquifer properties; the whole-mesh reviews of ET and seepage defaults and of infiltration
+ * ownership; the groundwater initial concentration with its species, zone and soil layer;
  * injection / extraction sources with their name prefix, distribution, flow series, point placement and
  * species terms, a raster's rates or water flux density;
  * the surface-quality rows: land-use coverage, initial buildup, curb length,
@@ -22,7 +23,7 @@ const num = (v) => (v === "" || v === null || v === undefined ? "—" : String(+
 
 /**
  * @param {object} o
- * @param {{targets: Array<{key, label, kind, units, lock}>, tags: string[], landUses: string[], loadingSpecies, surfaceSpecies, gwSpecies: Array<{id, units, massUnits}>, series: string[]}} o.info the session's spatialAssignInfo
+ * @param {{targets: Array<{key, label, kind, units, lock}>, tags: string[], landUses: string[], loadingSpecies, surfaceSpecies, gwSpecies: Array<{id, units, massUnits}>, series: string[], process: {et, link, auto, wilting, mode, unit}}} o.info the session's spatialAssignInfo
  * @param {string} o.target the target to open on
  * @param {number} o.selected cells selected on the map
  * @param {number|null} o.invoking the cell the dialog was opened from (0-based), or null
@@ -54,6 +55,39 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
   ])
     zone.add(new Option(label, v));
   const qualityLayer = el("input", { type: "number", min: 1, max: 128, step: 1, value: 1, ariaLabel: "Soil layer", title: "One-based layer, counted from the surface. Requires separate soil-layer chemistry and a SIGMA column." });
+  // The whole-mesh reviews (R3e): ET, seepage and wilting as authored; removing conflicting surface overrides.
+  const p0 = info.process ?? { et: "AUTO", link: "DEFAULT", auto: true, wilting: 150, mode: "", unit: "m" };
+  const processEt = el("select", { ariaLabel: "Groundwater ET" });
+  for (const [label, v] of [
+    ["Automatic", "AUTO"],
+    ["None", "NONE"],
+    ["Boundary ET", "BOUNDARY_ET"],
+    ["Capillary rise (same as None)", "CAPILLARY_RISE"],
+    ["Both", "BOTH"],
+  ])
+    processEt.add(new Option(label, v));
+  processEt.value = p0.et;
+  const processLink = el("select", { ariaLabel: "Link seepage" });
+  for (const [label, v] of [
+    ["Automatic", "DEFAULT"],
+    ["One way", "ONE_WAY"],
+    ["Two way", "TWO_WAY"],
+    ["Off", "NONE"],
+  ])
+    processLink.add(new Option(label, v));
+  processLink.value = p0.link;
+  const wiltingAuto = el("input", { type: "checkbox", checked: p0.auto, ariaLabel: "Automatic wilting suction (150 m)" });
+  const wilting = el("input", { type: "number", min: 1e-9, max: 1e9, step: "any", value: +Number(p0.wilting).toFixed(9), ariaLabel: "Wilting suction" });
+  const wiltingRow = el("label", { className: "check" }, wiltingAuto, el("span", { textContent: "Automatic wilting suction (150 m)" }));
+  // Wilting applies only while ET resolves to boundary ET (hydrothermalstate.h groundwaterEtState).
+  const refreshEt = () => {
+    const mode = processEt.value === "AUTO" ? (p0.mode === "PER_SUBCATCH" ? "NONE" : "BOTH") : processEt.value,
+      boundary = mode === "BOUNDARY_ET" || mode === "BOTH";
+    wiltingAuto.disabled = !boundary;
+    wilting.disabled = !boundary || wiltingAuto.checked;
+  };
+  const removeOverrides = el("input", { type: "checkbox", ariaLabel: "Remove the reviewed explicit surface overrides that conflict with aquifer ownership" });
+  const removeRow = el("label", { className: "check" }, removeOverrides, el("span", { textContent: "Remove the reviewed explicit surface overrides that conflict with aquifer ownership" }));
   // Injection / extraction source controls (R3d).
   const sourceName = el("input", { type: "text", value: "Assigned", ariaLabel: "Source name prefix", spellcheck: false });
   const distribution = el("select", { ariaLabel: "Flow and MASS distribution" });
@@ -235,7 +269,14 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     rasterMeaning: row("Raster values", rasterMeaning),
     densityUnits: row("Density units", densityUnits),
     coverage: row("Raster coverage", coverageSel),
+    processEt: row("Groundwater ET", processEt),
+    processLink: row("Link seepage", processLink),
+    wilting: row("Wilting suction (" + (p0.unit ?? "m") + ")", wilting),
+    scope: row("Scope", scope),
+    route: row("Input method", route),
+    strategy: row("Write as", strategy),
   };
+  const intro = el("p", { className: "hint", textContent: "Select cells on the map (Box or Lasso) before opening, or enter cells below. Groundwater properties are written as explicit cell overrides that stop inheriting later property changes. Surface-quality and initial-quality rows are written as CELL rows, or as one TAG row for cells tagged for it." });
   const skipRow = el("label", { className: "check" }, skip, el("span", { textContent: "Preserve cells with NoData / no coverage (otherwise refuse the batch)" })),
     retagRow = el("label", { className: "check" }, allowRetag, el("span", { textContent: "Allow moving cells out of another tag (the preview lists what they stop inheriting)" }));
   function invalidate() {
@@ -285,10 +326,26 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     rows.band.hidden = route.value !== "raster";
     skipRow.hidden = manual || flux; // flux: the coverage policy
     rows.tagName.hidden = retagRow.hidden = strategy.value === "CELL";
+    // A review covers the whole mesh: only its own controls (the desktop hides the form's other rows).
+    const process = key === "ET_POLICY",
+      ownership = key === "INFILTRATION_OWNERSHIP",
+      review = process || ownership;
+    rows.processEt.hidden = rows.processLink.hidden = rows.wilting.hidden = wiltingRow.hidden = !process;
+    rows.scope.hidden = rows.route.hidden = rows.strategy.hidden = false;
+    removeRow.hidden = !ownership;
+    intro.hidden = review;
+    if (review) {
+      for (const r of Object.values(rows)) if (r !== rows.processEt && r !== rows.processLink && r !== rows.wilting) r.hidden = true;
+      skipRow.hidden = retagRow.hidden = explanation.hidden = termRow.hidden = true;
+    }
+    refreshEt();
     fillSource();
     invalidate();
   };
   for (const c of [targetSel, scope, route, strategy, source, gwSpeciesSel, zone, flowSeries, rasterMeaning]) c.addEventListener("change", sync);
+  for (const c of [processEt, wiltingAuto]) c.addEventListener("change", refreshEt);
+  for (const c of [processEt, processLink, wiltingAuto, removeOverrides]) c.addEventListener("change", invalidate);
+  wilting.addEventListener("input", invalidate);
   for (const c of [distribution, pointPlacement, densityUnits, coverageSel]) c.addEventListener("change", invalidate);
   for (const c of [sourceName, pointName]) c.addEventListener("input", invalidate);
   for (const c of [details, value, field, band, sampling, scale, offset, skip, tagName, allowRetag, lookup, qualityLayer]) c.addEventListener("input", invalidate);
@@ -321,15 +378,35 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     rasterMeaning: rasterMeaning.value,
     densityUnits: densityUnits.value,
     coverage: coverageSel.value,
+    et: processEt.value,
+    link: processLink.value,
+    wilting: wiltingAuto.checked ? "AUTO" : +Number(wilting.value).toFixed(9), // the desktop's spin box: 9 decimals
+    removeExplicit: removeOverrides.checked,
     lookup: lookup.value,
   });
   preview.onclick = async () => {
-    if (route.value !== "manual" && !source.value) return void (status.textContent = route.value === "raster" ? "Add a raster layer first (File › Add raster layer…)." : "Add a feature layer first (File › Add feature layer…).");
+    const review = targetSel.value === "ET_POLICY" || targetSel.value === "INFILTRATION_OWNERSHIP";
+    if (!review && route.value !== "manual" && !source.value) return void (status.textContent = route.value === "raster" ? "Add a raster layer first (File › Add raster layer…)." : "Add a feature layer first (File › Add feature layer…).");
     preview.disabled = true;
     status.textContent = "Preparing a preview…";
     try {
       const plan = await onPreview(options());
       if (plan.error) return void (status.textContent = plan.error);
+      if (plan.kind === "ownership") {
+        // Every cell's owner, inherited source and reviewed action; conflicts flagged (the desktop shades them).
+        heading(["Cell", "Owner", "Inherited source", "Reviewed action / reason"]);
+        body.replaceChildren(...plan.rows.map((r) => el("tr", {}, ...[String(r.cell), r.owner, r.source, r.reason].map((t, k) => el("td", { textContent: t, ...(k === 3 && r.conflict ? { className: "conflict", style: "background: var(--flag-soft); color: var(--flag-ink)" } : {}) })))));
+        status.textContent = plan.status;
+        apply.disabled = plan.blocked || !plan.changed;
+        return;
+      }
+      if (plan.kind === "process") {
+        heading(["Cell", "Before: authored / effective", "After: authored / effective"]);
+        body.replaceChildren(...plan.rows.map((r) => el("tr", {}, ...[String(r.cell), r.before, r.after].map((t) => el("td", { textContent: t })))));
+        status.textContent = plan.status;
+        apply.disabled = !plan.changed;
+        return;
+      }
       const text = (v) => (["rows", "gwquality", "sources"].includes(plan.kind) ? v : num(v)); // row and source targets come as the desktop's texts
       heading(plan.kind === "gwquality" || plan.kind === "sources" ? ["Cell", "Previous records", "Reviewed value / series"] : ["Cell", "Old effective value", "New value"]);
       body.replaceChildren(...plan.rows.map((r) => el("tr", {}, el("td", { textContent: String(r.cell) }), el("td", { textContent: text(r.before) }), el("td", { textContent: text(r.after) }))));
@@ -377,9 +454,14 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
   return el(
     "div",
     { className: "record-editor spatial-assign" },
-    el("p", { className: "hint", textContent: "Select cells on the map (Box or Lasso) before opening, or enter cells below. Groundwater properties are written as explicit cell overrides that stop inheriting later property changes. Surface-quality and initial-quality rows are written as CELL rows, or as one TAG row for cells tagged for it." }),
+    intro,
     row("Target", targetSel),
     units,
+    rows.processEt,
+    rows.processLink,
+    wiltingRow,
+    rows.wilting,
+    removeRow,
     rows.species,
     rows.gwSpecies,
     rows.zone,
@@ -391,10 +473,10 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     rows.pointName,
     explanation,
     termRow,
-    row("Scope", scope),
+    rows.scope,
     rows.details,
     tagList,
-    row("Input method", route),
+    rows.route,
     rows.landUse,
     rows.value,
     rows.source,
@@ -408,7 +490,7 @@ export function spatialAssignView({ info, target, selected, invoking = null, ras
     rows.scale,
     rows.offset,
     skipRow,
-    row("Write as", strategy),
+    rows.strategy,
     rows.tagName,
     retagRow,
     el("div", { className: "scoped-scroll" }, el("table", { className: "events-table" }, el("thead", {}, head), body)),

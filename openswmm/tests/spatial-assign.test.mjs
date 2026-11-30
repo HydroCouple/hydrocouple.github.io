@@ -13,7 +13,8 @@
 // TAG row by the row service, the engine's sign rule, the FILE refusals, the groundwater lock. R3d: injection /
 // extraction sources ([GW_SOURCES]) appended per cell, as a region total split by area, or as one TAG source; species
 // terms and series with the desktop's checks; one source per point feature (CELL, XY, names, unplaced points
-// listed); a raster's water flux density integrated over the exact pixel ∩ cell overlap.
+// listed); a raster's water flux density integrated over the exact pixel ∩ cell overlap. R3e: the whole-mesh
+// reviews of ET and seepage defaults and of infiltration ownership.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
@@ -310,7 +311,7 @@ test("groundwater initial concentration: species with units, CELL rows by the pe
   const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
   s.setReactions(reactions);
   const info = s.spatialAssignInfo();
-  assert.deepEqual(info.targets.map((x) => x.key).slice(10, 14), ["L", "INITIAL_QUALITY", "FLOW", "SQ_COVERAGE"], "after the aquifer properties, as the desktop's list");
+  assert.deepEqual(info.targets.map((x) => x.key).slice(10, 16), ["L", "INFILTRATION_OWNERSHIP", "ET_POLICY", "INITIAL_QUALITY", "FLOW", "SQ_COVERAGE"], "after the aquifer properties, as the desktop's list");
   assert.deepEqual(info.targets.find((x) => x.key === "INITIAL_QUALITY"), { key: "INITIAL_QUALITY", label: "Initial species concentration", kind: "gwquality", units: "", lock: null });
   assert.deepEqual(info.gwSpecies, [{ id: "TSS", units: "mg/L", massUnits: "mg/s" }, { id: "X", units: "MG", massUnits: "" }], "no wall species");
   const tags0 = [...s.cells.tag];
@@ -547,5 +548,77 @@ test("sources from point features (CELL and XY, names, unplaced points listed) a
   assert.deepEqual([wf.changed, s.gwSources().rows[0].name], [n, "Assigned_cell_1"]);
   s.restoreSources(wf.before);
   assert.deepEqual(s.gwSources().rows, []);
+  s.close();
+});
+
+test("review ET and seepage defaults: authored and effective, the forcing, written together and put back", async () => {
+  const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n");
+  const info = s.spatialAssignInfo();
+  assert.deepEqual(info.targets.filter((x) => x.kind === "review").map((x) => [x.key, x.label, x.lock]), [["INFILTRATION_OWNERSHIP", "Review / migrate infiltration ownership", null], ["ET_POLICY", "Review ET and seepage defaults", null]]);
+  assert.deepEqual(info.process, { et: "AUTO", link: "DEFAULT", auto: true, wilting: 150, mode: "MESH", unit: "m" });
+  const auto = "ET AUTO (BOTH); seepage DEFAULT (TWO_WAY); wilting Automatic: 150 m";
+  const same = s.processPlan({ et: "AUTO", link: "DEFAULT", wilting: "AUTO" });
+  assert.deepEqual([same.kind, same.cells, same.rows.length, same.rows[0], same.changed], ["process", 8, 8, { cell: 1, before: auto, after: auto }, false]);
+  assert.equal(same.status, "Reviewed global settings for 8 cells, including implicit whole-mesh coverage. Wilting values use m. Apply changes one shared configuration; Undo restores authored choices. Mesh evaporation is Forced only: prescribe mesh evaporation rates to generate atmospheric demand.");
+  // Boundary ET, one-way seepage and a custom wilting suction: written together, put back.
+  const edit = { et: "BOUNDARY_ET", link: "ONE_WAY", wilting: 2 };
+  const p = s.processPlan(edit);
+  assert.deepEqual([p.rows[0].after, p.changed], ["ET BOUNDARY_ET (BOUNDARY_ET); seepage ONE_WAY (ONE_WAY); wilting 2 m", true]);
+  const w = s.assignProcess(edit);
+  const g = s.solver.surface2d.groundwater.options;
+  assert.deepEqual([g.get("GW_ET"), g.get("LINK_SEEPAGE"), Number(g.get("WILTING_SUCTION"))], ["BOUNDARY_ET", "ONE_WAY", 2]);
+  assert.equal(s.processPlan({ ...edit, wilting: 2 + 1e-10 }).changed, false, "within 5e-10 the authored text stays");
+  assert.throws(() => s.assignProcess({ ...edit, wilting: 2 + 1e-10 }), /Nothing changes/);
+  s.restoreProcess(w.before);
+  assert.deepEqual([g.get("GW_ET"), g.get("LINK_SEEPAGE"), g.get("WILTING_SUCTION")], ["AUTO", "DEFAULT", "AUTO"]);
+  // The atmospheric-demand forcing, in the desktop's words.
+  const forcing = () => s.processPlan({ et: "AUTO", link: "DEFAULT", wilting: "AUTO" }).status.replace(/^.* Undo restores authored choices\. /, "");
+  s.solver.options.ext.set("EVAPORATION", "NO");
+  assert.equal(forcing(), "Mesh evaporation is Off: atmospheric demand is zero, including prescribed rates.");
+  s.solver.options.ext.set("EVAPORATION", "CLIMATE");
+  assert.equal(forcing(), "Base climate evaporation has no positive values. Monthly adjustments and prescribed mesh rates may still create demand; check the simulation period.");
+  s.solver.climate.evapType = 1; // MONTHLY
+  s.solver.climate.evapMonthly = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1];
+  assert.equal(forcing(), "Project climate evaporation is configured (maximum authored rate 0.6 in project evaporation units).");
+  // Refusals, in the desktop's words; 2D groundwater off locks the review.
+  assert.equal(s.processPlan({ et: "X", link: "DEFAULT", wilting: "AUTO" }).error, "Invalid groundwater process choice.");
+  assert.equal(s.processPlan({ et: "AUTO", link: "DEFAULT", wilting: -1 }).error, "Wilting suction must be Automatic or a positive finite project length.");
+  s.solver.options.ext.set("GROUNDWATER", "NO");
+  assert.match(s.processPlan({ et: "AUTO", link: "DEFAULT", wilting: "AUTO" }).error, /^2D groundwater is off\./);
+  s.close();
+});
+
+test("review / migrate infiltration ownership: owners, conflicts, removal reviewed, AQUIFER_2D to LOST, written and put back", async () => {
+  const s = await open(quality + "\n[2D_AQUIFER]\n* 0.5 3 0.4 0.05 2\n\n[2D_INFILTRATION]\n1 GREEN_AMPT 3 0.5 0.25\n\n[2D_INFILTRATION_DEFAULTS]\nvault CONSTANT 2 AQUIFER_2D\n");
+  const inf = s.solver.surface2d.infiltration,
+    ext = s.solver.options.ext;
+  // An unreviewed override on an aquifer-owned cell: shown, Apply refused.
+  const blocked = s.ownershipPlan({ removeExplicit: false });
+  assert.deepEqual([blocked.error, blocked.kind, blocked.cells, blocked.blocked, blocked.status], [undefined, "ownership", 8, true, "Explicit surface overrides conflict with aquifer ownership. Review and select their removal before Apply."]);
+  assert.deepEqual(blocked.rows.slice(0, 2), [
+    { cell: 1, owner: "Aquifer", source: "Aquifer row 1", reason: "Explicit surface cell override conflicts; select removal before Apply.", conflict: true },
+    { cell: 2, owner: "Aquifer", source: "Aquifer row 1", reason: "Capacity is computed by the aquifer.", conflict: false },
+  ]);
+  assert.deepEqual(blocked.rows[6], { cell: 7, owner: "Aquifer", source: "Aquifer row 1", reason: "Migrate obsolete AQUIFER_2D destination to LOST; coverage determines the infiltration owner.", conflict: true });
+  assert.throws(() => s.assignOwnership({ removeExplicit: false }), /Review and select their removal before Apply/);
+  // Removal reviewed: the override goes, the default's AQUIFER_2D becomes LOST.
+  const p = s.ownershipPlan({ removeExplicit: true });
+  assert.deepEqual([p.blocked, p.changed, p.rows[0].reason, p.status], [false, true, "Remove GREEN_AMPT surface override (parameters 3, 0.5, 0.25, in project units); aquifer computes capacity.", "Reviewed 8 cells. Default vault: 0 applied, 1 skipped (aquifer-owned) Original rows are preserved by Undo; Cancel changes nothing."]);
+  const rows0 = inf.authoredRows();
+  const w = s.assignOwnership({ removeExplicit: true });
+  assert.deepEqual(inf.authoredRows().map((r) => [r.cell, r.tag, r.row.method, r.row.dest]), [[-1, "vault", 5, 0]]);
+  assert.deepEqual([...inf.ownershipBulk()[2]], [0, 0, 0, 0, 0, 0, 0, 0], "no conflicts left");
+  assert.equal(s.ownershipPlan({ removeExplicit: true }).changed, false);
+  assert.throws(() => s.assignOwnership({ removeExplicit: true }), /Nothing changes/);
+  s.restoreOwnership(w.before);
+  assert.deepEqual(inf.authoredRows(), rows0);
+  // The global destination AQUIFER_2D migrates to LOST too, and comes back on undo.
+  ext.set("INFIL_DESTINATION", "AQUIFER_2D");
+  const d = s.assignOwnership({ removeExplicit: true });
+  assert.equal(ext.get("INFIL_DESTINATION"), "LOST");
+  s.restoreOwnership(d.before);
+  assert.deepEqual([ext.get("INFIL_DESTINATION"), inf.authoredRows()], ["AQUIFER_2D", rows0]);
+  ext.set("GROUNDWATER", "NO");
+  assert.match(s.ownershipPlan({}).error, /^2D groundwater is off\./);
   s.close();
 });

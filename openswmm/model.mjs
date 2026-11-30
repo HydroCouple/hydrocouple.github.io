@@ -17,6 +17,7 @@ import { heatRasterPlan, assignHeatRaster } from "./heat-raster.mjs";
 import { meshAssignPlan, assignMeshData, restoreMeshData, infilLookupPlan, assignInfilLookup } from "./mesh-assign.mjs";
 import { aquiferTargets, surfaceTargets, gwQualityTarget, unitText, groundwaterLock, qualityLock, aquiferAssignPlan, assignAquifer, restoreAquifer, rowAssignPlan, assignRows, restoreRows } from "./spatial-assign.mjs";
 import { sourceTarget, sourceUnits, seriesNames, sourceAssignPlan, assignSources, restoreSources } from "./source-assign.mjs";
+import { reviewTargets, processChoices, processPlan, assignProcess, restoreProcess, ownershipPlan, assignOwnership, restoreOwnership } from "./gw-reviews.mjs";
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
@@ -3163,11 +3164,13 @@ export class ModelSession {
     restoreMeshData(this, before);
   }
   /**
-   * Assign spatial values (R3a-R3d, spatial-assign.mjs, source-assign.mjs): the targets (aquifer properties,
-   * the groundwater initial concentration, injection / extraction sources, then the surface-quality rows)
+   * Assign spatial values (R3a-R3e, spatial-assign.mjs, source-assign.mjs, gw-reviews.mjs): the targets (aquifer
+   * properties, the infiltration ownership and ET reviews, the groundwater initial concentration, injection /
+   * extraction sources, then the surface-quality rows)
    * with their unit texts and locks, the mesh's tags, the land uses, the species of [2D_LOADINGS] and
    * [2D_INITIAL_QUALITY] ([value, label]), the groundwater species with their units ({id, units, massUnits};
-   * "" when unresolved or no mass rate) and the time series a source may follow.
+   * "" when unresolved or no mass rate), the time series a source may follow and the ET review's opening
+   * choices ({et, link, auto, wilting, mode}).
    */
   spatialAssignInfo() {
     const gw = groundwaterLock(this),
@@ -3175,6 +3178,7 @@ export class ModelSession {
     return {
       targets: [
         ...aquiferTargets.map((t) => ({ key: t.key, label: t.label, kind: "aquifer", units: unitText(this, t.key), lock: gw })),
+        ...reviewTargets.map((t) => ({ key: t.key, label: t.label, kind: "review", units: t.units, lock: gw })),
         { key: gwQualityTarget.key, label: gwQualityTarget.label, kind: "gwquality", units: "", lock: gw }, // units follow the species (the view)
         { key: sourceTarget.key, label: sourceTarget.label, kind: "sources", units: sourceUnits, lock: gw },
         ...surfaceTargets.map((t) => ({ key: t.key, label: t.label, kind: "rows", units: unitText(this, t.key), lock: sq })),
@@ -3185,6 +3189,7 @@ export class ModelSession {
       surfaceSpecies: surfaceSpecies(this, true),
       gwSpecies: gwSpecies(this).map(({ id, units, massUnits }) => ({ id, units, massUnits })),
       series: seriesNames(this),
+      process: processChoices(this),
     };
   }
   /** Assign spatial values to aquifer properties: the reviewed changes, nothing written. */
@@ -3222,6 +3227,30 @@ export class ModelSession {
   /** Put the sources and the tags back (the `before` of assignSources). */
   restoreSources(before) {
     restoreSources(this, before);
+  }
+  /** Review ET and seepage defaults (R3e): authored and effective, the forcing; nothing written. */
+  processPlan(options) {
+    return processPlan(this, options);
+  }
+  /** The reviewed ET, seepage and wilting choices written together; returns `{before}`. */
+  assignProcess(options) {
+    return assignProcess(this, options);
+  }
+  /** Put the authored ET, seepage and wilting choices back. */
+  restoreProcess(before) {
+    restoreProcess(this, before);
+  }
+  /** Review / migrate infiltration ownership (R3e): each cell's owner, source and action; nothing written. */
+  ownershipPlan(options) {
+    return ownershipPlan(this, options);
+  }
+  /** The reviewed migration written (destination, then rows); returns `{before}`. */
+  assignOwnership(options) {
+    return assignOwnership(this, options);
+  }
+  /** Put the infiltration rows and destination back. */
+  restoreOwnership(before) {
+    restoreOwnership(this, before);
   }
   /** Put the given cells' values back (the `before` of `setCells`). */
   restoreCells(path, cells, values) {
