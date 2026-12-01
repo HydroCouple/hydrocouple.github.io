@@ -29,6 +29,7 @@ import { ProfileSet, networkOf, route, pipeProfile, peakIndex, lineSamples, atSa
 import { profilePanel } from "./profile-view.mjs";
 import { RunStatus, jobRows } from "./run-status.mjs";
 import { runStatusPage } from "./run-status-view.mjs";
+import { surfacePreflight, oneDimensional } from "./preflight.mjs";
 import { vertexValues } from "./depth-style.mjs";
 import { scenarioPanel } from "./scenarios.mjs";
 import { dataPanel } from "./data-panel.mjs";
@@ -1023,6 +1024,7 @@ function launch(data) {
                     : " · a model with a 2D surface cannot yet continue from a stop"
                   : "") +
             (run.recorded ? " · restart states recorded in " + run.recorded + " (kept in the project)" : "") +
+            (data.oneDimensional ? " · 1D-only: 2D enabled but no mesh found" : "") +
             (m.result.frames ? " · 2D frames from " + run.surfaceOutput : "") +
             // A model without a 2D surface has no frames, so no time bar: say where its results are.
             (geometry?.cells?.length ? "" : " · network results in Plot and View report"),
@@ -1044,7 +1046,7 @@ function launch(data) {
       },
     });
   status(
-    data.type === "build" ? "Preparing terrain…" : "Starting local solver…",
+    data.type === "build" ? "Preparing terrain…" : data.oneDimensional ? "2D enabled but no mesh found — running 1D-only." : "Starting local solver…",
   );
   setPaused(false);
   $("pause").hidden = data.type !== "run" && data.type !== "scenarios";
@@ -1087,11 +1089,57 @@ async function start(resume) {
     status("Stop at " + $("until").value + " is before the saved state (" + clock(run.saved.seconds) + "). Clear it or choose a later time.");
     return;
   }
+  // The 2D pre-flight (O3), as the desktop's: 2D enabled but no mesh resolves → ask before a 1D-only run, which takes
+  // the deck without its 2D sections (the project keeps them).
+  const check = surfacePreflight(project);
+  if (check.warn) {
+    const asked = project;
+    starting = true;
+    const yes = await askOneDimensional(check).finally(() => (starting = false));
+    if (project !== asked) return; // another model was opened meanwhile
+    if (!yes) return status("Run canceled — 2D enabled but no mesh found.");
+  }
   launch({
     type: "run",
-    project,
+    project: check.warn ? oneDimensional(project) : project,
+    oneDimensional: check.warn,
     resume: resume ? run.files[run.saved.path] : null,
     ...settings,
+  });
+}
+/**
+ * The 2D pre-flight's question, the desktop's "2D mesh not found" (Yes / No, No the default): resolves true for a
+ * 1D-only run, false (No, or the dialog closed) to cancel.
+ */
+function askOneDimensional(check) {
+  return new Promise((resolve) => {
+    const para = (text) => Object.assign(document.createElement("p"), { textContent: text });
+    const button = (text, className = "") => Object.assign(document.createElement("button"), { type: "button", className, textContent: text });
+    const yes = button("Yes"),
+      no = button("No", "primary"),
+      actions = Object.assign(document.createElement("div"), { className: "actions" }),
+      box = Object.assign(document.createElement("div"), { className: "preflight" });
+    let answer = false;
+    yes.onclick = () => {
+      answer = true;
+      $("dialog").close();
+    };
+    no.onclick = () => $("dialog").close();
+    actions.append(yes, no);
+    box.append(
+      para(
+        "2D Surface Routing is enabled for this model (its deck has " +
+          check.sections.map((s) => "[" + s + "]").join(", ") +
+          "), but no 2D mesh was found — there is no inline mesh in the .inp and no valid [2D_MESH_FILE] reference" +
+          (check.meshFile ? " (" + check.meshFile + " is not one of the project's files)." : "."),
+      ),
+      para("The simulation will run as 1D-only, without the deck's 2D sections (the model keeps them). Generate a mesh (or open the model with its mesh file) to run the 2D solver."),
+      para("Continue with a 1D-only run?"),
+      actions,
+    );
+    $("dialog").addEventListener("close", () => resolve(answer), { once: true });
+    dialog("2D mesh not found", box);
+    no.focus();
   });
 }
 $("run").onclick = () => start(false);

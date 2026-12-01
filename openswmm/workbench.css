@@ -1322,6 +1322,10 @@ dialog::backdrop {
   color: #fff;
   font-weight: 600;
 }
+/* The 2D pre-flight's question (O3): Yes, then No, the default, at the right. */
+#content .preflight .actions {
+  justify-content: flex-end;
+}
 #content select + canvas {
   display: block;
   margin: 12px 0;
