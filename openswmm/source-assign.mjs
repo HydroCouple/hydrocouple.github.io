@@ -9,7 +9,7 @@
  * pollutant's mass rate). A raster gives each cell's rate at its centroid, or integrates a water flux density over
  * the exact pixel ∩ cell overlap. Refusals and preview texts are the desktop's words.
  */
-import { parseCrs, resolveCrs } from "./crs.mjs";
+import { parseCrs, resolveCrs, metersPerUnit } from "./crs.mjs";
 import { fluxCellFlows, convexCell } from "./rasters.mjs";
 import { resolveScope, sourceValues, cellRing, gText, groundwaterLock, gwSnapshot, activeCells, rasterOf, polygonArea, pointInPolygonOrEdge, orphanedTagReason, tagReferences } from "./spatial-assign.mjs";
 import { readGwSources, setGwSources } from "./gw-sources.mjs";
@@ -183,14 +183,6 @@ function samplePoints(session, layer, o, scope, termFields) {
   return { features: out };
 }
 
-/** Meters per projected-CRS unit from a proj4 definition (+to_meter, else +units; meters when neither). */
-const unitMeters = { m: 1, km: 1000, dm: 0.1, cm: 0.01, mm: 0.001, kmi: 1852, in: 0.0254, ft: 0.3048, yd: 0.9144, mi: 1609.344, fath: 1.8288, ch: 20.1168, link: 0.201168, "us-in": 1 / 39.37, "us-ft": 1200 / 3937, "us-yd": 3600 / 3937, "us-ch": 79200 / 3937, "us-mi": 6336000 / 3937, "ind-yd": 0.91439523, "ind-ft": 0.30479841, "ind-ch": 20.11669506 };
-function metersPerUnit(definition) {
-  const to = /\+to_meter=(\S+)/.exec(definition);
-  if (to) return Number(to[1]);
-  const units = /\+units=(\S+)/.exec(definition);
-  return units ? (unitMeters[units[1]] ?? NaN) : 1;
-}
 /**
  * Each scoped cell's integrated water flow (the desktop's flux mode): the cells convex, the raster and the model
  * in one projected EPSG CRS with linear units; then fluxCellFlows. Returns its result or {error}.

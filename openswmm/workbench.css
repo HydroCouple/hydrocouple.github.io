@@ -2110,6 +2110,74 @@ dialog:has(.inflows-editor) {
   color: var(--ink);
   font-weight: 600;
 }
+/* Generate mesh (M2b-3): tabs as the climate dialog's, grouped controls, a footer with the run's status. */
+.mesh-generate {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(980px, 86vw);
+}
+.mesh-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 58vh;
+  overflow: auto;
+  padding-right: 4px;
+}
+.mesh-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 6px 14px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px 10px;
+}
+.mesh-group > .hint,
+.mesh-group > .mesh-check,
+.mesh-group > .mesh-layer,
+.mesh-group > .scoped-scroll {
+  grid-column: 1 / -1;
+}
+.mesh-group legend {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.prop.mesh-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.prop.mesh-check input {
+  height: auto;
+}
+.mesh-layer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.mesh-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.mesh-actions {
+  display: flex;
+  gap: 6px;
+}
+.mesh-report p {
+  margin: 3px 0;
+  font-size: 12.5px;
+}
+.mesh-report .mesh-error {
+  color: var(--danger-ink);
+}
 .climate-panel {
   display: flex;
   flex-direction: column;

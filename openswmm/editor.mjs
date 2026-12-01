@@ -27,6 +27,9 @@ import { rasterProperties, objectScopes } from "./heat-raster.mjs";
 import { meshAssignView } from "./mesh-assign-view.mjs";
 import { spatialAssignView } from "./spatial-assign-view.mjs";
 import { samplings } from "./mesh-assign.mjs";
+import { meshGenerateView } from "./mesh-generate-view.mjs";
+import { meshDefaults, meshUnits, assembleInputs, reportLines } from "./mesh-generate.mjs";
+import { modelLengthUnit, parseCrs } from "./crs.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
   options: "Simulation options",
@@ -97,7 +100,9 @@ export class Editor {
    * @param {{length: (points: number[][]) => number}} o.measure a polyline's length on the map in the
    *   model's units (a moved node's or reshaped link's conduits take it, as with the desktop's auto-length)
    */
-  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, vectors, place, download }) {
+  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, vectors, place, download, mapUnits, onMesh }) {
+    this.mapUnits = mapUnits; // M2b-3: the deck's [MAP] UNITS, the mesh's unit when the model has no CRS or anchor
+    this.onMesh = onMesh; // M2b-3: the session's files after a mesh was adopted or put back (the map follows)
     this.download = download; // R2b: a file for the user (a lookup table's CSV)
     this.runFile = runFile; // the current run's output ending in a suffix, or null (H5a: the heat overview)
     this.rasters = rasters; // R1: the project's raster layers [{id, name, bands, bytes}]
@@ -171,9 +176,10 @@ export class Editor {
     for (const p of this.pending.values()) p.reject(new Error(reason));
     this.pending.clear();
     this.token = {};
-    const mapped = this.edits.some((e) => e.op === "map");
+    const mapped = this.edits.some((e) => e.op === "map"),
+      meshed = this.edits.some((e) => e.op === "meshadopt"); // the map shows the session's mesh: the project's again
     this.edits = [];
-    if (mapped) this.onDiscard?.();
+    if (mapped || meshed) this.onDiscard?.(meshed);
     $("props").replaceChildren();
     this.note(reason);
   }
@@ -880,6 +886,95 @@ export class Editor {
       }),
     );
   }
+  /**
+   * Generate mesh for the open model (M2b-3, the desktop's Generate 2D Mesh, triangles): the dialog; MeshKit in a mesh
+   * worker (no engine; Cancel generation or closing the dialog terminates it); then the session adopts the sections
+   * as one edit and the map shows the new mesh. Options are remembered while the page is open.
+   */
+  async openGenerateMesh() {
+    if (!this.worker || !this.summary) return;
+    let network;
+    try {
+      network = await this.call("meshNetwork");
+    } catch (e) {
+      return this.fail(e);
+    }
+    const place = this.place?.() || {},
+      unitSystem = this.summary.unitSystem,
+      length = await modelLengthUnit({ crs: place.crs, anchor: place.anchor, mapUnits: this.mapUnits?.() }),
+      units = length.error ? length : meshUnits(unitSystem, length.metersPerUnit);
+    const rasters = this.rasters?.() || [],
+      has = (v, key) => v.features.some((f) => f.parts[key].length),
+      vectors = (this.vectors?.() || []).map((v) => ({
+        ...v,
+        kinds: ["polygon", "line", "point"].filter((k) => has(v, k + "s")),
+        hasZ: v.features.some((f) => f.parts.points.some((p) => p.length > 2) || f.parts.lines.some((l) => l.some((p) => p.length > 2))),
+      }));
+    let job = null;
+    const view = meshGenerateView({
+      options: this.meshOptions ?? meshDefaults(unitSystem, this.summary.entry),
+      unit: unitSystem === "US" ? "ft" : "m",
+      zMetersPerUnit: units.error ? null : units.zMetersPerUnit,
+      unitNote: units.error ? units.error : "Model coordinates: " + length.label + ". The mesh is written " + (units.header === "SI (m)" ? "in SI meters." : "in project units."),
+      blocked: !!units.error,
+      rasters,
+      vectors,
+      regionTags: network.subcatchments.filter((s) => s.rings.length).map((s) => "subcatch_" + s.id),
+      onGenerate: async (o, status) => {
+        this.meshOptions = o;
+        const a = assembleInputs(o, { network, unitSystem, metersPerUnit: length.metersPerUnit, crs: length.label, vectors, entry: this.summary.entry });
+        if (a.error) return { error: a.error, lines: [] };
+        let dtm = null;
+        if (a.dtm) {
+          const r = rasters.find((x) => x.id === a.dtm.id);
+          if (!r?.bytes) return { error: "The terrain raster is no longer loaded.", lines: [] };
+          dtm = { ...a.dtm, name: r.name, bytes: r.bytes };
+        }
+        status("Starting the mesh worker…");
+        const out = await new Promise((resolve) => {
+          const done = (result) => {
+            job?.terminate();
+            job = null;
+            this.cancelMesh = null;
+            resolve(result);
+          };
+          job = new Worker("./worker.mjs", { type: "module" });
+          job.onmessage = ({ data }) => {
+            if (data.type === "status") status(data.message);
+            else if (data.type === "generated") done(data);
+            else if (data.type === "error") done({ error: data.message });
+          };
+          job.onerror = (e) => done({ error: e.message || "The mesh worker stopped." });
+          this.cancelMesh = () => done({ cancelled: true });
+          job.postMessage({ type: "generate-model", inputs: a.inputs, dtm, modelEpsg: parseCrs(place.crs)?.epsg ?? null });
+        });
+        if (out.cancelled) return { error: "Generation canceled; the model is unchanged.", lines: [] };
+        if (out.error) return { error: out.error, lines: reportLines(out.report || {}) };
+        status("Adopting the mesh…");
+        let adopted;
+        try {
+          adopted = await this.call("adoptMesh", out.sections, { meshFile: a.meshFile });
+        } catch (e) {
+          return { error: e.message || String(e), lines: reportLines(out.report) };
+        }
+        this.edits.push({ op: "meshadopt", kind: "cell", key: null, before: adopted.before });
+        await this.meshChanged();
+        return { summary: "Generated " + out.report.cells.toLocaleString("en-US") + " cells; the model uses the new mesh (Undo puts the old one back).", lines: reportLines(out.report, { adopted, meshFile: a.meshFile }) };
+      },
+      onCancel: () => this.cancelMesh?.(),
+      onClose: () => {
+        this.cancelMesh?.();
+        this.closeDialog();
+      },
+    });
+    this.openDialog("Generate mesh", view);
+    $("dialog").addEventListener("close", () => this.cancelMesh?.(), { once: true }); // Esc stops a run too
+  }
+  /** After a mesh was adopted or put back: the map's mesh and the object lists follow the session. */
+  async meshChanged() {
+    this.onMesh?.(await this.call("writeAll"));
+    await this.refresh($("objkind").value, null);
+  }
   openHeatRaster() {
     const rasters = this.rasters?.() || [];
     const options = (o) => {
@@ -1463,6 +1558,10 @@ export class Editor {
       else if (edit.op === "sourceassign") await this.call("restoreSources", edit.before); // R3d: the sources and the tags
       else if (edit.op === "processassign") await this.call("restoreProcess", edit.before); // R3e: ET, seepage and wilting as authored
       else if (edit.op === "ownershipassign") await this.call("restoreOwnership", edit.before); // R3e: the infiltration rows and destination
+      else if (edit.op === "meshadopt") {
+        await this.call("restoreMesh", edit.before); // M2b-3: the deck and the mesh file as they were
+        return this.meshChanged();
+      }
       else if (edit.op === "cellcouplings") await this.call("setCellCouplings", edit.key, edit.before);
       else if (edit.op === "reactions") await this.call("setReactions", null, edit.before);
       else if (edit.op === "inflows") await this.call("setInflows", edit.key, edit.before);

@@ -18,13 +18,15 @@ export function epsgOfGeoJson(doc) {
 
 const finite = (p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
 /** One geometry as parts: {points: [[x, y]], lines: [[[x, y], …]], polygons: [[outer, …holes]]}. */
+// Points and line vertices keep a finite Z as a third coordinate (Generate mesh's "use feature Z"); rings are 2D.
+const xyz = (p) => (Number.isFinite(p[2]) ? [p[0], p[1], p[2]] : [p[0], p[1]]);
 function partsOf(g, out = { points: [], lines: [], polygons: [] }) {
   if (!g) return out;
   const c = g.coordinates;
-  if (g.type === "Point" && finite(c)) out.points.push([c[0], c[1]]);
-  else if (g.type === "MultiPoint") for (const p of c ?? []) finite(p) && out.points.push([p[0], p[1]]);
-  else if (g.type === "LineString") out.lines.push((c ?? []).filter(finite).map((p) => [p[0], p[1]]));
-  else if (g.type === "MultiLineString") for (const l of c ?? []) out.lines.push(l.filter(finite).map((p) => [p[0], p[1]]));
+  if (g.type === "Point" && finite(c)) out.points.push(xyz(c));
+  else if (g.type === "MultiPoint") for (const p of c ?? []) finite(p) && out.points.push(xyz(p));
+  else if (g.type === "LineString") out.lines.push((c ?? []).filter(finite).map(xyz));
+  else if (g.type === "MultiLineString") for (const l of c ?? []) out.lines.push(l.filter(finite).map(xyz));
   else if (g.type === "Polygon") out.polygons.push((c ?? []).map((r) => r.filter(finite).map((p) => [p[0], p[1]])));
   else if (g.type === "MultiPolygon") for (const poly of c ?? []) out.polygons.push(poly.map((r) => r.filter(finite).map((p) => [p[0], p[1]])));
   else if (g.type === "GeometryCollection") for (const x of g.geometries ?? []) partsOf(x, out);
@@ -64,9 +66,9 @@ export function parseGeoJson(name, text) {
   return { name, epsg, kind: kinds.size === 1 ? [...kinds][0] : "mixed", features, fields };
 }
 
-/** Map every coordinate of a layer's features through `f(x, y) → [x, y]`: the same structure, new points. */
+/** Map every coordinate of a layer's features through `f(x, y) → [x, y]`: the same structure, new points (a Z kept). */
 export function mapLayer(layer, f) {
-  const point = (p) => f(p[0], p[1]);
+  const point = (p) => (p.length > 2 ? [...f(p[0], p[1]), p[2]] : f(p[0], p[1]));
   return layer.features.map((feature) => ({
     ...feature,
     parts: { points: feature.parts.points.map(point), lines: feature.parts.lines.map((l) => l.map(point)), polygons: feature.parts.polygons.map((poly) => poly.map((r) => r.map(point))) },

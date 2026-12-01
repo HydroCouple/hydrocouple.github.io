@@ -184,8 +184,11 @@ const editor = new Editor({
   measure: { length: (points) => tracedLength(points) },
   selected: () => selection.items,
   select: (items) => selection.set(items, "inspector"),
-  // The editing session went with map edits not applied: the map shows the project's network again.
-  onDiscard: () => project && showNetwork(deckNetwork(decoder.decode(project.inputs[project.entry])), null),
+  // The editing session went with map edits not applied: the map shows the project's network (and mesh) again.
+  onDiscard: (meshed) => project && (meshed ? showSessionMesh(project.inputs) : showNetwork(deckNetwork(decoder.decode(project.inputs[project.entry])), null)),
+  // M2b-3: Generate mesh adopted a mesh, or its undo put the old one back: the session's files on the map.
+  onMesh: (files) => project && showSessionMesh({ ...project.inputs, ...files }),
+  mapUnits: () => preview?.mapUnits, // M2b-3: the mesh's unit when the model has no CRS or anchor
   onModel: () => attributesChanged(), // V4c: kinds colored by an attribute follow the model's edits
   // H5a: the current run's output ending in `suffix` (the heat process overview), or null.
   // R1: the raster layers the session samples, and where the model sits.
@@ -273,6 +276,18 @@ function showNetwork({ network, links, mapUnits }, select) {
   attributesChanged(); // V4c
   layers.setContent(contentOf({ ...view.geo, stations: view.stations }));
   selection.set(select ? [select] : selection.items.filter((item) => view.shapeOf(item)), "app");
+}
+/**
+ * The editing session's mesh on the map (M2b-3: after Generate mesh, its undo or a discarded adoption), from `inputs`
+ * (the project's files with the session's written deck and mesh file). The open run's results belonged to the old
+ * cells, so they leave the map.
+ */
+function showSessionMesh(inputs) {
+  preview = sketch(decoder.decode(inputs[project.entry]), inputs, project.entry.slice(0, project.entry.lastIndexOf("/") + 1));
+  run = null;
+  showGeometry(preview, undefined);
+  finishUI();
+  $("inspcells").textContent = preview.cells.length || "—";
 }
 /**
  * A traced link's length in the model's units (feet or meters): on the globe when the model is placed
@@ -763,6 +778,7 @@ function busy(on) {
     "files",
     "locate",
     "attach",
+    "genmesh",
   ])
     $(id).disabled = on;
   for (const b of document.querySelectorAll("#welcome .act, #welcome .ex"))
@@ -1262,6 +1278,11 @@ $("edit").onclick = () => {
   };
   box.append(area, apply);
   dialog("Edit " + project.entry, box);
+};
+// M2b-3: Generate mesh for the open model (the editing session holds the network and adopts the mesh).
+$("genmesh").onclick = () => {
+  if (!project || !editor.summary) return status("Open a model first.");
+  editor.openGenerateMesh();
 };
 $("attach").onclick = () => {
   if (!preview.cells?.length || preview.links?.length) {

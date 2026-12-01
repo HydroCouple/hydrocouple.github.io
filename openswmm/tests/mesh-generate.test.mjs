@@ -455,3 +455,89 @@ test("generate with a DEM: rims lower the terrain only, terrain tolerance sent, 
   assert.deepEqual(out.report.seedsOutside, ["Z"]);
   assert.match(out.sections, /  subcatch_A\n/);
 });
+
+// ---- M2b-3: the dialog's inputs ----
+import { assembleInputs, meshDefaults, reportLines, meshDem } from "../mesh-generate.mjs";
+import { modelLengthUnit } from "../crs.mjs";
+import { parseGeoJson, mapLayer } from "../features.mjs";
+
+test("the model's length unit: a projected CRS, an anchor, [MAP] UNITS; geographic and unknown refused", async () => {
+  assert.deepEqual((await modelLengthUnit({ crs: "EPSG:25832" })).metersPerUnit, 1);
+  assert.ok(Math.abs((await modelLengthUnit({ crs: "EPSG:2263" })).metersPerUnit - 1200 / 3937) < 1e-12);
+  assert.match((await modelLengthUnit({ crs: "EPSG:4326" })).error, /geographic/);
+  assert.equal((await modelLengthUnit({ anchor: { lat: 55, lon: 10 } })).metersPerUnit, 1);
+  assert.equal((await modelLengthUnit({ mapUnits: "FEET" })).metersPerUnit, 0.3048);
+  assert.match((await modelLengthUnit({ mapUnits: "DEGREES" })).error, /unit is unknown/);
+});
+
+test("features keep a Z on points and line vertices, through placement; rings stay 2D", () => {
+  const L = parseGeoJson("z.geojson", JSON.stringify({ type: "FeatureCollection", crs: { type: "name", properties: { name: "EPSG:25832" } }, features: [
+    { type: "Feature", properties: {}, geometry: { type: "Point", coordinates: [1, 2, 3] } },
+    { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [[0, 0, 5], [1, 1]] } },
+    { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [[[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 0, 1]]] } },
+  ] }));
+  assert.deepEqual(L.features[0].parts.points, [[1, 2, 3]]);
+  assert.deepEqual(L.features[1].parts.lines, [[[0, 0, 5], [1, 1]]]);
+  assert.deepEqual(L.features[2].parts.polygons[0][0], [[0, 0], [1, 0], [1, 1], [0, 0]]);
+  const moved = mapLayer(L, (x, y) => [x + 10, y + 20]);
+  assert.deepEqual(moved[0].parts.points, [[11, 22, 3]]);
+  assert.deepEqual(moved[1].parts.lines[0], [[10, 20, 5], [11, 21]]);
+});
+
+test("dialog inputs: lengths from the project's unit to the model's, layers, Z, units refused, the mesh file", () => {
+  const network = { nodes: [], links: [], subcatchments: [], extent: [0, 0, 10, 10], couplingLaw: "" };
+  const vectors = [
+    { id: "b", features: [{ parts: { polygons: [[square(0, 0, 50)]], lines: [], points: [] } }] },
+    { id: "p", features: [{ parts: { polygons: [], lines: [], points: [[1, 2, 7]] } }] },
+    { id: "l", features: [{ parts: { polygons: [], lines: [[[0, 0, 1], [5, 5, 2]]], points: [] } }] },
+  ];
+  // A US model whose coordinates are meters: 20 ft is 6.096 m of model coordinates.
+  const us = meshDefaults("US", "dir/model.inp");
+  assert.equal(us.sizing.minimum, 20);
+  assert.equal(us.meshFile, "model.2dm");
+  const o = { ...us, boundary: "b", pointLayers: [{ id: "p", useZ: true }], lineLayers: [{ id: "l", useZ: false }], dtm: { id: "r", band: 2, dtmUnit: "ft", zFactor: 0 }, regions: [{ tag: "*", infiltration: "HORTON 3 0.5 4 7 0 LOST" }, { tag: "subcatch_A", n: "0.1", value: "", infiltration: "" }] };
+  const a = assembleInputs(o, { network, unitSystem: "US", metersPerUnit: 1, crs: "EPSG:25832", vectors, entry: "dir/model.inp" });
+  assert.ok(!a.error, a.error);
+  assert.ok(Math.abs(a.inputs.sizing.minimum - 6.096) < 1e-12);
+  assert.ok(Math.abs(a.inputs.flattenRadius - 5) < 1e-9 && Math.abs(a.inputs.nodes.separation - 2) < 1e-9);
+  assert.deepEqual(a.inputs.boundary.polygons, [[square(0, 0, 50)]]);
+  assert.deepEqual(a.inputs.points, [[1, 2, 7]]);
+  assert.deepEqual(a.inputs.lines, [[[0, 0], [5, 5]]], "Z only where asked");
+  assert.deepEqual(a.dtm, { id: "r", band: 2, zFactor: 0.3048, reference: "averaged", averagingSize: 0 }, "feet of DEM into the mesh's meters");
+  assert.deepEqual(a.inputs.regions, [{ tag: "subcatch_A", n: 0.1, value: NaN }]);
+  assert.deepEqual(a.inputs.infiltration.defaults, ["* HORTON 3 0.5 4 7 0 LOST"]);
+  assert.equal(a.meshFile, "model.2dm");
+  // The engine reads this mesh in meters: feet refused; a foot CRS with SI flow units refused; a bad mesh file refused.
+  assert.match(assembleInputs({ ...o, meshUnit: "ft" }, { network, unitSystem: "US", metersPerUnit: 1, vectors }).error, /in meters \(the coordinate system is in meters\)/);
+  assert.match(assembleInputs(o, { network, unitSystem: "SI", metersPerUnit: 0.3048, vectors }).error, /misread/);
+  assert.match(assembleInputs({ ...o, meshFile: "../m.2dm" }, { network, unitSystem: "US", metersPerUnit: 1, vectors }).error, /relative to the model/);
+  assert.match(assembleInputs({ ...o, meshFile: "model.inp" }, { network, unitSystem: "US", metersPerUnit: 1, vectors, entry: "model.inp" }).error, /model's own file/);
+  assert.equal(assembleInputs({ ...o, output: "inline" }, { network, unitSystem: "US", metersPerUnit: 1, vectors }).meshFile, null);
+  // A US model in feet: lengths as entered.
+  const ft = assembleInputs(o, { network, unitSystem: "US", metersPerUnit: 0.3048, vectors });
+  assert.equal(ft.inputs.sizing.minimum, 20);
+  assert.equal(ft.dtm.zFactor, 1);
+});
+
+test("a terrain raster must be in the model's EPSG coordinate system", () => {
+  const r = { name: "dem.tif", epsg: 25832, width: 2, height: 2, origin: [0, 2], resolution: [1, -1], bands: [new Float32Array(4)], nodata: null };
+  assert.equal(meshDem(r, 1, 25832).dem.width, 2);
+  assert.match(meshDem(r, 1, 32632).error, /not the model's EPSG:32632/);
+  assert.match(meshDem(r, 1, null).error, /no EPSG/);
+  assert.match(meshDem(r, 2, 25832).error, /no band 2/);
+});
+
+test("heights entered in feet are written in meters under the SI header; the report reads the run", async () => {
+  const network = { nodes: [{ id: "J1", type: "JUNCTION", x: 10, y: 10, rim: 100, coupleable: true }], links: [], subcatchments: [{ id: "A", rings: [square(0, 0, 20)] }], extent: [0, 0, 20, 20], couplingLaw: "" };
+  const o = { ...meshDefaults("US"), boundary: "subcatchments", initial: { mode: "depth", value: 1 }, regions: [{ tag: "subcatch_A", n: "", value: "2", infiltration: "" }], output: "inline" };
+  const a = assembleInputs(o, { network, unitSystem: "US", metersPerUnit: 1, vectors: [] });
+  const out = generateMesh(await kit(), J, { ...a.inputs, sizing: { ...a.inputs.sizing, minimum: 2, maximum: 5 } });
+  assert.ok(!out.error, out.error);
+  assert.match(out.sections, /^;; UNITS: SI \(m\)/);
+  assert.equal(out.mesh.z[[...out.mesh.vtag].indexOf("J1")], 30.48, "the rim (100 ft) in meters");
+  assert.ok([...out.mesh.depth].every((d) => d === 0.6096), "the region's 2 ft depth, in meters");
+  const lines = reportLines(out.report, { adopted: { dropped: [{ section: "[2D_VERTICES]", rows: 3 }] }, meshFile: null });
+  assert.match(lines[0], /^Cells: \d+ triangles · vertices: \d+\.$/);
+  assert.ok(lines.some((l) => /inline in the model: Undo puts the previous mesh back/.test(l)));
+  assert.ok(lines.includes("Replaced: [2D_VERTICES] (3 rows)."));
+});

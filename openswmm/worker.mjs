@@ -55,6 +55,21 @@ self.onmessage = async ({ data }) => {
       });
       return;
     }
+    if (data.type === "generate-model") {
+      // M2b-3: Generate mesh for the open model: MeshKit, JSTS and the terrain raster (no engine).
+      const [{ default: create }, { default: J }, { generateMesh, meshDem }, { openRaster }] = await Promise.all([import("./vendor/mesh/meshkit.mjs"), import("./vendor/jsts/jsts.mjs"), import("./mesh-generate.mjs"), import("./rasters.mjs")]);
+      let dem = null;
+      if (data.dtm) {
+        postMessage({ type: "status", message: "Reading the terrain raster…" });
+        const d = meshDem(await openRaster(data.dtm.name, data.dtm.bytes), data.dtm.band, data.modelEpsg);
+        if (d.error) return postMessage({ type: "generated", error: d.error });
+        dem = { dem: d.dem, zFactor: data.dtm.zFactor, reference: data.dtm.reference, averagingSize: data.dtm.averagingSize };
+      }
+      postMessage({ type: "status", message: "Meshing with MeshKit…" });
+      const out = generateMesh(await create(), J, { ...data.inputs, dem });
+      postMessage({ type: "generated", error: out.error, report: out.report, sections: out.sections });
+      return;
+    }
     if (data.type === "build") {
       const { default: create } = await import("./vendor/mesh/meshkit.mjs");
       const terrain = await getTerrain(

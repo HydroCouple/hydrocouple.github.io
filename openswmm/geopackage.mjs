@@ -20,11 +20,12 @@ const sqlite = () =>
     return init({ wasmBinary: await (await fetch(wasm)).arrayBuffer() });
   })());
 
-/** WKB (ISO or extended) into parts {points, lines, polygons}; Z and M dropped. */
+/** WKB (ISO or extended) into parts {points, lines, polygons}; M dropped, Z kept on points and line vertices. */
 export function readWkb(view, offset = 0, out = { points: [], lines: [], polygons: [] }) {
   const little = view.getUint8(offset) === 1;
   let raw = view.getUint32(offset + 1, little),
     p = offset + 5;
+  const flags = raw;
   // Extended WKB flags (Z 0x80000000, M 0x40000000, SRID 0x20000000), or ISO thousands (Z 1000, M 2000, ZM 3000).
   let dims = 2;
   if (raw & 0x20000000) p += 4;
@@ -34,7 +35,8 @@ export function readWkb(view, offset = 0, out = { points: [], lines: [], polygon
   const iso = Math.floor(raw / 1000);
   if (iso === 1 || iso === 2) dims = 3;
   else if (iso === 3) dims = 4;
-  const type = raw % 1000;
+  const type = raw % 1000,
+    hasZ = (flags & 0x80000000) !== 0 || iso === 1 || iso === 3;
   const f64 = () => {
     const v = view.getFloat64(p, little);
     p += 8;
@@ -45,17 +47,22 @@ export function readWkb(view, offset = 0, out = { points: [], lines: [], polygon
     p += 4;
     return v;
   };
-  const point = () => {
+  // With Z, the third ordinate (M after it, if any, is skipped).
+  const point = (keepZ) => {
     const c = [f64(), f64()];
-    p += 8 * (dims - 2);
+    if (hasZ && keepZ) {
+      const z = f64();
+      if (Number.isFinite(z)) c.push(z);
+      p += 8 * (dims - 3);
+    } else p += 8 * (dims - 2);
     return c;
   };
-  const line = () => Array.from({ length: u32() }, point);
+  const line = (keepZ) => Array.from({ length: u32() }, () => point(keepZ));
   if (type === 1) {
-    const c = point();
+    const c = point(true);
     if (Number.isFinite(c[0]) && Number.isFinite(c[1])) out.points.push(c); // NaN NaN: an empty point
-  } else if (type === 2) out.lines.push(line());
-  else if (type === 3) out.polygons.push(Array.from({ length: u32() }, line));
+  } else if (type === 2) out.lines.push(line(true));
+  else if (type === 3) out.polygons.push(Array.from({ length: u32() }, () => line(false)));
   else if (type >= 4 && type <= 7) {
     const n = u32();
     for (let k = 0; k < n; k++) p = readWkb(view, p, out).end;

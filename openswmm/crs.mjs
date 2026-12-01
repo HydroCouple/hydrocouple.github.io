@@ -82,3 +82,34 @@ export async function placement({ crs, anchor }) {
     fromLonLat: (lon, lat) => converter.inverse([lon, lat]),
   };
 }
+
+/** Meters per projected-CRS unit from a proj4 definition (+to_meter, else +units; meters when neither). */
+const unitMeters = { m: 1, km: 1000, dm: 0.1, cm: 0.01, mm: 0.001, kmi: 1852, in: 0.0254, ft: 0.3048, yd: 0.9144, mi: 1609.344, fath: 1.8288, ch: 20.1168, link: 0.201168, "us-in": 1 / 39.37, "us-ft": 1200 / 3937, "us-yd": 3600 / 3937, "us-ch": 79200 / 3937, "us-mi": 6336000 / 3937, "ind-yd": 0.91439523, "ind-ft": 0.30479841, "ind-ch": 20.11669506 };
+export function metersPerUnit(definition) {
+  const to = /\+to_meter=(\S+)/.exec(definition);
+  if (to) return Number(to[1]);
+  const units = /\+units=(\S+)/.exec(definition);
+  return units ? (unitMeters[units[1]] ?? NaN) : 1;
+}
+
+/**
+ * The length unit of a model's coordinates, for meshing (the desktop needs a planar CRS with a linear unit):
+ * `{crs, anchor, mapUnits}` → `{metersPerUnit, label}` or `{error}`. A CRS gives its unit (geographic refused); without
+ * one a hand-placed anchor is meters; else [MAP] UNITS METERS or FEET; else refused.
+ */
+export async function modelLengthUnit({ crs, anchor, mapUnits }) {
+  const resolved = await resolveCrs(crs).catch((e) => ({ error: e.message || String(e) }));
+  if (resolved?.error) return resolved;
+  if (resolved) {
+    if (/\+proj=longlat\b/.test(resolved.definition))
+      return { error: "The model's coordinate system (" + resolved.label + ") is geographic. Mesh generation needs a projected coordinate system in meters or feet." };
+    const m = metersPerUnit(resolved.definition);
+    if (!(m > 0)) return { error: "The model's coordinate system (" + resolved.label + ") has no usable linear unit." };
+    return { metersPerUnit: m, label: resolved.label };
+  }
+  if (anchor) return { metersPerUnit: 1, label: "local meters (placed by hand)" };
+  const units = String(mapUnits || "").toUpperCase();
+  if (units === "METERS") return { metersPerUnit: 1, label: "meters ([MAP] UNITS)" };
+  if (units === "FEET") return { metersPerUnit: 0.3048, label: "feet ([MAP] UNITS)" };
+  return { error: "The model has no coordinate system, map placement or [MAP] UNITS in meters or feet, so the mesh's unit is unknown. Set its coordinate system first." };
+}
