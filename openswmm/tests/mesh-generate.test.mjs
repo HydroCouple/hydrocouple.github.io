@@ -785,3 +785,42 @@ test("conduit strips: the desktop's width on conduits with quads, none off or on
   assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: older }, ctx).inputs.quads.conduitStripWidth, 3.048);
   assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: { ...older, conduitStripWidth: 0 } }, ctx).inputs.quads.conduitStripWidth, 0);
 });
+
+test("terrain tolerance: the automatic one from the full DEM's increments, the desktop's size-weighted rule and its refusals", async () => {
+  // Whole-meter heights 100..102 over 1 m pixels: three increments, 3 m, though the averaged reference is fractional.
+  const values = new Float64Array(50 * 50).map((_, k) => 100 + ((k % 50) + Math.floor(k / 50)) % 3);
+  const dem = { width: 50, height: 50, origin: [-5, 45], resolution: [1, -1], values, nodata: null };
+  assert.equal(verticalQuantum(dem, 1, [0, 0, 40, 40]), 1);
+  const fractional = { ...dem, values: values.map((v, k) => (k === 0 ? 100.5 : v)) };
+  assert.equal(verticalQuantum(fractional, 1, [0, 0, 40, 40]), 1, "the pixel outside the window does not count");
+  assert.equal(verticalQuantum(fractional, 1), 0);
+  const inputs = (sizing, terrain, dm = dem) => ({
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network: { nodes: [{ id: "J1", type: "JUNCTION", x: 5, y: 5, rim: 100, coupleable: true }], links: [], subcatchments: [], extent: [0, 0, 40, 40], couplingLaw: "" },
+    boundary: { source: "polygons", polygons: [[square(0, 0, 40)]] },
+    sizing: { minimum: 1, maximum: 10, transition: 1.5, featureSize: 4, ...sizing },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    dem: dm ? { dem: dm, zFactor: 1, reference: "averaged", averagingSize: 3 } : null,
+    terrain,
+  });
+  const auto = generateMesh(await kit(), J, inputs({}, { mode: "adaptive", tolerance: null }));
+  assert.ok(!auto.error, auto.error);
+  assert.ok(reportLines(auto.report).some((l) => /^Terrain: 3 × 3 pixel average, elevation tolerance 3\.$/.test(l)), reportLines(auto.report).join("\n"));
+  // The size-weighted rule: Verified or Strict sizing, adaptive terrain and a DEM, as the desktop.
+  const scaled = { mode: "targetSize", referenceSize: 5, minimumTolerance: 0.5, maximumTolerance: 0 };
+  const refusal = "Size-weighted terrain tolerance requires adaptive terrain, a selected DEM and verified sizing.";
+  assert.equal(generateMesh(await kit(), J, inputs({}, { mode: "adaptive", tolerance: 1, policy: scaled })).error, refusal, "Legacy sizing");
+  assert.equal(generateMesh(await kit(), J, inputs({ rules: "verified" }, { mode: "blocks", tolerance: 1, policy: scaled })).error, refusal, "block sizing");
+  assert.equal(generateMesh(await kit(), J, inputs({ rules: "verified" }, { mode: "adaptive", tolerance: 1, policy: scaled }, null)).error, refusal, "no DEM");
+  const out = generateMesh(await kit(), J, inputs({ rules: "verified" }, { mode: "adaptive", tolerance: 1, policy: scaled }));
+  assert.ok(!out.error, out.error);
+  assert.ok(reportLines(out.report).some((l) => l.endsWith(" Tolerance scaled with the target cell size (1 at 5, at least 0.5).")), reportLines(out.report).join("\n"));
+  assert.equal(out.report.job.resolvedOptions.terrainPolicy, "targetSize");
+  // A US project on a meter grid: the tolerance and floor in feet, written in meters.
+  const us = generateMesh(await kit(), J, { ...inputs({ rules: "verified" }, { mode: "adaptive", tolerance: 1, policy: scaled }), unitSystem: "US" });
+  assert.ok(reportLines(us.report).some((l) => l.endsWith(" Tolerance scaled with the target cell size (0.3048 at 5, at least 0.1524).")), reportLines(us.report).join("\n"));
+  const constant = generateMesh(await kit(), J, inputs({ rules: "verified" }, { mode: "adaptive", tolerance: 1, policy: { ...scaled, mode: "constant" } }));
+  assert.equal(constant.report.job.resolvedOptions.terrainPolicy, "constant");
+  assert.deepEqual([meshDefaults("SI").terrain.rule, meshDefaults("SI").terrain.referenceSize], ["constant", 10]);
+});

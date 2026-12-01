@@ -990,6 +990,7 @@ export function prepareMeshRequest(J, inputs) {
     coarseningOrder: s.coarsening?.order === "resolutionAware" ? "resolutionAware" : "legacyFlatness",
   };
   if (hasDem) options.terrainTolerance = terrain.tolerance > 0 ? terrain.tolerance : 0;
+  if (hasDem && terrain.policy) options.terrainPolicy = terrain.policy;
   else options.flatElevation = 0; // replaced by the interpolation after meshing
   const request = {
     points: xy,

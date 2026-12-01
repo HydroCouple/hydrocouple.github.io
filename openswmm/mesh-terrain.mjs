@@ -87,22 +87,31 @@ export function demSampler(dem) {
  * their filled neighbors, front by front, so the job always finds a height; the delivered vertices are sampled
  * again from the DEM afterwards (mesh-finish.mjs). Returns the raster or `{error}`.
  */
+/** The desktop's pixel window of `box` (its terrain fields' reads): the pixel envelope, clipped to the raster. */
+function pixelWindow(dem, box) {
+  const dx = dem.resolution[0],
+    dy = -dem.resolution[1],
+    clamp = (v, n) => Math.min(Math.max(v, 0), n);
+  return {
+    dx,
+    dy,
+    c0: clamp(Math.floor((box[0] - dem.origin[0]) / dx), dem.width),
+    c1: clamp(Math.ceil((box[2] - dem.origin[0]) / dx), dem.width),
+    r0: clamp(Math.floor((dem.origin[1] - box[3]) / dy), dem.height),
+    r1: clamp(Math.ceil((dem.origin[1] - box[1]) / dy), dem.height),
+  };
+}
+
 /**
  * The desktop's Legacy block sizing grid (TerrainSizeField::buildFromFile): the DEM's pixels over the pixel envelope of
  * `box`, clipped to the raster, as MeshKit's node grid (node 0, 0 the south-west pixel's center), heights times
  * `zFactor`, NoData kept unknown (NaN). Returns `{columns, rows, x, y, dx, dy, heights}` or `{error}`.
  */
 export function blockGrid(dem, box, zFactor) {
-  const dx = dem.resolution[0],
-    dy = -dem.resolution[1];
-  if (!(dx > 0 && dy > 0)) return { error: "The terrain raster must be north-up." };
-  const clamp = (v, n) => Math.min(Math.max(v, 0), n),
-    c0 = clamp(Math.floor((box[0] - dem.origin[0]) / dx), dem.width),
-    c1 = clamp(Math.ceil((box[2] - dem.origin[0]) / dx), dem.width),
-    r0 = clamp(Math.floor((dem.origin[1] - box[3]) / dy), dem.height),
-    r1 = clamp(Math.ceil((dem.origin[1] - box[1]) / dy), dem.height),
+  const { dx, dy, c0, c1, r0, r1 } = pixelWindow(dem, box),
     columns = c1 - c0,
     rows = r1 - r0;
+  if (!(dx > 0 && dy > 0)) return { error: "The terrain raster must be north-up." };
   if (!(columns > 0 && rows > 0)) return { error: "The terrain raster does not cover the meshing domain." };
   if (columns > 16384 || rows > 16384 || columns * rows > 16_000_000)
     return { error: "The terrain grid for Legacy block sizing is too large for the browser's mesher (" + columns + " × " + rows + " pixels; at most 16 million). Use the adaptive method or a coarser raster." };
@@ -177,18 +186,24 @@ export function nativeRaster(dem, box, zFactor) {
   return { columns, rows, x: dem.origin[0] + (i0 + 0.5) * dx, y: dem.origin[1] - (rBottom + 0.5) * dy, dx, dy, heights };
 }
 
-/** The DEM's height increment: the Z factor when every value is a whole number over at least one unit, else 0. */
-export function verticalQuantum(dem, zFactor) {
+/**
+ * The DEM's height increment: the Z factor when every value is a whole number over at least one unit, else 0. Over
+ * `box`'s pixel window when given (the desktop reads the full DEM over the domain), else every value.
+ */
+export function verticalQuantum(dem, zFactor, box) {
+  const w = box ? pixelWindow(dem, box) : { c0: 0, c1: dem.width, r0: 0, r1: dem.height };
   let lo = Infinity,
     hi = -Infinity;
-  for (const v of dem.values) {
-    if (!valid(dem, v)) continue;
-    if (!Number.isInteger(v)) return 0;
-    lo = Math.min(lo, v);
-    hi = Math.max(hi, v);
-  }
+  for (let r = w.r0; r < w.r1; r++)
+    for (let c = w.c0; c < w.c1; c++) {
+      const v = dem.values[r * dem.width + c];
+      if (!valid(dem, v)) continue;
+      if (!Number.isInteger(v)) return 0;
+      lo = Math.min(lo, v);
+      hi = Math.max(hi, v);
+    }
   return hi - lo >= 1 ? zFactor : 0;
 }
 
 /** The automatic elevation tolerance in mesh Z units: 0.1 m or three height increments, the larger. */
-export const automaticTolerance = (dem, zFactor, zMetersPerUnit) => Math.max(0.1 / zMetersPerUnit, 3 * verticalQuantum(dem, zFactor));
+export const automaticTolerance = (dem, zFactor, zMetersPerUnit, box) => Math.max(0.1 / zMetersPerUnit, 3 * verticalQuantum(dem, zFactor, box));

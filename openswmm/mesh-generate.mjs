@@ -29,7 +29,7 @@ export function meshUnits(unitSystem, crsMetersPerUnit) {
  * Generate. `inputs`: prepareMeshRequest's (lengths in model XY units), plus `unitSystem`, `crsMetersPerUnit`, `crs`
  * (a label for SOURCE_CRS); `dem`: `{dem (mesh-terrain.mjs), zFactor (DEM unit → mesh Z unit), reference: "averaged"
  * | "full", averagingSize}` or null; `terrain`: `{mode: "adaptive" | "blocks" | "off", tolerance (null: automatic,
- * adaptive only)}`;
+ * adaptive only), policy: {mode: "constant" | "targetSize", referenceSize (XY), minimumTolerance, maximumTolerance}}`;
  * `interpolation`: `{method, power, laplace}`; `flattenRadius`; `mapNodes`, `onlyCoupleable`, `couplingLaw`;
  * `mannings`, `initial` `{mode, value}`, `regions` `[{tag, n, value}]`; `infiltration`: `{options, defaults}` row
  * texts. Heights are in the project's length unit (rims, feature Z, the terrain tolerance, the initial depth or
@@ -39,6 +39,9 @@ export function meshUnits(unitSystem, crsMetersPerUnit) {
 export function generateMesh(meshkit, J, inputs) {
   const units = meshUnits(inputs.unitSystem, inputs.crsMetersPerUnit);
   if (units.error) return units;
+  // The desktop refuses its size-weighted tolerance rule without adaptive terrain, a DEM and Verified or Strict sizing.
+  if (inputs.terrain?.policy?.mode === "targetSize" && (!inputs.dem || (inputs.terrain.mode ?? "adaptive") !== "adaptive" || (inputs.sizing?.rules || "legacy") === "legacy"))
+    return { error: "Size-weighted terrain tolerance requires adaptive terrain, a selected DEM and verified sizing." };
   const k = units.projectToZ,
     scaleZ = (p) => (Number.isFinite(p[2]) ? [p[0], p[1], p[2] * k] : [p[0], p[1]]);
   const network = { ...inputs.network, nodes: (inputs.network?.nodes || []).map((n) => ({ ...n, rim: Number.isFinite(n.rim) ? n.rim * k : null })) };
@@ -54,7 +57,7 @@ export function generateMesh(meshkit, J, inputs) {
         if (raster.error) return raster;
         const mode = inputs.terrain?.mode ?? "adaptive",
           adaptive = mode === "adaptive",
-          tolerance = !adaptive ? 0 : inputs.terrain?.tolerance > 0 ? inputs.terrain.tolerance * k : automaticTolerance(ref.dem, d.zFactor, units.zMetersPerUnit);
+          tolerance = !adaptive ? 0 : inputs.terrain?.tolerance > 0 ? inputs.terrain.tolerance * k : automaticTolerance(d.dem, d.zFactor, units.zMetersPerUnit, box);
         terrainNote = "Terrain: " + (d.reference === "full" ? "full DEM" : ref.decimation + " × " + ref.decimation + " pixel average") + (adaptive ? ", elevation tolerance " + +tolerance.toPrecision(6) : mode === "blocks" ? "" : ", no terrain refinement") + ".";
         // Legacy block sizing (the desktop's second method): the full DEM's block sizes become the size field's
         // terrain term, with output cells near half the size near features; no certification. It needs a tolerance.
@@ -67,7 +70,11 @@ export function generateMesh(meshkit, J, inputs) {
           blocks = { ...grid, tolerance: inputs.terrain.tolerance * k, outputLevel: Number.isFinite(level) ? Math.min(6, Math.max(1, level)) : 1 };
           terrainNote += " Legacy block sizing over the full DEM (" + grid.columns + " × " + grid.rows + " pixels), elevation tolerance " + +blocks.tolerance.toPrecision(6) + ".";
         } else if (mode === "blocks") terrainNote += " Legacy block sizing needs an elevation tolerance: none was given, so the terrain does not size the mesh.";
-        return { raster, sample, demAt: (x, y) => sample(x, y) * d.zFactor, tolerance, blocks };
+        // The desktop's size-weighted rule (experimental): the tolerance scales with the footprint's target size.
+        const p = inputs.terrain?.policy,
+          policy = p?.mode === "targetSize" ? { mode: "targetSize", referenceSize: p.referenceSize, minimumTolerance: (p.minimumTolerance || 0) * k, maximumTolerance: (p.maximumTolerance || 0) * k } : null;
+        if (policy) terrainNote += " Tolerance scaled with the target cell size (" + +tolerance.toPrecision(6) + " at " + +policy.referenceSize.toPrecision(6) + (policy.minimumTolerance ? ", at least " + +policy.minimumTolerance.toPrecision(6) : "") + (policy.maximumTolerance ? ", at most " + +policy.maximumTolerance.toPrecision(6) : "") + ").";
+        return { raster, sample, demAt: (x, y) => sample(x, y) * d.zFactor, tolerance, blocks, policy };
       }
     : null;
   // Corridors (M2c): the desktop's swept and bank-pair patches, built natively and inserted as given.
@@ -164,7 +171,7 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     meshUnit: "auto",
     dtm: null, // {id, band, dtmUnit: "m" | "ft", zFactor (0: automatic)}
     sizing: { rules: "legacy", minimum: us ? 20 : 6.096, maximum: 0, minimumEdge: 0, transition: 2, refineNear: false, featureSize: us ? 20 : 6.096, minimumAngle: 33, smoothing: 4, latticeSeeding: true, coarsening: { enabled: false, passes: 3, order: "legacyFlatness" }, cellBudget: CELL_CAP },
-    terrain: { method: "adaptive", tolerance: null, reference: "averaged", averagingSize: 0 },
+    terrain: { method: "adaptive", tolerance: null, reference: "averaged", averagingSize: 0, rule: "constant", referenceSize: us ? 10 / 0.3048 : 10, toleranceFloor: 0, toleranceCap: 0 },
     policy: "legacy",
     simplify: true,
     trimTurn: 5,
@@ -310,7 +317,11 @@ export function assembleInputs(o, ctx) {
         coarsening: s.coarsening,
         cellBudget: Number(s.cellBudget) || CELL_CAP,
       },
-      terrain: { mode: o.terrain?.method ?? (o.terrain?.adaptive === false ? "off" : "adaptive"), tolerance: finite(o.terrain?.tolerance) && Number(o.terrain.tolerance) > 0 ? Number(o.terrain.tolerance) : null },
+      terrain: {
+        mode: o.terrain?.method ?? (o.terrain?.adaptive === false ? "off" : "adaptive"),
+        tolerance: finite(o.terrain?.tolerance) && Number(o.terrain.tolerance) > 0 ? Number(o.terrain.tolerance) : null,
+        policy: { mode: o.terrain?.rule === "targetSize" ? "targetSize" : "constant", referenceSize: L(finite(o.terrain?.referenceSize) ? Number(o.terrain.referenceSize) : unitSystem === "US" ? 10 / 0.3048 : 10), minimumTolerance: Number(o.terrain?.toleranceFloor) || 0, maximumTolerance: Number(o.terrain?.toleranceCap) || 0 },
+      },
       mannings: Number(o.mannings ?? 0.035),
       initial: { mode: o.initial?.mode === "hgl" ? "hgl" : "depth", value: Number(o.initial?.value ?? 0) },
       regions,
