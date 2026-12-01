@@ -28,7 +28,11 @@ import { meshAssignView } from "./mesh-assign-view.mjs";
 import { spatialAssignView } from "./spatial-assign-view.mjs";
 import { samplings } from "./mesh-assign.mjs";
 import { meshGenerateView } from "./mesh-generate-view.mjs";
-import { meshDefaults, meshUnits, assembleInputs, reportLines } from "./mesh-generate.mjs";
+import { meshDefaults, meshUnits, assembleInputs, reportLines, dtmZFactor, rasterCrsError } from "./mesh-generate.mjs";
+import { burnView } from "./burn-view.mjs";
+import { burnOptions } from "./burn-select.mjs";
+import { burnSummaryLines } from "./burn-job.mjs";
+import { g6 } from "./burn-profile.mjs";
 import { modelLengthUnit, parseCrs } from "./crs.mjs";
 const $ = (id) => document.getElementById(id);
 const kindLabels = {
@@ -100,7 +104,8 @@ export class Editor {
    * @param {{length: (points: number[][]) => number}} o.measure a polyline's length on the map in the
    *   model's units (a moved node's or reshaped link's conduits take it, as with the desktop's auto-length)
    */
-  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, vectors, place, download, mapUnits, onMesh }) {
+  constructor({ onApply, onError, openDialog, closeDialog, onPick, onNetwork, onDiscard, onModel, measure, selected, select, runFile, rasters, vectors, place, download, mapUnits, onMesh, addRaster }) {
+    this.addRaster = addRaster; // channel burn-in: a burned DEM (path, bytes, its other files) into the project as a raster layer
     this.mapUnits = mapUnits; // M2b-3: the deck's [MAP] UNITS, the mesh's unit when the model has no CRS or anchor
     this.onMesh = onMesh; // M2b-3: the session's files after a mesh was adopted or put back (the map follows)
     this.download = download; // R2b: a file for the user (a lookup table's CSV)
@@ -930,6 +935,19 @@ export class Editor {
           if (!r?.bytes) return { error: "The terrain raster is no longer loaded.", lines: [] };
           dtm = { ...a.dtm, name: r.name, bytes: r.bytes };
         }
+        // Channel burn-in before meshing: every open channel with the burn's starting options, from the session.
+        let burn = null;
+        if (a.burn) {
+          status("Preparing the channels to burn…");
+          let p;
+          try {
+            p = await this.call("burnProfiles", { mode: "allOpen" }, burnOptions(unitSystem), { metersPerUnit: length.metersPerUnit });
+          } catch (e) {
+            return { error: e.message || String(e), lines: [] };
+          }
+          if (p.error) return { error: "Channel burn-in: " + p.error, lines: burnSummaryLines({ name: dtm.name, candidates: p.candidates, warnings: p.warnings }) };
+          burn = { profiles: p.profiles, options: p.options, refused: p.candidates.filter((c) => !c.accepted).length, demUnit: o.dtm.dtmUnit };
+        }
         status("Starting the mesh worker…");
         const out = await new Promise((resolve) => {
           const done = (result) => {
@@ -946,7 +964,7 @@ export class Editor {
           };
           job.onerror = (e) => done({ error: e.message || "The mesh worker stopped." });
           this.cancelMesh = () => done({ cancelled: true });
-          job.postMessage({ type: "generate-model", inputs: a.inputs, dtm, modelEpsg: parseCrs(place.crs)?.epsg ?? null });
+          job.postMessage({ type: "generate-model", inputs: a.inputs, dtm, burn, modelEpsg: parseCrs(place.crs)?.epsg ?? null });
         });
         if (out.cancelled) return { error: "Generation canceled; the model is unchanged.", lines: [] };
         if (out.error) return { error: out.error, lines: reportLines(out.report || {}) };
@@ -969,6 +987,78 @@ export class Editor {
     });
     this.openDialog("Generate mesh", view);
     $("dialog").addEventListener("close", () => this.cancelMesh?.(), { once: true }); // Esc stops a run too
+  }
+  /**
+   * Channel burn-in of raster layer `id` (burn-view.mjs): the session's channels as profiles (model.mjs burnProfiles),
+   * burned into a copy by the mesh worker (burn-job.mjs), which the app adds to the project as a new raster layer with
+   * its report. Refused as Generate mesh refuses a terrain raster: outside the model's EPSG coordinate system, or a
+   * model whose length unit is unknown.
+   */
+  async openBurnRaster(id) {
+    if (!this.worker || !this.summary) return;
+    const r = (this.rasters?.() || []).find((x) => x.id === id);
+    if (!r) return;
+    const place = this.place?.() || {},
+      unitSystem = this.summary.unitSystem,
+      length = await modelLengthUnit({ crs: place.crs, anchor: place.anchor, mapUnits: this.mapUnits?.() }),
+      units = length.error ? length : meshUnits(unitSystem, length.metersPerUnit),
+      modelEpsg = parseCrs(place.crs)?.epsg ?? null,
+      blocked = units.error || rasterCrsError(r, modelEpsg);
+    let job = null;
+    const view = burnView({
+      raster: r,
+      options: this.burnDialog ?? { band: 1, selection: { mode: "allOpen", conduitIds: [] }, forceHalfWidth: burnOptions(unitSystem).forceHalfWidth, maxIncision: 0, demUnit: "m", zFactor: 0 },
+      unit: unitSystem === "US" ? "ft" : "m",
+      zMetersPerUnit: units.error ? null : units.zMetersPerUnit,
+      note: blocked || "Model coordinates: " + length.label + ".",
+      blocked: !!blocked,
+      onBurn: async (o, status) => {
+        this.burnDialog = o;
+        const zFactor = dtmZFactor(o.demUnit, o.zFactor, units.zMetersPerUnit);
+        status("Preparing the channels…");
+        const p = await this.call("burnProfiles", o.selection, { forceHalfWidth: o.forceHalfWidth, maxIncision: o.maxIncision }, { metersPerUnit: length.metersPerUnit });
+        const lines = (stats) => burnSummaryLines({ name: r.name, candidates: p.candidates, stats, warnings: p.warnings, demUnit: o.demUnit });
+        if (p.error) return { error: p.error, lines: lines(null) };
+        // The desktop's units line: how each frame converts to meters.
+        const unitsLine = "Mesh XY x " + g6(length.metersPerUnit) + " = meters; mesh elevations x " + g6(units.zMetersPerUnit) + " = meters; DEM elevations x " + g6(zFactor * units.zMetersPerUnit) + " = meters. Report lengths use mesh XY units; slopes are mesh Z per mesh XY unit; incision statistics use DEM elevation units.";
+        const out = await new Promise((resolve) => {
+          const done = (result) => {
+            job?.terminate();
+            job = null;
+            this.cancelBurn = null;
+            resolve(result);
+          };
+          job = new Worker("./worker.mjs", { type: "module" });
+          job.onmessage = ({ data }) => {
+            if (data.type === "status") status(data.message);
+            else if (data.type === "burned") done(data);
+            else if (data.type === "error") done({ error: data.message });
+          };
+          job.onerror = (e) => done({ error: e.message || "The burn worker stopped." });
+          this.cancelBurn = () => done({ cancelled: true });
+          job.postMessage({ type: "burn-raster", name: r.name, bytes: r.bytes, band: o.band, modelEpsg, zFactor, profiles: p.profiles, options: p.options, units: unitsLine, notes: p.warnings });
+        });
+        if (out.cancelled) return { error: "Burn canceled; the project is unchanged.", lines: [] };
+        if (out.error) return { error: out.error, lines: lines(null) };
+        const added = await this.addRaster(out.path, out.tif, { [out.reportPath]: out.csv }),
+          file = (path) => path.slice(path.lastIndexOf("/") + 1);
+        return {
+          summary: added ? "Added " + file(out.path) + " to the project." : file(out.path) + " is already in the project: the same burn.",
+          lines: [...lines(out.stats), (added ? "Added to the project as " : "Already in the project as ") + out.path + ", its report " + out.reportPath + "."],
+          downloads: [
+            { name: file(out.path), blob: new Blob([out.tif], { type: "image/tiff" }) },
+            { name: file(out.reportPath), blob: new Blob([out.csv], { type: "text/csv" }) },
+          ],
+        };
+      },
+      onCancel: () => this.cancelBurn?.(),
+      onClose: () => {
+        this.cancelBurn?.();
+        this.closeDialog();
+      },
+    });
+    this.openDialog("Burn channels into " + r.name, view);
+    $("dialog").addEventListener("close", () => this.cancelBurn?.(), { once: true }); // Esc stops a burn too
   }
   /** After a mesh was adopted or put back: the map's mesh and the object lists follow the session. */
   async meshChanged() {

@@ -22,6 +22,8 @@ import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
 import { meshNetwork, topologyReplacementError, adoptedDeck } from "./mesh-adopt.mjs";
+import { meshUnits } from "./mesh-generate.mjs";
+import { resolveBurnSet, prepareBurn } from "./burn-select.mjs";
 /** The reaction system's component: its settings are saved only in its file (or embedded in the deck). */
 const RXN = "org.hydrocouple.openswmm.reactions";
 
@@ -3023,6 +3025,23 @@ export class ModelSession {
   /** The network Generate Mesh reads (mesh-adopt.mjs meshNetwork). */
   meshNetwork() {
     return meshNetwork(this);
+  }
+  /**
+   * Channel burn-in (burn-select.mjs): every conduit's verdict for `selection` (`{mode: "allOpen" | "explicitList",
+   * conduitIds}`) and the accepted ones' profiles in the mesh's frame — the model's coordinates and the heights the
+   * engine reads a mesh in (meshUnits, `metersPerUnit` the CRS's linear unit, crs.mjs modelLengthUnit). `options`'
+   * lengths are in the project's length unit. Returns `{profiles, options (scaled to that frame), candidates:
+   * [{conduitId, accepted, reason}], warnings}`, with `error` instead of profiles when no conduit can be burned.
+   */
+  burnProfiles(selection, options, { metersPerUnit }) {
+    const units = meshUnits(this.unitSystem, metersPerUnit);
+    if (units.error) return units;
+    const polylines = new Map(meshNetwork(this).links.map((l) => [l.id, l.coords])),
+      candidates = resolveBurnSet(this, selection, options, polylines),
+      warnings = [],
+      // Project lengths into the CRS's unit as Generate mesh's assembleInputs does; heights into the mesh's.
+      prepared = prepareBurn(candidates, options, { xyScale: (this.unitSystem === "US" ? 0.3048 : 1) / metersPerUnit, zScale: units.projectToZ }, warnings);
+    return { ...prepared, candidates: candidates.map(({ conduitId, accepted, reason }) => ({ conduitId, accepted, reason })), warnings };
   }
   /** Reopen the engine on the entry deck as it now stands, its cells read again. */
   reopenDeck() {

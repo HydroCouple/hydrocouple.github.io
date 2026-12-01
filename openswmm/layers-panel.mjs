@@ -58,7 +58,7 @@ export function swatch(leaf, s = symbolDefaults[leaf]) {
  * `onStyle` opens a layer's style (water depth, flow streaks, a SWMM kind's or the mesh's symbol);
  * `onAddBasemap` opens the basemap picker; the swatches follow `symbols`
  */
-export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, onRasterStyle, onRemoveRaster, onRemoveFeatures, symbols } = {}) {
+export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, onRasterStyle, onBurnRaster, onRemoveRaster, onRemoveFeatures, symbols } = {}) {
   const checks = new Map(), // id → checkbox (leaves, groups, categories)
     rows = new Map(), // leaf → row element
     groupBoxes = new Map(), // group id → element
@@ -157,10 +157,11 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
       row.append(t);
     }
     if (leaf.startsWith("ras-")) {
-      // A raster layer (R0): its style (band, ramp, range) and remove.
+      // A raster layer (R0): its style (band, ramp, range), channels burned into a copy of it, and remove.
       const name = layers.label(leaf);
       for (const [label, icon, onclick] of [
         [name + " style", "i-sliders", () => onRasterStyle?.(leaf)],
+        ["Burn channels into " + name, "i-terrain", () => onBurnRaster?.(leaf)],
         ["Remove " + name, "i-close", () => onRemoveRaster?.(leaf)],
       ]) {
         const t = el("button", { type: "button", className: "tb icon ghost layer-style", ariaLabel: label, title: label });

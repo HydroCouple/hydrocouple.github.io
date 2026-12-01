@@ -70,6 +70,7 @@ layersPanel($("layertree"), layers, {
   symbols: symbolStyle,
   onObservations: () => openObservations(),
   onRasterStyle: (id) => styleRaster(id),
+  onBurnRaster: (id) => (project && editor.summary ? editor.openBurnRaster(id) : status("Open a model first: channels are burned from its conduits.")),
   onRemoveRaster: (id) => removeRaster(id),
   onRemoveFeatures: (id) => removeFeatures(id),
   onStyle: (leaf) =>
@@ -192,7 +193,8 @@ const editor = new Editor({
   onModel: () => attributesChanged(), // V4c: kinds colored by an attribute follow the model's edits
   // H5a: the current run's output ending in `suffix` (the heat process overview), or null.
   // R1: the raster layers the session samples, and where the model sits.
-  rasters: () => rasterLayers.map((L) => ({ id: L.id, name: L.raster.name, bands: L.raster.bands.length, bytes: project.inputs[L.path] })),
+  rasters: () => rasterLayers.map((L) => ({ id: L.id, name: L.raster.name, bands: L.raster.bands.length, epsg: L.raster.epsg, bytes: project.inputs[L.path] })),
+  addRaster: (path, bytes, files) => addBurnedRaster(path, bytes, files), // channel burn-in: a burned copy of a raster layer
   place: () => ({ crs: preview.crs || null, anchor: project?.anchor || null }),
   // R2v: the feature layers as drawn (placed in the model's coordinates), with their fields.
   vectors: () => (view.featureLayers || []).map((v) => ({ id: v.id, name: v.name, features: v.features, fields: featureLayers.find((x) => x.id === v.id)?.layer.fields ?? [] })),
@@ -661,12 +663,30 @@ $("rasterinput").onchange = async () => {
   await linkRasters();
   status("Raster layer " + name + " added: " + raster.width + " × " + raster.height + " cells, EPSG:" + raster.epsg + ".");
 };
+/**
+ * Channel burn-in (editor.mjs openBurnRaster): a burned copy of a raster layer added to the project at `path` with its
+ * other `files` (the burn report), and listed as a raster layer, as an added GeoTIFF is. False when the same burn (the
+ * same fingerprinted name) is already there.
+ */
+async function addBurnedRaster(path, bytes, files = {}) {
+  if (!project || project.inputs[path]) return false;
+  const name = path.slice("rasters/".length),
+    raster = await openRaster(name, bytes);
+  project = { ...project, inputs: { ...project.inputs, [path]: bytes, ...files } };
+  $("inspinputs").textContent = Object.keys(project.inputs).length;
+  persist();
+  rasterLayers.unshift({ id: layers.addRaster(name), path, raster: { ...raster, name }, style: defaultStyle(raster) });
+  await linkRasters();
+  status("Raster layer " + name + " added: channels burned in, " + raster.width + " × " + raster.height + " cells, EPSG:" + raster.epsg + ".");
+  return true;
+}
 function removeRaster(id) {
   const L = rasterLayers.find((x) => x.id === id);
   if (!L) return;
   rasterLayers = rasterLayers.filter((x) => x !== L);
   layers.removeRaster(id);
-  const { [L.path]: _gone, ...inputs } = project.inputs;
+  // A burned copy's report goes with it.
+  const { [L.path]: _gone, [L.path.replace(/\.tiff?$/i, "_report.csv")]: _report, ...inputs } = project.inputs;
   project = { ...project, inputs };
   $("inspinputs").textContent = Object.keys(project.inputs).length;
   persist();

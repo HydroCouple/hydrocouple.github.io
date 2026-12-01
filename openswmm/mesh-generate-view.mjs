@@ -1,10 +1,10 @@
 /**
  * The Generate mesh dialog (interaction phase M2b-3), as the desktop's Generate 2D Mesh dialog (triangles only): the
- * Sources tab (terrain raster, band and units; boundary; constraining point and line layers, with their Z; the 1D
- * geometry influence; node coupling after generation; elevation interpolation without a DTM), the Quality tab
- * (sizing rules and cell sizes, terrain accuracy, coarsening, cell shape, boundaries, the cell budget), Hydraulics
- * (Manning's n, the initial depth or water surface, region rows), Output (inline or a mesh file) and the Report of
- * the last run. Lengths and heights are in the project's length unit. The editor runs the generation (onGenerate)
+ * Sources tab (terrain raster, band and units, channels burned into it; boundary; constraining point and line layers,
+ * with their Z; the 1D geometry influence; node coupling after generation; elevation interpolation without a DTM), the
+ * Quality tab (sizing rules and cell sizes, terrain accuracy, coarsening, cell shape, boundaries, the cell budget),
+ * Hydraulics (Manning's n, the initial depth or water surface, region rows), Output (inline or a mesh file) and the
+ * Report of the last run. Lengths and heights are in the project's length unit. The editor runs the generation (onGenerate)
  * and adopts the mesh; Cancel generation stops the worker.
  */
 const el = (tag, props = {}, ...children) => {
@@ -49,6 +49,10 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
   const dtmUnit = select([["m", "Meters (m)"], ["ft", "Feet (ft)"]], o.dtm?.dtmUnit ?? "m", "DTM vertical unit");
   const meshUnit = select([["auto", "Automatic (as the engine reads the mesh)"], ["m", "Meters (m)"], ["ft", "Feet (ft)"]], o.meshUnit ?? "auto", "Mesh vertical unit");
   const zFactor = num(o.dtm?.zFactor, { min: "0", ariaLabel: "Z conversion factor" });
+  // Channel burn-in: the model's open channels burned into the DTM before meshing (every open conduit, the desktop's
+  // forced half width of 2 in the project's length unit, no incision limit; a raster layer's Burn channels action sets
+  // them).
+  const burnChannels = check("Burn channels into the terrain before meshing", o.burnChannels);
   const fillBands = () => {
     const r = rasters.find((x) => x.id === dtm.value);
     band.replaceChildren(...Array.from({ length: r?.bands || 0 }, (_, i) => new Option(String(i + 1), String(i + 1))));
@@ -92,7 +96,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
   const sources = el(
     "div",
     { className: "mesh-panel" },
-    group("Terrain", row("DTM raster", dtm), row("Band", band), row("DTM vertical unit", dtmUnit), row("Mesh vertical unit", meshUnit), row("Z conversion (×)", zFactor)),
+    group("Terrain", row("DTM raster", dtm), row("Band", band), row("DTM vertical unit", dtmUnit), row("Mesh vertical unit", meshUnit), row("Z conversion (×)", zFactor), burnChannels.node),
     group("Boundary", row("Boundary polygon", boundary), el("p", { className: "hint", textContent: "Interior rings become holes the mesher leaves unmeshed." })),
     group("Constraining points", ...points.rows),
     group("Constraining lines", ...lines.rows),
@@ -279,7 +283,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
   // ---- Enablement follows the desktop's
   const sync = () => {
     const hasDtm = !!dtm.value;
-    for (const c of [band, dtmUnit, zFactor, tolerance, reference, averaging, adaptive.box, terrainMethod]) c.disabled = !hasDtm;
+    for (const c of [band, dtmUnit, zFactor, tolerance, reference, averaging, adaptive.box, terrainMethod, burnChannels.box]) c.disabled = !hasDtm;
     tolerance.disabled = !hasDtm || terrainMethod.value === "off";
     for (const c of [referenceSize, toleranceFloor, toleranceCap]) c.disabled = !hasDtm || terrainMethod.value !== "adaptive" || rule.value !== "targetSize";
     align.box.disabled = !hasDtm;
@@ -336,6 +340,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     interpolation: { method: method.value, power: value(power) || 2, laplace: variant.value === "laplace" },
     meshUnit: meshUnit.value,
     dtm: dtm.value ? { id: dtm.value, band: Number(band.value) || 1, dtmUnit: dtmUnit.value, zFactor: value(zFactor) } : null,
+    burnChannels: burnChannels.box.checked,
     sizing: { rules: rules.value, minimum: value(minimum), maximum: value(maximum), minimumEdge: value(minimumEdge), transition: value(transition), refineNear: refineNear.box.checked, featureSize: value(featureSize), minimumAngle: value(angle), smoothing: value(smoothing), latticeSeeding: lattice.box.checked, coarsening: { enabled: coarsen.box.checked, passes: value(passes) || 3, order: order.value }, cellBudget: value(budget) },
     terrain: { method: terrainMethod.value, rule: rule.value, referenceSize: value(referenceSize), toleranceFloor: value(toleranceFloor), toleranceCap: value(toleranceCap), breaklines: align.box.checked, breaklineTolerance: lineTolerance.value.trim() === "" ? null : Number(lineTolerance.value), breaklineLength: lineLength.value.trim() === "" ? null : Number(lineLength.value), breaklineMaximum: value(lineMaximum), tolerance: tolerance.value.trim() === "" ? null : Number(tolerance.value), reference: reference.value, averagingSize: value(averaging) },
     policy: policy.value,

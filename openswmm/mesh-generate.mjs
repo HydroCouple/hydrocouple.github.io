@@ -196,6 +196,7 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     interpolation: { method: "idw", power: 2, laplace: false },
     meshUnit: "auto",
     dtm: null, // {id, band, dtmUnit: "m" | "ft", zFactor (0: automatic)}
+    burnChannels: false, // burn the model's open channels into the DTM before meshing (burn-job.mjs)
     sizing: { rules: "legacy", minimum: us ? 20 : 6.096, maximum: 0, minimumEdge: 0, transition: 2, refineNear: false, featureSize: us ? 20 : 6.096, minimumAngle: 33, smoothing: 4, latticeSeeding: true, coarsening: { enabled: false, passes: 3, order: "legacyFlatness" }, cellBudget: CELL_CAP },
     terrain: { method: "adaptive", tolerance: null, reference: "averaged", averagingSize: 0, rule: "constant", referenceSize: us ? 10 / 0.3048 : 10, toleranceFloor: 0, toleranceCap: 0, breaklines: true, breaklineTolerance: null, breaklineLength: null, breaklineMaximum: 0 },
     policy: "legacy",
@@ -218,7 +219,7 @@ const finite = (v) => v !== "" && v !== null && v !== undefined && Number.isFini
 /**
  * The dialog's options `o` (meshDefaults' shape; lengths in the project's length unit) as generateMesh inputs:
  * `ctx` `{network (meshNetwork), unitSystem, metersPerUnit (crs.mjs modelLengthUnit), crs (label), vectors: [{id,
- * features}] (placed in model coordinates), entry}`. Returns `{inputs, dtm, meshFile}` (`dtm` `{id, band, zFactor,
+ * features}] (placed in model coordinates), entry}`. Returns `{inputs, dtm, burn, meshFile}` (`dtm` `{id, band, zFactor,
  * reference, averagingSize}` for the worker to open, or null) or `{error}`.
  */
 export function assembleInputs(o, ctx) {
@@ -249,8 +250,7 @@ export function assembleInputs(o, ctx) {
   const s = o.sizing || {};
   let dtm = null;
   if (o.dtm?.id) {
-    const auto = (o.dtm.dtmUnit === "ft" ? 0.3048 : 1) / units.zMetersPerUnit;
-    dtm = { id: o.dtm.id, band: Number(o.dtm.band) || 1, zFactor: Number(o.dtm.zFactor) > 0 ? Number(o.dtm.zFactor) : auto, reference: o.terrain?.reference === "full" ? "full" : "averaged", averagingSize: L(o.terrain?.averagingSize) };
+    dtm = { id: o.dtm.id, band: Number(o.dtm.band) || 1, zFactor: dtmZFactor(o.dtm.dtmUnit, o.dtm.zFactor, units.zMetersPerUnit), reference: o.terrain?.reference === "full" ? "full" : "averaged", averagingSize: L(o.terrain?.averagingSize) };
   }
   let meshFile = null;
   if (o.output === "file") {
@@ -358,8 +358,19 @@ export function assembleInputs(o, ctx) {
       infiltration: { defaults },
     },
     dtm,
+    burn: !!dtm && !!o.burnChannels, // channels burned into the DTM first (only with one)
     meshFile,
   };
+}
+
+/** A DTM's Z factor (DEM unit → mesh Z unit): the one entered, else the DEM's unit ("m" or "ft") over the mesh's. */
+export const dtmZFactor = (dtmUnit, zFactor, zMetersPerUnit) => (Number(zFactor) > 0 ? Number(zFactor) : (dtmUnit === "ft" ? 0.3048 : 1) / zMetersPerUnit);
+
+/** Why a raster cannot serve the model: it must be in the model's EPSG coordinate system (Q8). "" when it can. */
+export function rasterCrsError(raster, modelEpsg) {
+  if (!modelEpsg || raster.epsg !== modelEpsg)
+    return "The terrain raster " + raster.name + " is in EPSG:" + raster.epsg + (modelEpsg ? ", not the model's EPSG:" + modelEpsg : ", and the model has no EPSG coordinate system") + ". Prepare the raster in the model's coordinate system.";
+  return "";
 }
 
 /**
@@ -367,8 +378,8 @@ export function assembleInputs(o, ctx) {
  * system (Q8: the browser does not reproject terrain). Returns `{dem}` or `{error}`.
  */
 export function meshDem(raster, band, modelEpsg) {
-  if (!modelEpsg || raster.epsg !== modelEpsg)
-    return { error: "The terrain raster " + raster.name + " is in EPSG:" + raster.epsg + (modelEpsg ? ", not the model's EPSG:" + modelEpsg : ", and the model has no EPSG coordinate system") + ". Prepare the raster in the model's coordinate system." };
+  const crs = rasterCrsError(raster, modelEpsg);
+  if (crs) return { error: crs };
   if (!(band >= 1 && band <= raster.bands.length)) return { error: "The terrain raster has no band " + band + "." };
   return { dem: demOf(raster, band - 1) };
 }

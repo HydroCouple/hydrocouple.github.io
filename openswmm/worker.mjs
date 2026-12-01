@@ -58,16 +58,34 @@ self.onmessage = async ({ data }) => {
     if (data.type === "generate-model") {
       // M2b-3: Generate mesh for the open model: MeshKit, JSTS and the terrain raster (no engine).
       const [{ default: create }, { default: J }, { generateMesh, meshDem }, { openRaster }] = await Promise.all([import("./vendor/mesh/meshkit.mjs"), import("./vendor/jsts/jsts.mjs"), import("./mesh-generate.mjs"), import("./rasters.mjs")]);
-      let dem = null;
+      let dem = null,
+        burned = null;
       if (data.dtm) {
         postMessage({ type: "status", message: "Reading the terrain raster…" });
         const d = meshDem(await openRaster(data.dtm.name, data.dtm.bytes), data.dtm.band, data.modelEpsg);
         if (d.error) return postMessage({ type: "generated", error: d.error });
         dem = { dem: d.dem, zFactor: data.dtm.zFactor, reference: data.dtm.reference, averagingSize: data.dtm.averagingSize };
+        if (data.burn) {
+          // Channel burn-in: the session's profiles burned into the DTM, which is then meshed as any other.
+          postMessage({ type: "status", message: "Burning channels into the terrain…" });
+          const { burnBeforeMeshing } = await import("./burn-job.mjs");
+          burned = burnBeforeMeshing(d.dem, data.burn, data.dtm.zFactor);
+          if (burned.error) return postMessage({ type: "generated", error: "Channel burn-in: " + burned.error });
+          dem.dem = burned.dem;
+        }
       }
       postMessage({ type: "status", message: "Meshing with MeshKit…" });
       const out = generateMesh(await create(), J, { ...data.inputs, dem });
+      if (burned && out.report) out.report.notes = [burned.note, ...(out.report.notes || [])];
       postMessage({ type: "generated", error: out.error, report: out.report, sections: out.sections });
+      return;
+    }
+    if (data.type === "burn-raster") {
+      // Channel burn-in of a raster layer: the session's profiles burned into a copy, written as a GeoTIFF and a report.
+      const { burnRasterLayer } = await import("./burn-job.mjs");
+      postMessage({ type: "status", message: "Burning channels into " + data.name + "…" });
+      const out = await burnRasterLayer(data);
+      postMessage({ type: "burned", ...out }, out.tif ? [out.tif.buffer, out.csv.buffer] : []);
       return;
     }
     if (data.type === "build") {
