@@ -13,7 +13,7 @@ import createMesh from "../vendor/mesh/meshkit.mjs";
 import J from "../vendor/jsts/jsts.mjs";
 import { ModelSession } from "../model.mjs";
 import { trimByStraightness, unfoldPolyline, resampleMinLength, greedyMinSeparation, snapAndDedupe, orientExact, joinConstraints, prepareDomains, prepareMeshRequest, conditionRegion, sizingError, polygonsOfRings } from "../mesh-prep.mjs";
-import { averagedDem, demSampler, nativeRaster, verticalQuantum, automaticTolerance } from "../mesh-terrain.mjs";
+import { averagedDem, demSampler, nativeRaster, verticalQuantum, automaticTolerance, blockGrid } from "../mesh-terrain.mjs";
 import { floodRegions, reorderHilbert, vertexElevations, mapNodesToMesh, coupleNetwork, stampCells, meshSectionsText, meshOfCells, tagPatchQuads, cellCount } from "../mesh-finish.mjs";
 import { topologyReplacementError, stripSections, adoptedDeck, splitRings } from "../mesh-adopt.mjs";
 import { generateMesh, meshUnits } from "../mesh-generate.mjs";
@@ -146,6 +146,12 @@ test("sizing: the desktop's validation; Legacy scales targets by 1.22 and never 
 
 test("lattice seeding: on by default as the desktop, seeds open ground, reported; off seeds nothing", async () => {
   assert.equal(meshDefaults("SI").sizing.latticeSeeding, true);
+  // Settings saved before the option (no key) seed, as the desktop's default; unchecked does not.
+  const ctx = { network: { nodes: [], links: [], subcatchments: [], extent: [0, 0, 10, 10] }, unitSystem: "SI", metersPerUnit: 1, crs: "local", vectors: [], entry: "m.inp" };
+  const { sizing: saved, ...rest } = meshDefaults("SI"),
+    { latticeSeeding: _, ...older } = saved;
+  assert.equal(assembleInputs({ ...rest, sizing: older }, ctx).inputs.sizing.latticeSeeding, true);
+  assert.equal(assembleInputs({ ...rest, sizing: { ...saved, latticeSeeding: false } }, ctx).inputs.sizing.latticeSeeding, false);
   const inputs = (latticeSeeding) => ({
     unitSystem: "SI",
     crsMetersPerUnit: 1,
@@ -676,4 +682,63 @@ test("generate with quads: a region's mapped quads and a corridor's strip, tagge
   assert.equal(s.cells.tag.filter((t) => t === "pond").length, 100);
   s.restoreMesh(adopted.before);
   assert.equal(s.cells.mannings.length, 8);
+});
+
+test("Legacy block sizing: the desktop's pixel window, NoData kept, the size field's terrain term without feature seeds", () => {
+  // 10 by 8 pixels of 2 m from (100, 50) down; a box over pixel columns 2..5 and rows 0..3 from the top.
+  const values = new Float64Array(80).map((_, k) => k);
+  values[2 * 10 + 3] = -9999;
+  const dem = { width: 10, height: 8, origin: [100, 50], resolution: [2, -2], values, nodata: -9999 };
+  const g = blockGrid(dem, [104.5, 43.5, 111.5, 48.5], 2);
+  assert.deepEqual([g.columns, g.rows, g.x, g.y, g.dx, g.dy], [4, 4, 105, 43, 2, 2]);
+  assert.deepEqual([...g.heights.slice(0, 4)], [3 * 10 + 2, 3 * 10 + 3, 3 * 10 + 4, 3 * 10 + 5].map((v) => 2 * v), "node row 0 is the window's bottom row");
+  assert.ok(Number.isNaN(g.heights[1 * 4 + 1]), "NoData stays unknown");
+  assert.equal(g.heights[2 * 4], 2 * (1 * 10 + 2));
+  assert.deepEqual(blockGrid(dem, [0, 0, 1, 1], 1), { error: "The terrain raster does not cover the meshing domain." });
+  assert.match(blockGrid({ ...dem, resolution: [2, 2] }, [104, 44, 110, 48], 1).error, /north-up/);
+  // The request: the terrain term scaled as the targets; features seed only when refining near them.
+  const base = { boundary: { source: "polygons", polygons: [[square(0, 0, 20)]] }, network: {}, terrainFor: () => ({ raster: nativeRaster({ ...dem, origin: [-1, 21], width: 10, height: 8, resolution: [3, -3] }, [0, 0, 20, 20], 1), blocks: { columns: 2, rows: 2, x: 0, y: 0, dx: 1, dy: 1, heights: [0, 0, 0, 0], tolerance: 0.1, outputLevel: 1 }, tolerance: 0 }) };
+  const legacy = prepareMeshRequest(J, { ...base, sizing: { minimum: 2, maximum: 4, transition: 2, featureSize: 3 } }).request;
+  assert.equal(legacy.sizeField.features, false);
+  assert.deepEqual([legacy.sizeField.nearSize, legacy.sizeField.terrainBlocks.scale, legacy.sizeField.terrainBlocks.tolerance], [3 * 1.22, 1.22, 0.1]);
+  assert.equal(legacy.options.terrainTolerance, 0, "no certification");
+  const near = prepareMeshRequest(J, { ...base, sizing: { rules: "strict", minimum: 2, maximum: 4, transition: 2, refineNear: true, featureSize: 3 } }).request;
+  assert.equal(near.sizeField.features, undefined);
+  assert.equal(near.sizeField.terrainBlocks.scale, 1);
+});
+
+test("Legacy block sizing refines along a DEM step and reports it; without a tolerance it does not", async () => {
+  // 1 m pixels over (-5, -5)..(45, 45), a 2 m step at x = 20.
+  const values = new Float64Array(50 * 50).map((_, k) => 100 + (k % 50 >= 25 ? 2 : 0));
+  const dem = { width: 50, height: 50, origin: [-5, 45], resolution: [1, -1], values, nodata: null };
+  const inputs = (mode, tolerance) => ({
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network: { nodes: [{ id: "J1", type: "JUNCTION", x: 5, y: 5, rim: 100, coupleable: true }], links: [], subcatchments: [], extent: [0, 0, 40, 40], couplingLaw: "" },
+    boundary: { source: "polygons", polygons: [[square(0, 0, 40)]] },
+    sizing: { minimum: 1, maximum: 10, transition: 1.5, featureSize: 4 },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    dem: { dem, zFactor: 1, reference: "full" },
+    terrain: { mode, tolerance },
+  });
+  const run = async (mode, tolerance) => {
+    const out = generateMesh(await kit(), J, inputs(mode, tolerance));
+    assert.ok(!out.error, out.error);
+    let near = 0;
+    for (let v = 0; v < out.mesh.x.length; v++) if (Math.abs(out.mesh.x[v] - 20) < 2 && out.mesh.y[v] > 5 && out.mesh.y[v] < 35) near++;
+    return { out, near };
+  };
+  const off = await run("off", null),
+    blocks = await run("blocks", 0.1),
+    untoleranced = await run("blocks", null);
+  assert.ok(blocks.near > 3 * off.near + 10, blocks.near + " vs " + off.near);
+  assert.ok(reportLines(blocks.out.report).some((l) => /^Terrain: full DEM\. Legacy block sizing over the full DEM \(\d+ × \d+ pixels\), elevation tolerance 0\.1\.$/.test(l)), reportLines(blocks.out.report).join("\n"));
+  assert.equal(untoleranced.near, off.near);
+  assert.ok(reportLines(untoleranced.out.report).some((l) => /needs an elevation tolerance/.test(l)));
+  // A US project on a meter grid: the tolerance in feet, written in meters.
+  const us = generateMesh(await kit(), J, { ...inputs("blocks", 0.1), unitSystem: "US" });
+  assert.ok(!us.error, us.error);
+  assert.ok(reportLines(us.report).some((l) => /elevation tolerance 0\.03048\.$/.test(l)), reportLines(us.report).join("\n"));
+  // Off and Adaptive keep their meaning; the dialog's method round-trips through the defaults.
+  assert.equal(meshDefaults("SI").terrain.method, "adaptive");
 });

@@ -6,7 +6,7 @@
  * worker runs it, the session adopts the sections (model.mjs adoptMesh).
  */
 import { prepareMeshRequest, CELL_CAP, polygonsOfRings } from "./mesh-prep.mjs";
-import { averagedDem, demSampler, nativeRaster, automaticTolerance, demOf } from "./mesh-terrain.mjs";
+import { averagedDem, demSampler, nativeRaster, automaticTolerance, demOf, blockGrid } from "./mesh-terrain.mjs";
 import { meshOfResult, floodRegions, reorderHilbert, vertexElevations, coupleNetwork, stampCells, meshSectionsText, tagRegions, tagPatchQuads, regionSeeds as quadRegionSeeds, cellCount } from "./mesh-finish.mjs";
 
 /**
@@ -28,7 +28,8 @@ export function meshUnits(unitSystem, crsMetersPerUnit) {
 /**
  * Generate. `inputs`: prepareMeshRequest's (lengths in model XY units), plus `unitSystem`, `crsMetersPerUnit`, `crs`
  * (a label for SOURCE_CRS); `dem`: `{dem (mesh-terrain.mjs), zFactor (DEM unit → mesh Z unit), reference: "averaged"
- * | "full", averagingSize}` or null; `terrain`: `{mode: "adaptive" | "off", tolerance (null: automatic)}`;
+ * | "full", averagingSize}` or null; `terrain`: `{mode: "adaptive" | "blocks" | "off", tolerance (null: automatic,
+ * adaptive only)}`;
  * `interpolation`: `{method, power, laplace}`; `flattenRadius`; `mapNodes`, `onlyCoupleable`, `couplingLaw`;
  * `mannings`, `initial` `{mode, value}`, `regions` `[{tag, n, value}]`; `infiltration`: `{options, defaults}` row
  * texts. Heights are in the project's length unit (rims, feature Z, the terrain tolerance, the initial depth or
@@ -51,10 +52,22 @@ export function generateMesh(meshkit, J, inputs) {
         const sample = demSampler(ref.dem),
           raster = nativeRaster(ref.dem, box, d.zFactor);
         if (raster.error) return raster;
-        const adaptive = (inputs.terrain?.mode ?? "adaptive") === "adaptive",
+        const mode = inputs.terrain?.mode ?? "adaptive",
+          adaptive = mode === "adaptive",
           tolerance = !adaptive ? 0 : inputs.terrain?.tolerance > 0 ? inputs.terrain.tolerance * k : automaticTolerance(ref.dem, d.zFactor, units.zMetersPerUnit);
-        terrainNote = "Terrain: " + (d.reference === "full" ? "full DEM" : ref.decimation + " × " + ref.decimation + " pixel average") + (adaptive ? ", elevation tolerance " + +tolerance.toPrecision(6) : ", no terrain refinement") + ".";
-        return { raster, sample, demAt: (x, y) => sample(x, y) * d.zFactor, tolerance };
+        terrainNote = "Terrain: " + (d.reference === "full" ? "full DEM" : ref.decimation + " × " + ref.decimation + " pixel average") + (adaptive ? ", elevation tolerance " + +tolerance.toPrecision(6) : mode === "blocks" ? "" : ", no terrain refinement") + ".";
+        // Legacy block sizing (the desktop's second method): the full DEM's block sizes become the size field's
+        // terrain term, with output cells near half the size near features; no certification. It needs a tolerance.
+        let blocks = null;
+        if (mode === "blocks" && inputs.terrain?.tolerance > 0) {
+          const grid = blockGrid(d.dem, box, d.zFactor);
+          if (grid.error) return grid;
+          const pixel = (grid.dx + grid.dy) / 2,
+            level = Math.floor(Math.log2((0.5 * inputs.sizing.featureSize) / pixel));
+          blocks = { ...grid, tolerance: inputs.terrain.tolerance * k, outputLevel: Number.isFinite(level) ? Math.min(6, Math.max(1, level)) : 1 };
+          terrainNote += " Legacy block sizing over the full DEM (" + grid.columns + " × " + grid.rows + " pixels), elevation tolerance " + +blocks.tolerance.toPrecision(6) + ".";
+        } else if (mode === "blocks") terrainNote += " Legacy block sizing needs an elevation tolerance: none was given, so the terrain does not size the mesh.";
+        return { raster, sample, demAt: (x, y) => sample(x, y) * d.zFactor, tolerance, blocks };
       }
     : null;
   // Corridors (M2c): the desktop's swept and bank-pair patches, built natively and inserted as given.
@@ -151,7 +164,7 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     meshUnit: "auto",
     dtm: null, // {id, band, dtmUnit: "m" | "ft", zFactor (0: automatic)}
     sizing: { rules: "legacy", minimum: us ? 20 : 6.096, maximum: 0, minimumEdge: 0, transition: 2, refineNear: false, featureSize: us ? 20 : 6.096, minimumAngle: 33, smoothing: 4, latticeSeeding: true, coarsening: { enabled: false, passes: 3, order: "legacyFlatness" }, cellBudget: CELL_CAP },
-    terrain: { adaptive: true, tolerance: null, reference: "averaged", averagingSize: 0 },
+    terrain: { method: "adaptive", tolerance: null, reference: "averaged", averagingSize: 0 },
     policy: "legacy",
     simplify: true,
     trimTurn: 5,
@@ -297,7 +310,7 @@ export function assembleInputs(o, ctx) {
         coarsening: s.coarsening,
         cellBudget: Number(s.cellBudget) || CELL_CAP,
       },
-      terrain: { mode: o.terrain?.adaptive === false ? "off" : "adaptive", tolerance: finite(o.terrain?.tolerance) && Number(o.terrain.tolerance) > 0 ? Number(o.terrain.tolerance) : null },
+      terrain: { mode: o.terrain?.method ?? (o.terrain?.adaptive === false ? "off" : "adaptive"), tolerance: finite(o.terrain?.tolerance) && Number(o.terrain.tolerance) > 0 ? Number(o.terrain.tolerance) : null },
       mannings: Number(o.mannings ?? 0.035),
       initial: { mode: o.initial?.mode === "hgl" ? "hgl" : "depth", value: Number(o.initial?.value ?? 0) },
       regions,

@@ -110,7 +110,9 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     refineNear = check("Refine near selected features", s.refineNear),
     featureSize = num(s.featureSize, { min: "0", ariaLabel: "Size near features" });
   const t = o.terrain;
-  const adaptive = check("Refine to match terrain", t.adaptive),
+  // The desktop's checkbox and method: checking picks Adaptive, unchecking Off; a method other than Off checks it.
+  const terrainMethod = select([["adaptive", "Adaptive elevation error"], ["blocks", "Legacy block sizing"], ["off", "Off"]], t.method ?? (t.adaptive === false ? "off" : "adaptive"), "Terrain refinement method"),
+    adaptive = check("Refine to match terrain", terrainMethod.value !== "off"),
     tolerance = num(t.tolerance, { min: "0", ariaLabel: "Elevation tolerance", placeholder: "Automatic" }),
     reference = select([["averaged", "Averaged DEM"], ["full", "Full DEM"]], t.reference, "Terrain reference"),
     averaging = num(t.averagingSize, { min: "0", ariaLabel: "Averaging size", placeholder: "Minimum target" });
@@ -161,7 +163,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     "div",
     { className: "mesh-panel" },
     group("Cell size", row("Sizing rules", rules), row("Minimum target cell size", minimum, unit), row("Maximum target cell size", maximum, unit), row("Minimum delivered edge", minimumEdge, unit), row("Size transition rate", transition), refineNear.node, row("Size near features", featureSize, unit)),
-    group("Terrain accuracy", adaptive.node, row("Elevation tolerance", tolerance, unit), row("Terrain reference", reference), row("Averaging size", averaging, unit)),
+    group("Terrain accuracy", adaptive.node, row("Terrain refinement method", terrainMethod), row("Elevation tolerance", tolerance, unit), row("Terrain reference", reference), row("Averaging size", averaging, unit)),
     group("Coarsening", coarsen.node, row("Passes", passes), row("Order", order)),
     group("Cell shape", row("Minimum angle", angle, "°"), lattice.node, row("Smoothing passes", smoothing)),
     group("Boundaries", row("Default geometry policy", policy), simplify.node, row("Trim turn", trimTurn, "°"), row("Trim deviation", trimDeviation, unit)),
@@ -258,8 +260,8 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
   // ---- Enablement follows the desktop's
   const sync = () => {
     const hasDtm = !!dtm.value;
-    for (const c of [band, dtmUnit, zFactor, tolerance, reference, averaging, adaptive.box]) c.disabled = !hasDtm;
-    tolerance.disabled = !hasDtm || !adaptive.box.checked;
+    for (const c of [band, dtmUnit, zFactor, tolerance, reference, averaging, adaptive.box, terrainMethod]) c.disabled = !hasDtm;
+    tolerance.disabled = !hasDtm || terrainMethod.value === "off";
     for (const c of [method, variant, power]) c.disabled = hasDtm;
     variant.disabled = hasDtm || method.value !== "nn";
     for (const c of [useRim.box, flatten, separationOn.box, separation]) c.disabled = !nodes.box.checked;
@@ -277,7 +279,9 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     fillBands();
     sync();
   };
-  for (const c of [dtmUnit, adaptive.box, method, nodes.box, useRim.box, separationOn.box, rules, refineNear.box, coarsen.box, policy, toFile, inline, quadMode]) c.addEventListener("change", sync);
+  adaptive.box.addEventListener("change", () => (terrainMethod.value = adaptive.box.checked ? "adaptive" : "off"));
+  terrainMethod.addEventListener("change", () => (adaptive.box.checked = terrainMethod.value !== "off"));
+  for (const c of [dtmUnit, adaptive.box, terrainMethod, method, nodes.box, useRim.box, separationOn.box, rules, refineNear.box, coarsen.box, policy, toFile, inline, quadMode]) c.addEventListener("change", sync);
   subcatch.box.addEventListener("change", drawRegions);
   fillBands();
   drawRegions();
@@ -300,7 +304,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     meshUnit: meshUnit.value,
     dtm: dtm.value ? { id: dtm.value, band: Number(band.value) || 1, dtmUnit: dtmUnit.value, zFactor: value(zFactor) } : null,
     sizing: { rules: rules.value, minimum: value(minimum), maximum: value(maximum), minimumEdge: value(minimumEdge), transition: value(transition), refineNear: refineNear.box.checked, featureSize: value(featureSize), minimumAngle: value(angle), smoothing: value(smoothing), latticeSeeding: lattice.box.checked, coarsening: { enabled: coarsen.box.checked, passes: value(passes) || 3, order: order.value }, cellBudget: value(budget) },
-    terrain: { adaptive: adaptive.box.checked, tolerance: tolerance.value.trim() === "" ? null : Number(tolerance.value), reference: reference.value, averagingSize: value(averaging) },
+    terrain: { method: terrainMethod.value, tolerance: tolerance.value.trim() === "" ? null : Number(tolerance.value), reference: reference.value, averagingSize: value(averaging) },
     policy: policy.value,
     simplify: simplify.box.checked,
     trimTurn: value(trimTurn),

@@ -87,6 +87,34 @@ export function demSampler(dem) {
  * their filled neighbors, front by front, so the job always finds a height; the delivered vertices are sampled
  * again from the DEM afterwards (mesh-finish.mjs). Returns the raster or `{error}`.
  */
+/**
+ * The desktop's Legacy block sizing grid (TerrainSizeField::buildFromFile): the DEM's pixels over the pixel envelope of
+ * `box`, clipped to the raster, as MeshKit's node grid (node 0, 0 the south-west pixel's center), heights times
+ * `zFactor`, NoData kept unknown (NaN). Returns `{columns, rows, x, y, dx, dy, heights}` or `{error}`.
+ */
+export function blockGrid(dem, box, zFactor) {
+  const dx = dem.resolution[0],
+    dy = -dem.resolution[1];
+  if (!(dx > 0 && dy > 0)) return { error: "The terrain raster must be north-up." };
+  const clamp = (v, n) => Math.min(Math.max(v, 0), n),
+    c0 = clamp(Math.floor((box[0] - dem.origin[0]) / dx), dem.width),
+    c1 = clamp(Math.ceil((box[2] - dem.origin[0]) / dx), dem.width),
+    r0 = clamp(Math.floor((dem.origin[1] - box[3]) / dy), dem.height),
+    r1 = clamp(Math.ceil((dem.origin[1] - box[1]) / dy), dem.height),
+    columns = c1 - c0,
+    rows = r1 - r0;
+  if (!(columns > 0 && rows > 0)) return { error: "The terrain raster does not cover the meshing domain." };
+  if (columns > 16384 || rows > 16384 || columns * rows > 16_000_000)
+    return { error: "The terrain grid for Legacy block sizing is too large for the browser's mesher (" + columns + " × " + rows + " pixels; at most 16 million). Use the adaptive method or a coarser raster." };
+  const heights = new Float64Array(columns * rows);
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < columns; i++) {
+      const v = dem.values[(r1 - 1 - j) * dem.width + c0 + i];
+      heights[j * columns + i] = valid(dem, v) ? v * zFactor : NaN;
+    }
+  return { columns, rows, x: dem.origin[0] + (c0 + 0.5) * dx, y: dem.origin[1] - (r1 - 0.5) * dy, dx, dy, heights };
+}
+
 export function nativeRaster(dem, box, zFactor) {
   const [rx, ry] = dem.resolution,
     dx = rx,

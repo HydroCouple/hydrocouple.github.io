@@ -995,7 +995,17 @@ export function prepareMeshRequest(J, inputs) {
     limits: { maxCells: budget, maxVertices: CELL_CAP },
   };
   if (hasDem) request.raster = terrain.raster;
-  if (s.refineNear) request.sizeField = { nearSize: f * s.featureSize, gradation: s.transition - 1, areaFloor: 0.4330127018922193 * minimum * minimum, maxSize: max };
+  // The graded size field: near features when asked; Legacy terrain block sizes as its terrain term (scaled as the
+  // other targets), seeded by the features only when refining near them, as the desktop.
+  if (s.refineNear || terrain?.blocks)
+    request.sizeField = {
+      nearSize: f * s.featureSize,
+      gradation: s.transition - 1,
+      areaFloor: 0.4330127018922193 * minimum * minimum,
+      maxSize: max,
+      ...(s.refineNear ? {} : { features: false }),
+      ...(terrain?.blocks ? { terrainBlocks: { ...terrain.blocks, scale: f } } : {}),
+    };
 
   // Quads (M2c): quad regions (a polygon layer's features, named subcatchments) and prebuilt corridor patches, as the
   // desktop's quad modes: off (triangles; regions keep their outlines, spacing and tags), corridors, and corridors
