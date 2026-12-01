@@ -593,7 +593,7 @@ test("quad inputs: regions from a layer's fields and named subcatchments, corrid
     { id: "reg", features: [{ id: 4, properties: { quad_spacing: 3, cells: "required_quads", tag: "pond" }, parts: { polygons: [[square(1, 1, 5), square(2, 2, 1)]], lines: [], points: [] } }] },
     { id: "cor", features: [{ id: 1, properties: { width: 6, tag: "street" }, parts: { polygons: [], lines: [[[0, 0, 9], [10, 0]]], points: [] } }, { id: 2, properties: {}, parts: { polygons: [], lines: [[[0, 5], [10, 5]]], points: [] } }] },
   ];
-  assert.deepEqual(meshDefaults("SI").quads, { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [] });
+  assert.deepEqual(meshDefaults("SI").quads, { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [], conduitStripWidth: 3.048 });
   const o = { ...meshDefaults("US"), quads: { mode: "corridors", requireMapped: true, regionLayer: "reg", regionSubcatchments: "A", corridors: [{ layer: "cor", features: "", kind: "swept", width: 10, across: 2, along: 5, tag: "road" }] } };
   const a = assembleInputs(o, { network, unitSystem: "US", metersPerUnit: 1, vectors });
   assert.ok(!a.error, a.error);
@@ -655,8 +655,8 @@ test("generate with quads: a region's mapped quads and a corridor's strip, tagge
     { id: "reg", features: [{ id: 7, properties: { tag: "pond", h: 4 }, parts: { polygons: [[square(120, 120, 40)]], lines: [], points: [] } }] },
     { id: "cor", features: [{ id: 3, properties: { tag: "street" }, parts: { polygons: [], lines: [[[30, 150], [100, 150]]], points: [] } }] },
   ];
-  const o = { ...meshDefaults("SI"), boundary: "bnd", output: "inline", sizing: { ...meshDefaults("SI").sizing, minimum: 2, maximum: 8 }, quads: { mode: "corridors", requireMapped: false, regionLayer: "reg", regionSubcatchments: "", corridors: [{ layer: "cor", features: "", kind: "swept", width: 8, across: 2, along: 4, tag: "" }] } };
-  // A subcatchment whose seed (its box center, 140 140) lies in the pond: the pond's quads keep their region tag.
+  const o = { ...meshDefaults("SI"), boundary: "bnd", output: "inline", sizing: { ...meshDefaults("SI").sizing, minimum: 2, maximum: 8 }, quads: { mode: "corridors", requireMapped: false, regionLayer: "reg", regionSubcatchments: "", corridors: [{ layer: "cor", features: "", kind: "swept", width: 8, across: 2, along: 4, tag: "" }], conduitStripWidth: 0 } };
+  // (Conduit strips off: they have their own test.) A subcatchment whose seed (its box center, 140 140) lies in the pond: the pond's quads keep their region tag.
   const withSub = { ...network, subcatchments: [{ id: "S", rings: [square(110, 110, 60)] }] };
   const a = assembleInputs(o, { network: withSub, unitSystem: s.unitSystem, metersPerUnit: 1, crs: "local", vectors });
   const out = generateMesh(await kit(), J, a.inputs);
@@ -741,4 +741,47 @@ test("Legacy block sizing refines along a DEM step and reports it; without a tol
   assert.ok(reportLines(us.report).some((l) => /elevation tolerance 0\.03048\.$/.test(l)), reportLines(us.report).join("\n"));
   // Off and Adaptive keep their meaning; the dialog's method round-trips through the defaults.
   assert.equal(meshDefaults("SI").terrain.method, "adaptive");
+});
+
+test("conduit strips: the desktop's width on conduits with quads, none off or on drawn conduits under preserve; reported", async () => {
+  const network = {
+    nodes: [{ id: "J1", type: "JUNCTION", x: 20, y: 50, rim: 100, coupleable: true }, { id: "J2", type: "JUNCTION", x: 180, y: 50, rim: 99, coupleable: true }],
+    links: [{ id: "C1", coords: [[20, 50], [180, 50]] }],
+    subcatchments: [],
+    extent: [0, 0, 200, 100],
+    couplingLaw: "",
+  };
+  const inputs = (quads, policy) => ({
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network,
+    policy,
+    boundary: { source: "polygons", polygons: [[[[0, 0], [200, 0], [200, 100], [0, 100], [0, 0]]]] },
+    sizing: { minimum: 2, maximum: 10, transition: 2, featureSize: 4 },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    quads,
+  });
+  const strips = { mode: "corridors", conduitStripWidth: 6 };
+  const legacy = prepareMeshRequest(J, inputs(strips)),
+    conduit = legacy.request.paths.find((p) => p.kind === 2);
+  assert.equal(conduit.stripWidth, 6);
+  assert.deepEqual(legacy.report.conduitPaths, { [legacy.request.paths.indexOf(conduit) + 1]: "C1" });
+  assert.equal(legacy.request.options.stripSizeScale, 1.22);
+  assert.equal(prepareMeshRequest(J, inputs({ ...strips, mode: "off" })).request.paths.find((p) => p.kind === 2).stripWidth, undefined, "quads off: none");
+  const drawn = { ...network, links: [{ id: "C1", coords: [[20, 50], [100, 52], [180, 50]] }] };
+  assert.equal(prepareMeshRequest(J, { ...inputs(strips, "preserve"), network: drawn }).request.paths.find((p) => p.kind === 2).stripWidth, undefined, "preserve: a drawn conduit keeps its edges");
+  // Generated: the strip's quads along C1, the report's counts; the defaults carry the desktop's 10 ft.
+  const out = generateMesh(await kit(), J, inputs(strips));
+  assert.ok(!out.error, out.error);
+  assert.ok(out.mesh.co.length - 1 > out.mesh.nt, "quads");
+  assert.ok(reportLines(out.report).includes("Conduit strips: 1 placed, 0 dropped."), reportLines(out.report).join("\n"));
+  const crowded = generateMesh(await kit(), J, { ...inputs(strips), network: { ...network, links: [...network.links, { id: "C2", coords: [[40, 52], [160, 52]] }] } });
+  assert.ok(!crowded.error, crowded.error);
+  assert.ok(reportLines(crowded.report).some((l) => /^Conduit strip C1 dropped: it crosses or crowds another constraint or strip/.test(l)), reportLines(crowded.report).join("\n"));
+  assert.deepEqual([meshDefaults("US").quads.conduitStripWidth, meshDefaults("SI").quads.conduitStripWidth], [10, 3.048]);
+  // Settings saved before strips (no width) get the desktop's 10 ft; 0 turns them off.
+  const ctx = { network: { nodes: [], links: [], subcatchments: [], extent: [0, 0, 10, 10] }, unitSystem: "SI", metersPerUnit: 1, crs: "local", vectors: [], entry: "m.inp" };
+  const { conduitStripWidth: _, ...older } = meshDefaults("SI").quads;
+  assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: older }, ctx).inputs.quads.conduitStripWidth, 3.048);
+  assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: { ...older, conduitStripWidth: 0 } }, ctx).inputs.quads.conduitStripWidth, 0);
 });

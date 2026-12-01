@@ -945,11 +945,18 @@ export function prepareMeshRequest(J, inputs) {
     if (!retained(p.xy)) continue;
     add(p.xy, p.marker, p.z);
   }
+  // Conduit strips (M2d): the desktop's quad strip along every conduit, none with quads off and, under the preserve
+  // policy, none on a conduit drawn with more than two points. report.conduitPaths names each strip path's conduit.
+  const strip = (inputs.quads?.mode || "off") !== "off" && inputs.quads?.conduitStripWidth > 0 ? inputs.quads.conduitStripWidth : 0;
   const paths = [];
   for (const p of pieces) {
     const vertices = p.pts.map((q) => add(q, p.kind === 0 ? 1 : 0));
     const path = { kind: p.kind, marker: p.marker, vertices };
     if (p.kind === 2) path.closed = false;
+    if (strip && p.kind === 2 && p.id !== undefined && (legacy || p.pts.length <= 2)) {
+      path.stripWidth = strip;
+      (report.conduitPaths ??= {})[paths.length + 1] = p.id;
+    }
     paths.push(path);
   }
 
@@ -1045,6 +1052,7 @@ export function prepareMeshRequest(J, inputs) {
     options.cells = "automaticMixed";
     options.automaticBlocks = quadMode === "blocks";
   }
+  if (report.conduitPaths) options.stripSizeScale = f;
   if (quadRegions.length)
     request.quadRegions = quadRegions.map((r) => ({ ring: r.ring.flat(), holes: r.holes.map((h) => h.flat()), attribute: r.attribute || 0, mode: r.mode, requireMapped: r.requireMapped, spacing: r.spacing, tag: r.tag }));
   if (labels.length) request.labels = labels;

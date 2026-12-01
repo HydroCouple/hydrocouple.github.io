@@ -132,7 +132,8 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
   const quadMode = select([["off", "Off (triangles only)"], ["corridors", "Corridors and strips"], ["blocks", "Corridors, strips and open blocks"]], qo.mode || "off", "Quads"),
     requireMapped = check("Require mapped quads in selected regions", qo.requireMapped),
     regionLayer = select([["", "(none)"], ...polygonLayers.map((v) => [v.id, v.name])], qo.regionLayer || "", "Quad region layer"),
-    regionSubcatchments = el("input", { type: "text", value: qo.regionSubcatchments || "", placeholder: "IDs, separated by commas", ariaLabel: "Subcatchment regions" });
+    regionSubcatchments = el("input", { type: "text", value: qo.regionSubcatchments || "", placeholder: "IDs, separated by commas", ariaLabel: "Subcatchment regions" }),
+    stripWidth = num(qo.conduitStripWidth ?? (unit === "ft" ? 10 : 3.048), { min: "0", ariaLabel: "Conduit quad strip width", placeholder: "off" });
   const corridorBody = el("tbody");
   const corridorRows = [];
   const addCorridor = (c = {}) => {
@@ -174,7 +175,8 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
       requireMapped.node,
       row("Quad region layer", regionLayer),
       row("Subcatchment regions", regionSubcatchments),
-      el("p", { className: "hint", textContent: "A region polygon's fields: h or quad_spacing (its quad spacing, in the model's units), cells (auto, triangles or required_quads) and tag. Off keeps region outlines, tags and spacing. Open blocks use MeshKit's unified planning; strips between facing break lines and along conduits are not generated in the browser yet." }),
+      row("Conduit quad strip width", stripWidth, unit),
+      el("p", { className: "hint", textContent: "A region polygon's fields: h or quad_spacing (its quad spacing, in the model's units), cells (auto, triangles or required_quads) and tag. Off keeps region outlines, tags and spacing. Open blocks use MeshKit's unified planning. A conduit strip lays quads along every conduit, the conduit on its middle row, stopping short of its ends; a strip that would crowd another feature is left out (0: off). Strips between facing break lines are not generated in the browser yet." }),
     ),
     group(
       "Corridors",
@@ -273,6 +275,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     for (const c of [simplify.box, trimTurn, trimDeviation]) c.disabled = policy.value !== "legacy";
     meshFile.disabled = !toFile.checked;
     requireMapped.box.disabled = quadMode.value === "off";
+    stripWidth.disabled = quadMode.value === "off";
     autoFactor();
   };
   dtm.onchange = () => {
@@ -317,6 +320,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
       requireMapped: requireMapped.box.checked,
       regionLayer: regionLayer.value,
       regionSubcatchments: regionSubcatchments.value,
+      conduitStripWidth: value(stripWidth),
       corridors: corridorRows.map((r) => ({ layer: r.layer.value, features: r.features.value, kind: r.kind.value, width: value(r.width), across: value(r.across), along: value(r.along), tag: r.tag.value })),
     },
     output: toFile.checked ? "file" : "inline",
