@@ -1,10 +1,10 @@
 # Privacy Statement — hydrocouple.github.io (www.hydrocouple.org)
 
-**Version 1.0 — last updated October 3, 2026**
+**Version 1.1 — last updated December 1, 2026**
 
 This statement explains what personal information the project website handles, and what personal information the project keeps about the people who contribute to it. In short:
 
-- **The website collects no personal information for us.** It has no analytics, advertising, tracking, or accounts of its own. It is hosted by GitHub, and its fonts are served from the site itself. The only other third party is giscus, which provides comments on the Articles page, as described in Section 3.
+- **The website collects no personal information for us.** It counts visits with Cloudflare Web Analytics, which sets no cookies and gives us only aggregate statistics. It has no advertising, tracking pixels, or accounts of its own. It is hosted by GitHub, and its fonts are served from the site itself. The only other third parties are Cloudflare, for those visit statistics, and giscus, which provides comments on the Articles page, as described in Section 3.
 - **We keep a small amount of information about contributors**, mainly GitHub identities and contributor-agreement records. Most of it is public by nature, because it lives in a public Git repository.
 - **We never sell personal information or share it for advertising.**
 
@@ -28,17 +28,19 @@ This statement covers the website in this repository and the project's own handl
 
 ## 2. What the website collects
 
-Nothing, for us. The project receives no visitor logs, analytics, or other information about who visits the site. The third parties that serve parts of the site are listed in Section 3.
+Nothing that identifies you. The project receives no visitor logs or other information about who visits the site. It sees only aggregate visit statistics from Cloudflare Web Analytics, such as page views by page, referring site, country, browser, operating system, and device type. The third parties that serve parts of the site are listed in Section 3.
 
 ---
 
 ## 3. The website: hydrocouple.github.io (www.hydrocouple.org)
 
-This repository is the project website, published at <https://www.hydrocouple.org> with GitHub Pages. **The site has no analytics, advertising, tracking pixels, or accounts of its own.**
+This repository is the project website, published at <https://www.hydrocouple.org> with GitHub Pages. **The site has no advertising, tracking pixels, or accounts of its own.** It counts visits with Cloudflare Web Analytics, as described below.
 
 **Hosting.** GitHub Pages serves the site. Like any web server, it receives your IP address and browser details when you visit; see GitHub's privacy statement.
 
 **Fonts.** The site's fonts (Sora, Inter, and JetBrains Mono) are served from the site itself, so loading a page sends no request to Google or any other font service.
+
+**Visit statistics.** The site's pages load a small script from `static.cloudflareinsights.com` for [Cloudflare Web Analytics](https://www.cloudflare.com/web-analytics/). When a page loads, the script sends Cloudflare the page address, the referring page, your browser, operating system and device type, and page-load timings; Cloudflare works out your country from the connection. Cloudflare Web Analytics sets no cookies and uses no local storage, and Cloudflare states that it does not fingerprint visitors. We see only aggregate counts and cannot identify individual visitors. The site works the same if your browser blocks the script. See the [Cloudflare privacy policy](https://www.cloudflare.com/privacypolicy/).
 
 **Comments on the Articles page.**
 
