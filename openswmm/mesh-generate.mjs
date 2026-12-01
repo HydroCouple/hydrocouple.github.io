@@ -111,6 +111,8 @@ export function generateMesh(meshkit, J, inputs) {
   }
   const prep = prepareMeshRequest(J, {
     ...inputs,
+    simplifyConstraints: (spec) => meshkit.simplifyConstraints(spec),
+    bounded: inputs.bounded && { ...inputs.bounded, zDeviation: (inputs.bounded.zDeviation || 0) * k },
     quads: { ...inputs.quads, patches },
     network,
     points: (inputs.points || []).map(scaleZ),
@@ -200,6 +202,8 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     simplify: true,
     trimTurn: 5,
     trimDeviation: 0,
+    geometryArea: 0.1,
+    geometryZ: 0,
     mannings: 0.035,
     initial: { mode: "depth", value: 0 },
     regions: [], // [{tag, n, value, infiltration}]; "*" carries an infiltration row only
@@ -314,7 +318,8 @@ export function assembleInputs(o, ctx) {
       network,
       couplingLaw: network?.couplingLaw,
       boundary,
-      policy: o.policy === "preserve" ? "preserve" : "legacy",
+      policy: o.policy === "preserve" || o.policy === "bounded" ? o.policy : "legacy",
+      bounded: { areaPercent: finite(o.geometryArea) ? Number(o.geometryArea) : 0.1, zDeviation: Number(o.geometryZ) > 0 ? Number(o.geometryZ) : 0 },
       simplify: o.simplify !== false,
       trimTurn: Number(o.trimTurn ?? 5),
       trimDeviation: L(o.trimDeviation),
@@ -394,6 +399,8 @@ export function reportLines(report = {}, { adopted = null, meshFile = null } = {
   if (report.pointsMerged) lines.push("Constraint points within a hundredth of the minimum size of another: " + report.pointsMerged + " merged.");
   if (report.linesSkipped) lines.push("Constraint lines not used (an end outside the domain): " + report.linesSkipped + ".");
   if (report.segmentsOutside) lines.push("Line segments outside the domain dropped: " + report.segmentsOutside + ".");
+  const bd = report.bounded;
+  if (bd) lines.push("Bounded simplification: " + n(bd.removed) + (bd.removed === 1 ? " vertex" : " vertices") + " removed (largest deviation " + +bd.deviation.toPrecision(6) + ", largest ring area change " + +bd.areaChange.toPrecision(6) + "); the independent audit passed over " + n(bd.features) + " features and " + n(bd.segments) + " segments.");
   if (report.linksUnfolded) lines.push("Conduit alignments unfolded (vertices stored backwards or a stray vertex): " + report.linksUnfolded + ".");
   const j = report.join;
   if (j && j.merged + j.snapped + j.crossings) lines.push("Constraint lines joined: " + j.merged + " vertices merged, " + j.snapped + " put on a line beside them, " + j.crossings + " crossings split.");

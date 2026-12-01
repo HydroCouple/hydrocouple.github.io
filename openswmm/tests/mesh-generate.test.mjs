@@ -911,3 +911,56 @@ test("quads between facing break lines: a sunken street's curbs carry quads betw
   const { streetQuads: _, ...older } = meshDefaults("SI").quads;
   assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: older }, ctx).inputs.quads.streetQuads, true, "settings saved before");
 });
+
+test("bounded simplification: the desktop's third policy simplifies rings and lines, keeps conduits, regions and nodes, audits", async () => {
+  // A 40 m square whose bottom side has a vertex 0.01 m off the straight line; a conduit with the same kink; a node.
+  const network = {
+    nodes: [{ id: "J1", type: "JUNCTION", x: 10, y: 20, rim: 100, coupleable: true }, { id: "J2", type: "JUNCTION", x: 30, y: 20, rim: 99, coupleable: true }],
+    links: [{ id: "C1", coords: [[10, 20], [20, 20.01], [30, 20]] }],
+    subcatchments: [],
+    extent: [0, 0, 40, 40],
+    couplingLaw: "",
+  };
+  const ring = [[0, 0], [20, 0.01], [40, 0], [40, 40], [0, 40], [0, 0]];
+  const inputs = (policy) => ({
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network,
+    policy,
+    boundary: { source: "polygons", polygons: [[ring]] },
+    sizing: { minimum: 2, maximum: 8, transition: 2 },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    quads: { mode: "corridors", regions: [{ ring: [[25, 25], [35, 25], [35, 35], [25, 35]], holes: [], spacing: 2, cells: "auto", tag: "pond" }], conduitStripWidth: 0 },
+  });
+  // The spec handed to MeshKit: the desktop's limits (trim deviation minimum ÷ 10, turn 5°, area 0.1 %), conduits and
+  // regions as authored, the nodes protected.
+  let spec = null;
+  const spy = Object.create(await kit(), { simplifyConstraints: { value: (s) => ((spec = s), meshkit.simplifyConstraints(s)) } });
+  const out = generateMesh(spy, J, inputs("bounded"));
+  assert.ok(!out.error, out.error);
+  const domain = spec.features.find((f) => f.role === "domain"),
+    conduit = spec.features.find((f) => f.role === "line"),
+    region = spec.features.find((f) => f.id === "region0");
+  assert.deepEqual(domain.policy, { mode: "simplify", maxDeviation: 0.2, maxTurnDegrees: 5, maxAreaChangeFraction: 0.001, maxZDeviation: 0 });
+  assert.deepEqual([conduit.policy, region.policy, region.role], [{ mode: "preserve" }, { mode: "preserve" }, "protected"]);
+  assert.ok([[10, 20], [30, 20]].every(([x, y]) => [0, 2].some((k) => spec.protectedPoints[k] === x && spec.protectedPoints[k + 1] === y)), "the nodes");
+  // The kink on the boundary goes; the conduit's stays (its vertex is in the mesh).
+  const has = (x, y) => out.mesh.x.some((v, i) => Math.abs(v - x) < 1e-9 && Math.abs(out.mesh.y[i] - y) < 1e-9);
+  assert.ok(!has(20, 0.01) && has(20, 20.01));
+  assert.ok(reportLines(out.report).some((l) => /^Bounded simplification: 1 vertex removed \(largest deviation 0\.01, largest ring area change [\d.e-]+\); the independent audit passed over \d+ features and \d+ segments\.$/.test(l)), reportLines(out.report).join("\n"));
+  // Legacy trims by straightness and Preserve keeps every vertex; neither runs the simplifier.
+  for (const policy of ["legacy", "preserve"]) {
+    const plain = generateMesh(await kit(), J, inputs(policy));
+    assert.ok(!plain.error, plain.error);
+    assert.ok(!reportLines(plain.report).some((l) => l.startsWith("Bounded simplification")));
+  }
+  assert.match(prepareMeshRequest(J, { ...inputs("bounded"), minimum: 2 }).error, /needs MeshKit's constraint simplifier/);
+  // A US project on a meter grid: the elevation limit in feet, sent in meters; the dialog's defaults are the desktop's.
+  const us = generateMesh(spy, J, { ...inputs("bounded"), unitSystem: "US", bounded: { areaPercent: 0.1, zDeviation: 1 } });
+  assert.ok(!us.error, us.error);
+  assert.equal(spec.features.find((f) => f.role === "domain").policy.maxZDeviation, 0.3048);
+  assert.deepEqual([meshDefaults("SI").geometryArea, meshDefaults("SI").geometryZ], [0.1, 0]);
+  const ctx = { network: { nodes: [], links: [], subcatchments: [], extent: [0, 0, 10, 10] }, unitSystem: "SI", metersPerUnit: 1, crs: "local", vectors: [], entry: "m.inp" };
+  const chosen = assembleInputs({ ...meshDefaults("SI"), policy: "bounded", geometryArea: 0.5, geometryZ: 0.2 }, ctx).inputs;
+  assert.deepEqual([chosen.policy, chosen.bounded], ["bounded", { areaPercent: 0.5, zDeviation: 0.2 }]);
+});

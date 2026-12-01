@@ -132,7 +132,10 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
   const angle = num(s.minimumAngle, { min: "0", max: "34", ariaLabel: "Minimum angle" }),
     smoothing = num(s.smoothing, { min: "0", max: "10", ariaLabel: "Smoothing passes" }),
     lattice = check("Seed near-equilateral points before refinement", s.latticeSeeding !== false);
-  const policy = select([["legacy", "Use existing trimming settings (legacy)"], ["preserve", "Preserve authored geometry"]], o.policy, "Default geometry policy"),
+  const policy = select([["legacy", "Use existing trimming settings (legacy)"], ["preserve", "Preserve authored geometry"], ["bounded", "Bounded simplification"]], o.policy, "Default geometry policy"),
+    // The desktop's bounded limits: the ring area change (percent) and the elevation deviation.
+    geometryArea = num(o.geometryArea ?? 0.1, { min: "0", max: "100", ariaLabel: "Maximum ring area change" }),
+    geometryZ = num(o.geometryZ || "", { min: "0", ariaLabel: "Maximum elevation deviation", placeholder: "0" }),
     simplify = check("Simplify footprints to the minimum cell size", o.simplify),
     trimTurn = num(o.trimTurn, { min: "0", max: "45", ariaLabel: "Trim turn" }),
     trimDeviation = num(o.trimDeviation, { min: "0", ariaLabel: "Trim deviation", placeholder: "Minimum ÷ 10" });
@@ -178,7 +181,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     group("Terrain accuracy", adaptive.node, row("Terrain refinement method", terrainMethod), row("Elevation tolerance", tolerance, unit), row("Tolerance rule", rule), row("Target size at reference tolerance", referenceSize, unit), row("Smallest allowed terrain tolerance", toleranceFloor, unit), row("Largest allowed terrain tolerance", toleranceCap, unit), row("Terrain reference", reference), row("Averaging size", averaging, unit), align.node, row("Break line detection tolerance", lineTolerance, unit), row("Minimum break line length", lineLength, unit), row("Maximum break lines", lineMaximum)),
     group("Coarsening", coarsen.node, row("Passes", passes), row("Order", order)),
     group("Cell shape", row("Minimum angle", angle, "°"), lattice.node, row("Smoothing passes", smoothing)),
-    group("Boundaries", row("Default geometry policy", policy), simplify.node, row("Trim turn", trimTurn, "°"), row("Trim deviation", trimDeviation, unit)),
+    group("Boundaries", row("Default geometry policy", policy), simplify.node, row("Trim turn", trimTurn, "°"), row("Trim deviation", trimDeviation, unit), row("Maximum ring area change", geometryArea, "%"), row("Maximum elevation deviation", geometryZ, unit)),
     group("Limits", row("Cell budget (at most 4,000,000)", budget)),
     group(
       "Quads and regions",
@@ -287,7 +290,11 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     minimumEdge.disabled = rules.value === "legacy";
     featureSize.disabled = !refineNear.box.checked;
     passes.disabled = order.disabled = !coarsen.box.checked;
-    for (const c of [simplify.box, trimTurn, trimDeviation]) c.disabled = policy.value !== "legacy";
+    // As the desktop: the trim turn and deviation serve Legacy trimming and Bounded simplification; the area and
+    // elevation limits Bounded only.
+    simplify.box.disabled = policy.value !== "legacy";
+    for (const c of [trimTurn, trimDeviation]) c.disabled = policy.value === "preserve";
+    for (const c of [geometryArea, geometryZ]) c.disabled = policy.value !== "bounded";
     meshFile.disabled = !toFile.checked;
     requireMapped.box.disabled = quadMode.value === "off";
     stripWidth.disabled = quadMode.value === "off";
@@ -327,6 +334,8 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     sizing: { rules: rules.value, minimum: value(minimum), maximum: value(maximum), minimumEdge: value(minimumEdge), transition: value(transition), refineNear: refineNear.box.checked, featureSize: value(featureSize), minimumAngle: value(angle), smoothing: value(smoothing), latticeSeeding: lattice.box.checked, coarsening: { enabled: coarsen.box.checked, passes: value(passes) || 3, order: order.value }, cellBudget: value(budget) },
     terrain: { method: terrainMethod.value, rule: rule.value, referenceSize: value(referenceSize), toleranceFloor: value(toleranceFloor), toleranceCap: value(toleranceCap), breaklines: align.box.checked, breaklineTolerance: lineTolerance.value.trim() === "" ? null : Number(lineTolerance.value), breaklineLength: lineLength.value.trim() === "" ? null : Number(lineLength.value), breaklineMaximum: value(lineMaximum), tolerance: tolerance.value.trim() === "" ? null : Number(tolerance.value), reference: reference.value, averagingSize: value(averaging) },
     policy: policy.value,
+    geometryArea: value(geometryArea),
+    geometryZ: value(geometryZ),
     simplify: simplify.box.checked,
     trimTurn: value(trimTurn),
     trimDeviation: value(trimDeviation),

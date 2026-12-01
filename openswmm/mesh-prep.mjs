@@ -767,7 +767,8 @@ export function sizingError(s) {
 /**
  * The native job request for the open model, with what the finishing pass needs. `inputs` (lengths in model
  * XY units, heights in mesh Z units):
- * - `boundary`, `policy` ("legacy" | "preserve"), `simplify`, `trimTurn`, `trimDeviation` (prepareDomains);
+ * - `boundary`, `policy` ("legacy" | "preserve" | "bounded"), `simplify`, `trimTurn`, `trimDeviation` (prepareDomains; bounded
+ *   also `bounded` {areaPercent, zDeviation} and `simplifyConstraints`, MeshKit's simplifier);
  * - `network`: `{nodes: [{id, type, x, y, rim, virtual, coupleable}], links: [{id, coords}], subcatchments: [{id, rings}], extent}`
  *   (rim in mesh Z units or null);
  * - `nodes`: `{enabled, useRim, separation}` (0: the minimum size still applies); `conduits`, `subcatchments` (booleans);
@@ -847,7 +848,7 @@ export function prepareMeshRequest(J, inputs) {
         const u = unfoldPolyline(path, 150);
         if (u.changed) report.linksUnfolded++;
         path = resampleMinLength(clip(u.pts), minimum, 0.1 * minimum).pts;
-      } else if (path.some(inDomain) && path.some((p) => !inDomain(p))) return { error: "Conduit " + link.id + " has vertices outside the meshing domain. Clip its source geometry before using the preserve policy." };
+      } else if (path.some(inDomain) && path.some((p) => !inDomain(p))) return { error: "Conduit " + link.id + " has vertices outside the meshing domain. Clip its source geometry before using the preserve or bounded policy." };
       if (path.length < 2 || !inDomain(path[0]) || !inDomain(path.at(-1))) {
         report.linksSkipped.push(link.id);
         continue;
@@ -874,7 +875,7 @@ export function prepareMeshRequest(J, inputs) {
   const lineZ = new Map();
   for (const raw of inputs.lines || []) {
     const pts = raw.map((p) => [p[0], p[1]]);
-    if (!legacy && pts.some(inDomain) && pts.some((p) => !inDomain(p))) return { error: "A constraint line crosses the meshing domain with outside vertices. Clip it to the domain before using the preserve policy." };
+    if (!legacy && pts.some(inDomain) && pts.some((p) => !inDomain(p))) return { error: "A constraint line crosses the meshing domain with outside vertices. Clip it to the domain before using the preserve or bounded policy." };
     raw.forEach((p) => {
       if (Number.isFinite(p[2]) && inDomain([p[0], p[1]])) {
         lineZ.set(keyOf(p), p[2]);
@@ -921,6 +922,34 @@ export function prepareMeshRequest(J, inputs) {
       }
     }
     if (run.length >= 2) pieces.push({ ...p, pts: run });
+  }
+
+  // Bounded simplification (M2d-H), the desktop's third geometry policy: MeshKit's constraint simplifier and the
+  // independent audit it always runs after, over the domain rings, holes and lines within the trim turn and deviation
+  // and the ring area and elevation limits; conduits and quad region rings stay as authored, nodes and points protected.
+  if (inputs.policy === "bounded") {
+    if (!inputs.simplifyConstraints) return { error: "Bounded simplification needs MeshKit's constraint simplifier." };
+    const b = inputs.bounded || {},
+      policy = { mode: "simplify", maxDeviation: inputs.trimDeviation > 0 ? inputs.trimDeviation : minimum / 10, maxTurnDegrees: inputs.trimTurn ?? 5, maxAreaChangeFraction: (b.areaPercent ?? 0.1) / 100, maxZDeviation: b.zDeviation > 0 ? b.zDeviation : 0 };
+    const features = pieces.map((p, i) => {
+      const f = { id: "f" + i, xy: p.pts.flat(), closed: p.kind !== 2, role: p.kind === 0 ? "domain" : p.kind === 1 ? "hole" : "line", policy: p.kind === 2 && p.id !== undefined ? { mode: "preserve" } : policy };
+      if (p.kind === 2 && p.pts.every((q) => lineZ.has(keyOf(q)))) f.z = p.pts.map((q) => lineZ.get(keyOf(q)));
+      return f;
+    });
+    (inputs.quads?.regions || []).forEach((r, i) => features.push({ id: "region" + i, xy: r.ring.flat(), closed: true, role: "protected", policy: { mode: "preserve" } }));
+    const out = inputs.simplifyConstraints({ features, protectedPoints: pinned.flatMap((p) => p.xy) });
+    if (!out.ok) return { error: out.audit && !out.audit.ok ? "Constraint preparation failed its independent audit: " + out.audit.error : "Bounded simplification failed: " + out.error };
+    pieces.forEach((p, i) => {
+      const xy = out.features[i].xy;
+      p.pts = [];
+      for (let k = 0; k < xy.length; k += 2) p.pts.push([xy[k], xy[k + 1]]);
+    });
+    report.bounded = { removed: 0, deviation: 0, areaChange: 0, features: out.audit.featuresChecked, segments: out.audit.segmentsChecked };
+    for (const c of out.changes) {
+      report.bounded.removed += c.removed;
+      report.bounded.deviation = Math.max(report.bounded.deviation, c.maxDeviation);
+      report.bounded.areaChange = Math.max(report.bounded.areaChange, Math.abs(c.areaChange));
+    }
   }
 
   // Points: pinned first (the first source of an exact duplicate supplies the delivered marker).
