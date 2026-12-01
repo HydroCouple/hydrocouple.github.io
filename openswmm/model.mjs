@@ -21,6 +21,7 @@ import { reviewTargets, processChoices, processPlan, assignProcess, restoreProce
 import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
+import { meshNetwork, topologyReplacementError, adoptedDeck } from "./mesh-adopt.mjs";
 /** The reaction system's component: its settings are saved only in its file (or embedded in the deck). */
 const RXN = "org.hydrocouple.openswmm.reactions";
 
@@ -3016,6 +3017,70 @@ export class ModelSession {
     const solver = (this.solver = new Solver(this.engine));
     solver.open(this.entry, "_edit/model.rpt", "_edit/model.out");
     this.files = fileSeries(fs, this.entry);
+    return this.summary();
+  }
+  // ---- Generate Mesh for the open model (M2b): the network it reads, and its sections adopted as one edit.
+  /** The network Generate Mesh reads (mesh-adopt.mjs meshNetwork). */
+  meshNetwork() {
+    return meshNetwork(this);
+  }
+  /** Reopen the engine on the entry deck as it now stands, its cells read again. */
+  reopenDeck() {
+    const fs = this.engine.FS;
+    for (const step of ["close", "destroy"])
+      try {
+        this.solver[step]();
+      } catch {}
+    const solver = (this.solver = new Solver(this.engine));
+    solver.open(this.entry, "_edit/model.rpt", "_edit/model.out");
+    this.files = fileSeries(fs, this.entry);
+    this.cells = parseCells(fs, this.entry);
+    this.drained = false;
+  }
+  /**
+   * Adopt a generated mesh's [2D_*] sections (mesh-generate.mjs) in place of the deck's, as the desktop's
+   * InpMeshWriter::replaceMeshSections: refused while rows index cells, edges or tags; inline, or with `meshFile`
+   * (a path relative to the deck) as the [2D_MESH_FILE] the engine reads. The engine reopens on the new deck; when
+   * it refuses it, the model is put back. Returns `{before, dropped, summary}`: `before` undoes it (restoreMesh),
+   * `dropped` lists the replaced sections that held rows.
+   */
+  adoptMesh(sections, { meshFile = null } = {}) {
+    const fs = this.engine.FS,
+      dir = this.entry.replace(/[^/]*$/, ""),
+      token = dir + ".undo-" + (this.undoSeq = (this.undoSeq || 0) + 1) + ".inp";
+    this.solver.write(token);
+    const deck = fs.readFile(token, { encoding: "utf8" }),
+      refusal = topologyReplacementError(deck, this.entry);
+    if (refusal) {
+      fs.unlink(token);
+      throw new Error(refusal);
+    }
+    const { deck: next, meshText, dropped } = adoptedDeck(deck, sections, meshFile),
+      files = {}; // what the adoption overwrites besides the deck, put back on undo
+    if (meshFile) {
+      const path = dir + meshFile;
+      files[path] = fs.analyzePath(path).exists ? fs.readFile(path) : null;
+      if (path.includes("/")) fs.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+      fs.writeFile(path, meshText);
+    }
+    fs.writeFile(this.entry, next);
+    try {
+      this.reopenDeck();
+    } catch (e) {
+      this.restoreMesh({ token, files });
+      throw new Error("The engine refused the generated mesh; the model has not been changed. " + (e.message || e));
+    }
+    return { before: { token, files }, dropped, summary: this.summary() };
+  }
+  /** Undo adoptMesh: the deck and the files it overwrote as they were; returns the summary. */
+  restoreMesh(before) {
+    const fs = this.engine.FS;
+    for (const [path, bytes] of Object.entries(before.files || {}))
+      if (bytes) fs.writeFile(path, bytes);
+      else if (fs.analyzePath(path).exists) fs.unlink(path);
+    fs.writeFile(this.entry, fs.readFile(before.token));
+    fs.unlink(before.token);
+    this.reopenDeck();
     return this.summary();
   }
   /** The settable catalog fields of one object (or of the model when kind is "model"). */

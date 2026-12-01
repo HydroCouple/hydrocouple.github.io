@@ -1,0 +1,457 @@
+// Generate Mesh for the open model (interaction phase M2b-2), as the desktop's meshgenerationdialog.cpp worker
+// with MeshKit's pslgprep / generator joining / meshreorder / InpMeshWriter and the GUI's meshnodemapper: the path
+// rules (straightness trimming, unfolding, minimum-length resampling, separation, snapping), exact orientation and
+// constraint joining (Legacy and Preserve), the boundary dissolve, conditioning and extent box, the request (node
+// order, markers, the rim rule, links, holes, sizing per rule), the terrain reference and the native grid, the
+// region flood, Hilbert renumbering, heights (DEM with its coverage fill and the flatten rule; IDW without one), the
+// node mapper, the written sections, the topology-replacement refusals and adoption as one undoable edit.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readFile } from "node:fs/promises";
+import create from "../vendor/engine/openswmm_engine.js";
+import createMesh from "../vendor/mesh/meshkit.mjs";
+import J from "../vendor/jsts/jsts.mjs";
+import { ModelSession } from "../model.mjs";
+import { trimByStraightness, unfoldPolyline, resampleMinLength, greedyMinSeparation, snapAndDedupe, orientExact, joinConstraints, prepareDomains, prepareMeshRequest, conditionRegion, sizingError, polygonsOfRings } from "../mesh-prep.mjs";
+import { averagedDem, demSampler, nativeRaster, verticalQuantum, automaticTolerance } from "../mesh-terrain.mjs";
+import { floodRegions, reorderHilbert, vertexElevations, mapNodesToMesh, coupleNetwork, stampCells, meshSectionsText } from "../mesh-finish.mjs";
+import { topologyReplacementError, stripSections, adoptedDeck, splitRings } from "../mesh-adopt.mjs";
+import { generateMesh, meshUnits } from "../mesh-generate.mjs";
+
+const square = (x, y, w) => [
+  [x, y],
+  [x + w, y],
+  [x + w, y + w],
+  [x, y + w],
+];
+const area = (ring) => Math.abs(ring.reduce((a, p, i) => a + p[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * p[1], 0) / 2);
+let meshkit;
+const kit = async () => (meshkit ??= await createMesh());
+const decoder = new TextDecoder();
+async function open(extra = "") {
+  const text = decoder.decode(await readFile(new URL("../examples/coupled.inp", import.meta.url))) + extra;
+  const s = new ModelSession(await create());
+  s.open({ name: "m.inp", entry: "m.inp", inputs: { "m.inp": new TextEncoder().encode(text) }, anchor: null, split: false });
+  return s;
+}
+
+test("paths: straightness trimming, unfolding, minimum-length resampling, separation and snapping", () => {
+  // Collinear midpoints of a square go; the corners (a 90° turn) stay; a ring keeps at least three vertices.
+  const ring = [[0, 0], [5, 0], [10, 0], [10, 5], [10, 10], [5, 10], [0, 10], [0, 5]];
+  assert.deepEqual(trimByStraightness(ring, 5, 0, [], true).pts, [[0, 0], [10, 0], [10, 10], [0, 10]]);
+  // A 0.3 bump survives a 0.2 deviation cap, goes under a 0.5 cap; an open path keeps its ends.
+  const bump = [[0, 0], [5, 0.3], [10, 0]];
+  assert.equal(trimByStraightness(bump, 10, 0.2).pts.length, 3);
+  assert.deepEqual(trimByStraightness(bump, 10, 0.5).pts, [[0, 0], [10, 0]]);
+  assert.equal(trimByStraightness(bump, 0, 0).removed, 0, "turn 0 is off (Preserve)");
+  // Interior vertices stored backwards are reversed; a spike that turns back more than 150° goes.
+  assert.deepEqual(unfoldPolyline([[0, 0], [8, 0], [4, 0], [12, 0]]).pts, [[0, 0], [4, 0], [8, 0], [12, 0]]);
+  const spike = unfoldPolyline([[0, 0], [3, 0], [6, 0], [5, 0.01], [10, 0]]);
+  assert.ok(spike.changed);
+  assert.deepEqual(spike.pts, [[0, 0], [3, 0], [6, 0], [10, 0]], "the sharpest turn goes first");
+  // Vertices closer than the minimum go within a tenth-of-minimum deviation; a real bend stays (flagged short).
+  assert.deepEqual(resampleMinLength([[0, 0], [1, 0], [2, 0.01], [10, 0]], 5, 0.5).pts, [[0, 0], [10, 0]]);
+  const bend = resampleMinLength([[0, 0], [1, 3], [10, 0]], 5, 0.5);
+  assert.equal(bend.pts.length, 3);
+  // Greedy separation in order; snapping drops near untagged points only.
+  assert.deepEqual(greedyMinSeparation([[0, 0], [1, 0], [3, 0], [3.5, 0]], 2), [true, false, true, false]);
+  const snapped = snapAndDedupe([{ xy: [0, 0], marker: 100 }, { xy: [0.001, 0], marker: 0 }, { xy: [0.002, 0], marker: 0 }, { xy: [0, 0.001], marker: 101 }], 0.01);
+  assert.deepEqual(snapped.map((p) => p.marker), [100, 0, 101]);
+});
+
+test("exact orientation decides what floating point cannot", () => {
+  assert.equal(orientExact([0, 0], [1, 0], [0, 1]), 1);
+  assert.equal(orientExact([0, 0], [0, 1], [1, 0]), -1);
+  // Collinear at projected-CRS magnitudes: exactly zero.
+  assert.equal(orientExact([500000.5, 6000000.25], [500001.5, 6000001.25], [500003.5, 6000003.25]), 0);
+  // One ulp off the line: the sign is the side, though the float determinant rounds to zero.
+  const c = [500003.5, 6000003.25 + 2 ** -29];
+  assert.equal(orientExact([500000.5, 6000000.25], [500001.5, 6000001.25], c), 1);
+});
+
+test("constraint joining: Legacy merges, snaps and splits crossings; Preserve only exact junctions and crossings", () => {
+  const make = () => [
+    { pts: [[0, 0], [10, 0], [10, 10], [0, 10]], closed: true, isDomain: true },
+    { pts: [[1, 1], [9, 9]], closed: false },
+    { pts: [[1, 9], [9, 1]], closed: false },
+    { pts: [[9.1, 9], [9.1, 5]], closed: false }, // its end is 0.1 from the first line's end
+    { pts: [[5, 1], [5, 0.05]], closed: false }, // its end is 0.05 from the boundary
+  ];
+  const legacy = make(),
+    rl = joinConstraints(legacy, [], 0.5, false);
+  assert.ok(rl.merged >= 1 && rl.crossings === 1 && rl.snapped >= 1, JSON.stringify(rl));
+  assert.deepEqual(legacy[1].pts, [[1, 1], [5, 5], [9, 9]], "the crossing shared");
+  assert.deepEqual(legacy[3].pts[0], [9, 9], "a near end moved onto the other line's end");
+  assert.ok(legacy[0].pts.some((p) => p[0] === 5 && p[1] === 0.05), "the boundary took the near end");
+  const exact = make(),
+    rp = joinConstraints(exact, [], 0.5, true);
+  assert.equal(rp.merged, 0);
+  assert.equal(rp.crossings, 1);
+  assert.deepEqual(exact[3].pts[0], [9.1, 9], "Preserve moves nothing");
+  // An anchor (a pinned node) never moves; a line end near it does.
+  const withAnchor = [{ pts: [[0.2, 0], [5, 0]], closed: false }];
+  joinConstraints(withAnchor, [[0, 0]], 0.5, false);
+  assert.deepEqual(withAnchor[0].pts[0], [0, 0]);
+});
+
+test("domains: dissolve, conditioning at the minimum size, exterior trimming, the extent box", () => {
+  const two = prepareDomains(J, { boundary: { source: "polygons", polygons: [[square(0, 0, 10)], [square(5, 5, 10)]] }, minimum: 1, legacy: true, simplify: false });
+  assert.equal(two.domains.length, 1);
+  assert.equal(area(two.domains[0].outer), 175);
+  // A 0.5-wide notch closes under a 2 m minimum; a 3-wide one stays.
+  const notch = (w) => [[0, 0], [20, 0], [20, 20], [10 + w / 2, 20], [10 + w / 2, 10], [10 - w / 2, 10], [10 - w / 2, 20], [0, 20]];
+  const closed = conditionRegion(J, [{ outer: notch(0.5), holes: [] }], 2, 0.5);
+  assert.ok(Math.abs(area(closed[0].outer) - 400) < 1e-6, String(area(closed[0].outer)));
+  const kept = conditionRegion(J, [{ outer: notch(3), holes: [] }], 2, 0.5);
+  assert.ok(Math.abs(area(kept[0].outer) - 370) < 1e-6, String(area(kept[0].outer)));
+  // Holes thinner than the minimum vanish; a valid one stays.
+  const holes = prepareDomains(J, { boundary: { source: "polygons", polygons: [[square(0, 0, 40), square(5, 5, 0.5), square(20, 20, 6)]] }, minimum: 2, legacy: true });
+  assert.equal(holes.domains[0].holes.length, 1);
+  assert.ok(holes.conditioned);
+  // No boundary: the model extent plus 5 % a side.
+  const box = prepareDomains(J, { boundary: { source: "extent" }, network: { extent: [0, 0, 100, 50] }, minimum: 2, legacy: true });
+  assert.deepEqual(box.domains[0].outer, [[-5, -2.5], [105, -2.5], [105, 52.5], [-5, 52.5]]);
+  assert.match(prepareDomains(J, { boundary: { source: "subcatchments" }, network: { subcatchments: [] }, minimum: 2, legacy: true }).error, /No subcatchment/);
+  // A subcatchment's rings by even-odd containment: two parts, the first with a hole.
+  const parts = polygonsOfRings([square(0, 0, 10), square(20, 0, 5), square(3, 3, 4)]);
+  assert.deepEqual(parts.map((p) => [area(p.outer), p.holes.map(area)]), [[100, [16]], [25, []]]);
+  const subs = prepareDomains(J, { boundary: { source: "subcatchments" }, network: { subcatchments: [{ id: "S", rings: [square(0, 0, 10), square(20, 0, 5), square(3, 3, 4)] }] }, minimum: 1, legacy: true, simplify: false });
+  assert.deepEqual(subs.domains.map((d) => [area(d.outer), d.holes.length]).sort((a, b) => a[0] - b[0]), [[25, 0], [100, 1]]);
+});
+
+test("sizing: the desktop's validation; Legacy scales targets by 1.22 and never audits", () => {
+  assert.match(sizingError({ minimum: 0, transition: 2 }), /minimum cell size/);
+  assert.match(sizingError({ minimum: 2, maximum: 1, transition: 2 }), /maximum/);
+  assert.match(sizingError({ minimum: 2, transition: 1.01 }), /1.05/);
+  assert.match(sizingError({ minimum: 2, transition: 2, minimumEdge: 0.5 }), /Verified or Strict/);
+  assert.match(sizingError({ minimum: 2, transition: 2, refineNear: true, featureSize: 1 }), /between/);
+  assert.equal(sizingError({ minimum: 2, transition: 2, rules: "strict", minimumEdge: 0.5 }), "");
+  const base = { boundary: { source: "polygons", polygons: [[square(0, 0, 20)]] }, network: {} };
+  const legacy = prepareMeshRequest(J, { ...base, sizing: { minimum: 2, maximum: 4, transition: 2, refineNear: true, featureSize: 3 } }).request;
+  assert.equal(legacy.maximumSize, 4.88);
+  assert.equal(legacy.options.strictSizing, false);
+  assert.equal(legacy.options.adjacentRatio, 0);
+  assert.deepEqual(legacy.sizeField, { nearSize: 3 * 1.22, gradation: 1, areaFloor: 0.4330127018922193 * 4, maxSize: 4.88 });
+  const strict = prepareMeshRequest(J, { ...base, sizing: { rules: "strict", minimum: 2, maximum: 4, transition: 1.5, minimumEdge: 0.5 } }).request;
+  assert.equal(strict.maximumSize, 4);
+  assert.equal(strict.options.strictSizing, true);
+  assert.equal(strict.options.adjacentRatio, 1.5);
+  assert.equal(strict.options.minimumEdge, 0.5);
+  assert.equal(strict.sizeField, undefined);
+});
+
+test("request: node order and markers, separation, outside and hole nodes, the rim rule, links, aux points", () => {
+  const nodes = [
+    { id: "S", type: "STORAGE", x: 5, y: 5, rim: 12 },
+    { id: "J1", type: "JUNCTION", x: 10, y: 10, rim: 11 },
+    { id: "J2", type: "JUNCTION", x: 10.5, y: 10, rim: 11 }, // within the separation of J1: demoted
+    { id: "V", type: "JUNCTION", x: 15, y: 15, rim: 11, virtual: true },
+    { id: "O", type: "OUTFALL", x: 30, y: 30, rim: 9 }, // outside
+    { id: "H", type: "JUNCTION", x: 6, y: 13, rim: 10 }, // in the hole
+  ];
+  const links = [
+    { id: "C1", coords: [[10, 10], [7, 7], [5, 5]] },
+    { id: "C2", coords: [[5, 5], [30, 30]] }, // ends outside: skipped
+  ];
+  const r = prepareMeshRequest(J, {
+    // The hole stands more than the 2 m minimum off the boundary (closer, the opening makes it a notch).
+    boundary: { source: "polygons", polygons: [[square(0, 0, 20), square(4, 10.5, 5)]] },
+    network: { nodes, links },
+    sizing: { minimum: 2, transition: 2 },
+    nodes: { enabled: true, useRim: true, separation: 1 },
+    points: [[18, 2, 7.5], [6, 13, 1]], // the second is in the hole
+    terrainFor: () => ({ raster: { columns: 2, rows: 2, x: -1, y: -1, dx: 30, dy: 30, heights: [0, 0, 0, 0] }, demAt: (x) => (x < 7 ? 10 : 20), tolerance: 0.1 }),
+  });
+  assert.deepEqual([...r.plan.nodeMarker], [[100, "J1"], [101, "S"]], "junctions before storage; markers from 100");
+  assert.deepEqual(r.report.nodesDemoted, ["J2"]);
+  assert.deepEqual(r.report.nodesOutside, ["O"]);
+  assert.deepEqual(r.report.nodesInHoles, ["H"]);
+  assert.equal(r.report.pointsDropped, 1);
+  assert.deepEqual(r.report.linksSkipped, ["C2"]);
+  const q = r.request,
+    at = (x, y) => [...Array(q.points.length / 2).keys()].find((i) => q.points[2 * i] === x && q.points[2 * i + 1] === y);
+  // With a DEM and the rim on: min(rim, terrain) — J1 (rim 11, terrain 20) → 11; S (rim 12, terrain 10) → 10.
+  assert.equal(q.pointElevations[at(10, 10)], 11);
+  assert.equal(q.pointElevations[at(5, 5)], 10);
+  assert.equal(q.pointMarkers[at(10, 10)], 100);
+  assert.equal(q.pointElevations[at(18, 2)], 7.5);
+  const line = q.paths.find((p) => p.kind === 2);
+  assert.equal(line.marker, 102, "the link's marker follows the nodes'");
+  assert.deepEqual(line.vertices.map((i) => [q.points[2 * i], q.points[2 * i + 1]]), [[10, 10], [7, 7], [5, 5]]);
+  assert.equal(q.paths.filter((p) => p.kind === 1).length, 1);
+  assert.equal(q.options.terrainTolerance, 0.1);
+  assert.deepEqual(r.plan.rimNodes.map((n) => n.z), [11, 12]);
+  // Without a DEM the rim is the height whatever the rim box says; nodes off pins nothing.
+  const flat = prepareMeshRequest(J, { boundary: { source: "polygons", polygons: [[square(0, 0, 20)]] }, network: { nodes }, sizing: { minimum: 2, transition: 2 }, nodes: { enabled: true, useRim: false } });
+  assert.equal(flat.request.pointElevations[0], 11);
+  assert.equal(flat.request.options.flatElevation, 0);
+  assert.equal(flat.plan.rimNodes.length, 0);
+  const none = prepareMeshRequest(J, { boundary: { source: "polygons", polygons: [[square(0, 0, 20)]] }, network: { nodes }, sizing: { minimum: 2, transition: 2 }, nodes: { enabled: false } });
+  assert.equal(none.plan.nodeMarker.size, 0);
+  // Separation off: the minimum cell size still separates pinned nodes.
+  const pair = [{ id: "A", type: "JUNCTION", x: 10, y: 10 }, { id: "B", type: "JUNCTION", x: 11.5, y: 10 }];
+  const floor = prepareMeshRequest(J, { boundary: { source: "polygons", polygons: [[square(0, 0, 20)]] }, network: { nodes: pair }, sizing: { minimum: 2, transition: 2 }, nodes: { enabled: true, separation: 0 } });
+  assert.deepEqual(floor.report.nodesDemoted, ["B"]);
+});
+
+test("terrain: the averaged reference, bilinear sampling with no-data refused, the filled native grid, the tolerance", () => {
+  // A 10 × 10 DEM of 1 m pixels over (0..10, 0..10), z = x + 2y at pixel centers, one no-data pixel.
+  const values = new Float64Array(100);
+  for (let r = 0; r < 10; r++) for (let c = 0; c < 10; c++) values[r * 10 + c] = c + 0.5 + 2 * (10 - r - 0.5);
+  values[55] = -9999;
+  const dem = { width: 10, height: 10, origin: [0, 10], resolution: [1, -1], values, nodata: -9999 };
+  const at = demSampler(dem);
+  assert.ok(Math.abs(at(3.2, 7.7) - (3.2 + 2 * 7.7)) < 1e-12);
+  assert.ok(Number.isNaN(at(5.5, 4.5)), "a no-data support pixel refuses the sample");
+  assert.ok(Number.isNaN(at(10.5, 5)));
+  assert.equal(at(0.1, 5), 0.5 + 10, "clamped to the edge pixel");
+  const avg = averagedDem(dem, 2, [0, 0, 10, 10]);
+  assert.equal(avg.decimation, 2);
+  assert.equal(avg.dem.width, 5);
+  assert.equal(avg.dem.values[0], ((0.5 + 19) + (1.5 + 19) + (0.5 + 17) + (1.5 + 17)) / 4);
+  const g = nativeRaster(dem, [0, 0, 10, 10], 2);
+  assert.ok(g.x <= 0 && g.y <= 0 && g.x + (g.columns - 1) * g.dx >= 10 && g.y + (g.rows - 1) * g.dy >= 10, JSON.stringify([g.x, g.y, g.columns, g.rows]));
+  assert.ok(g.heights.every(Number.isFinite), "gaps and the margin filled");
+  const node = (x, y) => g.heights[Math.round((y - g.y) / g.dy) * g.columns + Math.round((x - g.x) / g.dx)];
+  assert.equal(node(3.5, 6.5), 2 * (3.5 + 13), "heights × the Z factor, rows south to north");
+  // Whole-number DEMs: three increments; otherwise 0.1 m in the mesh's Z unit.
+  const whole = { ...dem, values: values.map(Math.round) };
+  assert.equal(verticalQuantum(whole, 0.5), 0.5);
+  assert.equal(automaticTolerance(whole, 1, 1), 3);
+  assert.equal(automaticTolerance(dem, 1, 0.3048), 0.1 / 0.3048);
+});
+
+// A 2 × 2 square grid of 8 triangles over (0..2, 0..2).
+function grid2() {
+  const x = [],
+    y = [];
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) x.push(i), y.push(j);
+  const tri = [];
+  for (let j = 0; j < 2; j++)
+    for (let i = 0; i < 2; i++) {
+      const a = j * 3 + i,
+        b = a + 1,
+        c = a + 4,
+        d = a + 3;
+      tri.push(a, b, c, a, c, d);
+    }
+  return { x: Float64Array.from(x), y: Float64Array.from(y), z: new Float64Array(9), marker: new Int32Array(9), vtag: new Array(9).fill(""), tri: Uint32Array.from(tri), tag: new Array(8).fill(""), vertexCoupling: new Map(), cellCoupling: [] };
+}
+
+test("region flood: across free edges only, first seed per component, outside seeds listed", () => {
+  const m = grid2();
+  // A barrier along x = 1 splits the grid into two components.
+  const f = floodRegions(m, [1, 4, 4, 7], [{ x: 0.3, y: 0.6, tag: "subcatch_A", id: "A" }, { x: 0.5, y: 1.5, tag: "subcatch_B", id: "B" }, { x: 1.5, y: 0.5, tag: "subcatch_C", id: "C" }, { x: 5, y: 5, tag: "subcatch_D", id: "D" }]);
+  assert.deepEqual(f, { outside: ["D"], repeated: ["B"] });
+  assert.deepEqual(m.tag, ["subcatch_A", "subcatch_A", "subcatch_C", "subcatch_C", "subcatch_A", "subcatch_A", "subcatch_C", "subcatch_C"]);
+});
+
+test("Hilbert renumbering permutes cells and vertices without moving the mesh", () => {
+  const m = grid2();
+  m.tag = m.tag.map((_, c) => "c" + c);
+  const shape = (m) => new Set([...Array(m.tri.length / 3).keys()].map((c) => m.tag[c] + ":" + [0, 1, 2].map((k) => m.x[m.tri[3 * c + k]] + "," + m.y[m.tri[3 * c + k]]).join(";")));
+  const before = shape(m),
+    vmap = reorderHilbert(m);
+  assert.deepEqual(shape(m), before);
+  assert.deepEqual([...m.tri.slice(0, 3)], [0, 1, 2], "vertices numbered by first use");
+  assert.equal(new Set(vmap).size, 9);
+});
+
+test("heights: authored stay, the DEM with its coverage fill, flatten only lowers, IDW without a DEM", () => {
+  const m = grid2();
+  // A DEM covering x < 1.5 only: the right column is filled from its neighbors.
+  const out = vertexElevations(m, { authored: new Map([[4, 3]]), dem: { sample: (x, y) => (x < 1.5 ? 10 + y : NaN), zFactor: 2 }, rims: [{ x: 0, y: 0, z: 15 }], flattenRadius: 0.5 });
+  assert.equal(m.z[4], 3, "an authored height is kept");
+  assert.equal(m.z[0], 15, "flattened to the rim below the terrain");
+  assert.equal(m.z[3], 22);
+  assert.ok(out.filled === 3 && [2, 5, 8].every((v) => Number.isFinite(m.z[v])), JSON.stringify(out));
+  const raise = grid2();
+  vertexElevations(raise, { dem: { sample: () => 1, zFactor: 1 }, rims: [{ x: 0, y: 0, z: 5 }], flattenRadius: 0.5 });
+  assert.equal(raise.z[0], 1, "never raised");
+  const idw = grid2();
+  vertexElevations(idw, { seeds: [{ x: 0, y: 0, z: 10 }, { x: 2, y: 0, z: 20 }], rims: [{ x: 2, y: 2, z: 0 }], flattenRadius: 0.1 });
+  assert.equal(idw.z[0], 10);
+  assert.equal(idw.z[1], 15);
+  assert.equal(idw.z[8], 0, "the no-DEM flatten lowers too");
+  assert.match(vertexElevations(grid2(), {}).error, /No DTM and no junctions/);
+  const hole = vertexElevations(grid2(), { dem: { sample: () => NaN, zFactor: 1 } });
+  assert.match(hole.error, /no terrain coverage/);
+});
+
+test("node mapper: coincident vertex, containing cell, already coupled, outside, shared cells", () => {
+  const m = grid2();
+  m.vertexCoupling.set(4, { node: "P" });
+  const r = mapNodesToMesh(m, [
+    { id: "P", x: 1, y: 1 },
+    { id: "A", x: 0, y: 0 },
+    { id: "B", x: 0, y: 0 }, // A claimed the vertex: B goes to a cell
+    { id: "C", x: 1, y: 1 }, // the vertex is P's: a cell
+    { id: "D", x: 1.7, y: 0.3 },
+    { id: "E", x: 1.7, y: 0.31 },
+    { id: "F", x: 9, y: 9 },
+  ]);
+  assert.deepEqual([...r.vertexMatches], [[0, "A"]]);
+  assert.deepEqual(r.cellMatches.map((c) => c.node + "@" + c.cell), ["B@0", "C@0", "D@2", "E@2"]);
+  assert.deepEqual(r.skipped, ["P"]);
+  assert.deepEqual(r.outside, ["F"]);
+  assert.equal(r.sharedCells, 2);
+  // Pinned vertices first (tagged with the node), then the mapper over coupleable nodes only; CD/AREA by law.
+  const n = grid2();
+  n.marker[4] = 100;
+  const nodes = [
+    { id: "J1", type: "JUNCTION", x: 1, y: 1, coupleable: true },
+    { id: "I", type: "JUNCTION", x: 0.3, y: 0.1, coupleable: false },
+    { id: "O", type: "OUTFALL", x: 2, y: 2, coupleable: true },
+  ];
+  coupleNetwork(n, { nodeMarker: new Map([[100, "J1"]]), nodes, authorCdArea: false });
+  assert.equal(n.vtag[4], "J1");
+  assert.deepEqual([...n.vertexCoupling].map(([v, c]) => v + ":" + c.node + ":" + c.set), ["4:J1:false", "8:O:false"]);
+  assert.equal(n.cellCoupling.length, 0);
+});
+
+test("sections: the INIT_DEPTH column rule, maps by tag, CD/AREA when authored, HGL rows", () => {
+  const m = grid2();
+  m.vtag[4] = "J1";
+  m.vertexCoupling.set(4, { node: "J1", cd: 0.65, area: 1, set: true });
+  m.vertexCoupling.set(0, { node: "O", cd: 0.65, area: 1, set: false });
+  m.cellCoupling.push({ cell: 3, node: "S", cd: 0.65, area: 2, set: true });
+  stampCells(m, { mannings: 0.05, initial: { mode: "depth", value: 0 } });
+  let t = meshSectionsText(m, { header: { units: "SI (m)", crs: "EPSG:25832" } });
+  assert.match(t, /^;; UNITS: SI \(m\)\n;; SOURCE_CRS: EPSG:25832\n\n\[2D_VERTICES\]/);
+  assert.match(t, /\n1  1  0  J1\n/);
+  assert.match(t, /\n0  1  4  0.050000000000000003\n/, "no depth column without depths or tags");
+  assert.match(t, /\[2D_VERTEX_NODE_MAP\]\n.*\n0        O\nJ1        J1  0.65000000000000002  1\n/);
+  assert.match(t, /\[2D_TRIANGLE_NODE_MAP\]\n.*\n3      S  0.65000000000000002  2\n/);
+  assert.doesNotMatch(t, /2D_INITIAL_HGL/);
+  m.tag[1] = "subcatch_A";
+  stampCells(m, { mannings: 0.05, initial: { mode: "hgl", value: 101.5 }, regions: [{ tag: "subcatch_A", n: 0.1 }] });
+  t = meshSectionsText(m, { infiltration: { defaults: ["subcatch_A HORTON 3 0.5 4 7 0 LOST"] } });
+  assert.match(t, /\n0  1  4  0.050000000000000003  0\n0  4  3  0.10000000000000001  0  subcatch_A\n/, "the depth column on every row once a tag exists");
+  assert.match(t, /\[2D_INITIAL_HGL\]\n;; CELL   HGL\n\*  101.5\n/);
+  assert.match(t, /\[2D_INFILTRATION_DEFAULTS\]\n.*\nsubcatch_A HORTON/);
+});
+
+test("adoption guard: rows that index cells, edges or tags refuse a new topology; owned sections are stripped", () => {
+  const refuse = (s, row) => topologyReplacementError(s + "\n" + row + "\n");
+  for (const [s, row] of [
+    ["[2D_COVERAGES]", "TAG road GRASS 100"],
+    ["[2D_LOADINGS]", "CELL 3 TSS 1"],
+    ["[2D_INITIAL_VELOCITY]", "0 1 1"],
+    ["[GW_INITIAL_QUALITY]", "FILE seed.csv"],
+    ["[2D_SNOW_DEFAULTS]", "TAG roofs PACK1"],
+    ["[2D_AQUIFER_NODE]", "J1 3"],
+    ["[GW_SOURCES]", "W1 CELL 4 0.1"],
+  ])
+    assert.match(refuse(s, row), /requires cell, edge, tag or external-quality remapping/, s);
+  for (const [s, row] of [
+    ["[2D_COVERAGES]", "* GRASS 100"],
+    ["[2D_SNOW_DEFAULTS]", "* PACK1"],
+    ["[2D_AQUIFER_NODE]", "J1 AUTO"],
+    ["[GW_SOURCES]", "W1 XY 4 5 0.1"],
+  ])
+    assert.equal(refuse(s, row), "", s);
+  const deck = ";; UNITS: SI (m)\n[OPTIONS]\nFLOW_UNITS CMS\n\n[2D_VERTICES]\n0 0 1\n;; UNITS: SI (m)\n\n[2D_BOUNDARY_CONDITIONS]\n0 0 WALL\n\n[2D_INFILTRATION_OPTIONS]\nINFIL_STEP 0:05:00\n\n[2D_OPTIONS]\nDRY_DEPTH 0.001\n";
+  const { text, dropped } = stripSections(deck);
+  assert.equal(text, "[OPTIONS]\nFLOW_UNITS CMS\n\n[2D_OPTIONS]\nDRY_DEPTH 0.001\n");
+  assert.deepEqual(dropped, [{ section: "[2D_VERTICES]", rows: 1 }, { section: "[2D_BOUNDARY_CONDITIONS]", rows: 1 }, { section: "[2D_INFILTRATION_OPTIONS]", rows: 1 }]);
+  const inline = adoptedDeck(deck, "[2D_VERTICES]\n1 1 1\n");
+  assert.match(inline.deck, /\[2D_OPTIONS\]\nDRY_DEPTH 0.001\n\n\[2D_VERTICES\]\n1 1 1\n\[2D_INFILTRATION_OPTIONS\]\nINFIL_STEP 0:05:00\n/, "the infiltration step carried");
+  assert.ok(!inline.dropped.some((d) => d.section === "[2D_INFILTRATION_OPTIONS]"));
+  const external = adoptedDeck(deck, "[2D_VERTICES]\n1 1 1\n", "mesh dir/m.2dm");
+  assert.match(external.deck, /\[2D_MESH_FILE\]\nFILE "mesh dir\/m.2dm"\n$/);
+  assert.match(external.meshText, /^\[2D_VERTICES\]/);
+  assert.deepEqual(splitRings([[0, 0], [1, 0], [1, 1], [0, 0], [5, 5], [6, 5], [6, 6]]), [[[0, 0], [1, 0], [1, 1]], [[5, 5], [6, 5], [6, 6]]]);
+});
+
+test("units: a meter CRS writes SI heights; other CRSs must be the project's length unit", () => {
+  assert.deepEqual(meshUnits("US", 1), { header: "SI (m)", horizontalMetersPerUnit: 1, zMetersPerUnit: 1, projectToZ: 0.3048 });
+  assert.deepEqual(meshUnits("US", 0.3048006096012192), { header: "project units", horizontalMetersPerUnit: 0.3048006096012192, zMetersPerUnit: 0.3048, projectToZ: 1 });
+  assert.equal(meshUnits("SI", null).header, "project units");
+  assert.match(meshUnits("SI", 0.3048).error, /misread/);
+});
+
+test("generate for the open model, adopt as one edit, undo; refusals leave the model as it was", async () => {
+  const s = await open(),
+    network = s.meshNetwork();
+  assert.deepEqual(network.nodes.map((n) => [n.id, n.type, n.rim, n.coupleable]), [["J1", "JUNCTION", 100.5, true], ["OUT1", "OUTFALL", 98.3, true], ["OUT2", "OUTFALL", 98.2, true], ["ST1", "STORAGE", 101, true]]);
+  assert.deepEqual(network.extent, [0, 0, 22, 15]);
+  const inputs = {
+    unitSystem: s.unitSystem,
+    crsMetersPerUnit: 1,
+    network,
+    boundary: { source: "polygons", polygons: [[[[0, 0], [20, 0], [20, 20], [0, 20]]]] },
+    sizing: { minimum: 2, maximum: 4, transition: 2 },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    couplingLaw: network.couplingLaw,
+  };
+  const out = generateMesh(await kit(), J, inputs);
+  assert.ok(!out.error, out.error);
+  assert.deepEqual(out.report.linksSkipped, ["C1", "C2"], "their outfalls lie outside the boundary");
+  assert.deepEqual(out.report.nodesOutsideMesh, ["OUT1", "OUT2"]);
+  assert.equal(out.report.vertexCouplings, 2);
+  const j1 = [...out.mesh.vtag].indexOf("J1");
+  assert.equal(out.mesh.z[j1], 100.5, "the rim is J1's height");
+  const n = out.report.cells,
+    adopted = s.adoptMesh(out.sections);
+  assert.equal(adopted.summary.cells, n);
+  assert.equal(s.cells.mannings.length, n);
+  assert.ok(s.cells.mannings.every((v) => v === 0.035));
+  assert.deepEqual(adopted.dropped.map((d) => d.section), ["[2D_VERTICES]", "[2D_TRIANGLES]", "[2D_VERTEX_NODE_MAP]", "[2D_TRIANGLE_NODE_MAP]", "[2D_BOUNDARY_CONDITIONS]", "[2D_EDGE_CONVEYANCE]"]);
+  const sf = s.solver.surface2d;
+  assert.equal(sf.nTriangles, n);
+  assert.equal(sf.vertexCouplingCount, 2);
+  // Undo: the eight-cell mesh, its tag and couplings as they were.
+  const back = s.restoreMesh(adopted.before);
+  assert.equal(back.cells, 8);
+  assert.equal(s.cells.tag[6], "vault");
+  assert.equal(s.solver.surface2d.nTriangles, 8);
+  // To a mesh file: the deck names it, the cells come from it, undo removes it.
+  const ext = s.adoptMesh(out.sections, { meshFile: "m.2dm" });
+  const fs = s.engine.FS;
+  assert.match(fs.readFile("m.inp", { encoding: "utf8" }), /\[2D_MESH_FILE\]\nFILE m.2dm/);
+  assert.equal(s.cells.mannings.length, n);
+  assert.ok(Object.keys(s.writeAll()).includes("m.2dm"));
+  s.restoreMesh(ext.before);
+  assert.ok(!fs.analyzePath("m.2dm").exists);
+  assert.equal(s.cells.mannings.length, 8);
+  // Rows a new topology would break: refused, nothing changed.
+  const tagged = await open("\n[POLLUTANTS]\nTSS MG/L 0 0 0 0 0\n\n[LANDUSES]\nGRASS\n\n[2D_COVERAGES]\nTAG vault GRASS 100\n");
+  assert.throws(() => tagged.adoptMesh(out.sections), /\[2D_COVERAGES\] at line \d+ requires cell, edge, tag/);
+  assert.equal(tagged.cells.mannings.length, 8);
+  // The engine's refusal (a map row naming a tag no vertex carries) puts the model back.
+  assert.throws(() => s.adoptMesh(out.sections.replace("J1        J1", "NOTAG        J1")), /The engine refused the generated mesh.*Unknown vertex index or tag: NOTAG/);
+  assert.equal(s.cells.mannings.length, 8);
+  assert.equal(s.solver.surface2d.nTriangles, 8);
+});
+
+test("generate with a DEM: rims lower the terrain only, terrain tolerance sent, subcatchments tag regions", async () => {
+  const values = new Float64Array(30 * 30).fill(105);
+  const dem = { width: 30, height: 30, origin: [-5, 25], resolution: [1, -1], values, nodata: null };
+  const network = {
+    nodes: [{ id: "J1", type: "JUNCTION", x: 10, y: 10, rim: 100.5, coupleable: true }, { id: "J2", type: "JUNCTION", x: 4, y: 4, rim: 110, coupleable: true }],
+    links: [{ id: "C1", coords: [[10, 10], [4, 4]] }],
+    subcatchments: [{ id: "A", rings: [square(0, 0, 20)] }, { id: "B", rings: [square(1, 1, 18)] }, { id: "Z", rings: [square(50, 50, 5)] }],
+  };
+  const out = generateMesh(await kit(), J, {
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network,
+    boundary: { source: "polygons", polygons: [[square(0, 0, 20)]] },
+    sizing: { minimum: 2, maximum: 5, transition: 2 },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    flattenRadius: 1.5,
+    dem: { dem, zFactor: 1, reference: "averaged" },
+    terrain: { mode: "adaptive", tolerance: null },
+  });
+  assert.ok(!out.error, out.error);
+  const m = out.mesh,
+    v = (id) => [...m.vtag].indexOf(id);
+  assert.equal(m.z[v("J1")], 100.5);
+  assert.equal(m.z[v("J2")], 105, "a rim above the terrain does not raise it");
+  assert.equal(out.report.job.resolvedOptions.terrainTolerance, 0.1);
+  assert.ok([...m.z].every((z) => z === 105 || z === 100.5 || z === 110 || (z >= 100.5 && z <= 105)), "flattening lowers toward J1's rim only");
+  assert.ok(m.tag.every((t) => t === "subcatch_A"), "the first seed tags the component; B's seed lies in it");
+  assert.deepEqual(out.report.seedsRepeated, ["B"]);
+  assert.deepEqual(out.report.seedsOutside, ["Z"]);
+  assert.match(out.sections, /  subcatch_A\n/);
+});

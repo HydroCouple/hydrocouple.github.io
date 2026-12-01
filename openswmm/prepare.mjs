@@ -1,6 +1,7 @@
 // Assemble model runtimes under this static Pages app. Run after building MeshKit.
 // node prepare.mjs --engine <engine package root> --mesh <MeshKit repo> --jszip <JSZip package>
 //   --proj4 <proj4 package> --epsg <epsg-index package> --geotiff <geotiff package> --sqljs <sql.js package>
+//   --jsts <jsts package folder: package/dist/jsts.min.js and the LICENSE_EDLv1.txt / LICENSE_EPLv1.txt beside it>
 //   [--simd <SIMD dist>] [--threads <threads dist>]
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -21,6 +22,9 @@ const { values: args } = parseArgs({
     geotiff: { type: "string" },
     // GeoPackage feature layers (geopackage.mjs): sql.js, SQLite in WebAssembly.
     sqljs: { type: "string" },
+    // Mesh generation for the open model (mesh-generate.mjs): JSTS, the JavaScript port of JTS, for the
+    // boundary's union, closing/opening and topology-preserving simplify (the desktop uses GEOS).
+    jsts: { type: "string" },
     simd: { type: "string" },
     // Multi-threaded engine (OPENSWMM_WASM_THREADS=ON build): used when the page is crossOriginIsolated.
     threads: { type: "string" },
@@ -32,7 +36,7 @@ const fail = (message) => {
   console.error("prepare.mjs: " + message);
   process.exit(2);
 };
-for (const key of ["engine", "mesh", "jszip", "proj4", "epsg", "geotiff", "sqljs"])
+for (const key of ["engine", "mesh", "jszip", "proj4", "epsg", "geotiff", "sqljs", "jsts"])
   if (!args[key]) fail("--" + key + " is required");
 const engine = resolve(args.engine),
   mesh = resolve(args.mesh),
@@ -40,7 +44,8 @@ const engine = resolve(args.engine),
   proj4 = resolve(args.proj4),
   epsg = resolve(args.epsg),
   geotiffPackage = resolve(args.geotiff),
-  sqljsPackage = resolve(args.sqljs);
+  sqljsPackage = resolve(args.sqljs),
+  jstsPackage = resolve(args.jsts);
 // The token comes from the environment (CI sets it, possibly empty); a local restage without the
 // variable keeps the token already in config.json instead of silently dropping it.
 let token = (process.env.MAPBOX_PUBLIC_TOKEN || "").trim();
@@ -109,6 +114,13 @@ await stage([join(sqljsPackage, "dist/sql-wasm.js"), join(sqljsPackage, "dist/sq
 await writeFile(
   join(root, "vendor/sqljs/sql-wasm.mjs"),
   "var module, exports, define; // sql.js declares initSqlJs for CommonJS / AMD; as an ES module it is exported below\n" + (await readFile(join(sqljsPackage, "dist/sql-wasm.js"), "utf8")) + "\nexport default initSqlJs;\n",
+);
+// Mesh generation (mesh-generate.mjs): JSTS (EDL-1.0 OR EPL-1.0). Its UMD bundle fills a CommonJS exports object
+// when it sees one; the ES module written here hands it a module-scoped one and exports that.
+await stage([join(jstsPackage, "LICENSE_EDLv1.txt"), join(jstsPackage, "LICENSE_EPLv1.txt")], "jsts"); // the bundle itself only inside the wrapper (Node imports the wrapper too)
+await writeFile(
+  join(root, "vendor/jsts/jsts.mjs"),
+  "var exports = {}, module = { exports }, define; // JSTS's UMD bundle fills this exports object\n" + (await readFile(join(jstsPackage, "package/dist/jsts.min.js"), "utf8")) + "\nexport default exports;\n",
 );
 // Model placement (crs.mjs): proj4js (MIT) and every projected and geographic EPSG system as a
 // PROJ string, taken from the epsg-index package (ISC) so a model's CRS resolves offline.
