@@ -388,6 +388,45 @@ test("a scenario sweep in one engine module reproduces three separate runs byte 
   assert.ok(swept[0].peakDepth > 0);
 });
 
+test("a scenario sweep runs every scenario to Stop at and takes live forcings in the running scenario", async () => {
+  const scenarios = [
+    { name: "A", project: await exampleProject("network") },
+    { name: "B", project: await exampleProject("network") },
+  ];
+  const full = await simulate(await create(), scenarios[0].project),
+    until = Math.round(full.seconds / 2);
+  // Stop at ends each scenario there, and the sweep goes on to the next (the Stop button alone ends a sweep).
+  const halted = await runScenarios(await create(), scenarios, () => {}, { until, forcings: [] });
+  assert.equal(halted.length, 2);
+  for (const r of halted) assert.ok(r.stopped && r.seconds >= until && r.seconds < full.seconds, String(r.seconds));
+  // An inflow sent while the first scenario runs is taken by it; the second starts from the forcings set before.
+  const control = { forcings: [], checks: 0 };
+  control.check = async () => {
+    if (++control.checks === 3) control.forcings.push({ kind: "inflow", target: "J1", value: 0.5 });
+    return "continue";
+  };
+  const swept = await runScenarios(await create(), scenarios, () => {}, control);
+  assert.equal(swept[0].forced.length, 1);
+  assert.deepEqual(swept[1].forced, []);
+  assert.notDeepEqual(outOf(swept[0]), outOf(swept[1]));
+});
+
+test("an exported project keeps its scenarios, sharing the inputs it has in common", async () => {
+  const project = await exampleProject("network");
+  const changed = new TextEncoder().encode(new TextDecoder().decode(project.inputs["network.inp"]).replace("[OPTIONS]", "[OPTIONS]\n;; rougher"));
+  project.scenarios = [
+    { name: "Same", added: "2026-12-01T00:00:00.000Z", entry: "network.inp", inputs: { ...project.inputs }, split: false },
+    { name: "Edited", added: "2026-12-01T00:00:01.000Z", entry: "network.inp", inputs: { "network.inp": changed }, split: true },
+  ];
+  const blob = await pack(project, null),
+    zip = await (await import("../vendor/zip/jszip.min.js")).default.loadAsync(await blob.arrayBuffer());
+  assert.ok(!zip.file("scenarios/0/network.inp") && zip.file("scenarios/1/network.inp"), "an input the project has is stored once");
+  const { project: back } = await unpack(blob);
+  assert.deepEqual(back.scenarios.map((s) => [s.name, s.added, s.entry, s.split]), project.scenarios.map((s) => [s.name, s.added, s.entry, s.split]));
+  assert.deepEqual(back.scenarios[0].inputs["network.inp"], project.inputs["network.inp"]);
+  assert.deepEqual(back.scenarios[1].inputs["network.inp"], changed);
+});
+
 test("published storm knots conserve depth and protect native duration", () => {
   for (const method of Object.keys(distributions)) {
     const rows = rainfall(method, 125, 1440);

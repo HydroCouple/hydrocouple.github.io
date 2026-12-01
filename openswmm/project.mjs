@@ -12,6 +12,7 @@ async function zipLibrary() {
   const bundle = await import("./vendor/zip/jszip.min.js");
   return bundle.default || globalThis.JSZip;
 }
+const sameBytes = (a, b) => a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
 export async function pack(project, run) {
   const Zip = await zipLibrary(),
     zip = new Zip();
@@ -26,6 +27,18 @@ export async function pack(project, run) {
   };
   for (const [name, data] of Object.entries(project.inputs))
     zip.file("inputs/" + validPath(name), data);
+  // Scenarios (snapshots of the model's inputs): an input identical to the project's points at it, others are stored
+  // under scenarios/<index>/.
+  if (project.scenarios?.length)
+    meta.scenarios = project.scenarios.map((s, i) => {
+      const files = {};
+      for (const [name, data] of Object.entries(s.inputs)) {
+        const own = project.inputs[name];
+        if (own && sameBytes(own, data)) files[name] = "inputs/" + validPath(name);
+        else zip.file((files[name] = "scenarios/" + i + "/" + validPath(name)), data);
+      }
+      return { name: s.name, added: s.added, entry: s.entry, split: !!s.split, inputs: files };
+    });
   if (run) {
     const { frames, geometry, files, ...summary } = run;
     meta.run = {
@@ -90,6 +103,14 @@ export async function unpack(file) {
     throw new Error("Missing project model");
   const { name, entry, anchor, split } = meta;
   const project = { name, entry, anchor, split, inputs };
+  if (Array.isArray(meta.scenarios)) {
+    project.scenarios = [];
+    for (const s of meta.scenarios) {
+      const files = Object.create(null);
+      for (const [file, path] of Object.entries(s.inputs || {})) files[validPath(file)] = await read(path);
+      project.scenarios.push({ name: s.name, added: s.added, entry: s.entry, split: !!s.split, inputs: files });
+    }
+  }
   if (!meta.run) return { project, run: null };
   const { outputs, times, geometry: hasGeometry, ...summary } = meta.run;
   if (!Array.isArray(times) || times.length > 2000)

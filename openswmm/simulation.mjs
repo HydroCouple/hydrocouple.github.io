@@ -367,19 +367,23 @@ function removeTree(fs, path) {
  * running and skips the rest. Emitted messages carry the scenario's index.
  */
 export async function runScenarios(engine, scenarios, emit = () => {}, control = {}, threads = 0, gpu = false) {
-  const results = [];
+  const results = [],
+    initial = [...(control.forcings || [])];
   for (const [index, scenario] of scenarios.entries()) {
     if (control.stop) break;
     emit({ type: "scenario", index, name: scenario.name, count: scenarios.length });
     const dir = "/scenario-" + index;
     try {
-      const control1 = { check: control.check, forcings: [...(control.forcings || [])] };
-      results.push(await simulate(engine, scenario.project, (m) => emit({ ...m, scenario: index }), control1, threads, gpu, dir));
+      // Each scenario runs with the sweep's run settings (Stop at, pause, stop) and starts from the forcings set before
+      // the sweep; live forcings sent while it runs reach it, not the next one.
+      control.forcings = [...initial];
+      results.push(await simulate(engine, scenario.project, (m) => emit({ ...m, scenario: index }), control, threads, gpu, dir));
     } finally {
       engine.FS.chdir("/");
       if (engine.FS.analyzePath(dir).exists) removeTree(engine.FS, dir);
     }
-    if (results.at(-1).stopped) break;
+    // Reaching Stop at ends that scenario only; the Stop button ends the sweep.
+    if (control.stop) break;
   }
   return results;
 }

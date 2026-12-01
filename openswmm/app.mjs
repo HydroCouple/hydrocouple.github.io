@@ -471,6 +471,7 @@ function install(p, r = null) {
     plots.clear();
     profiles.clear();
     depthStyle.set({ hideBelow: depthStyleDefaults.hideBelow }); // a depth threshold belongs to one model
+    $("until").value = ""; // so does a run's Stop at time
   }
   const deck = decoder.decode(p.inputs[p.entry]);
   plotFlowUnits = /^\s*FLOW_UNITS\s+(\S+)/im.exec(deck)?.[1]?.toUpperCase() || "CFS";
@@ -875,7 +876,7 @@ function launch(data) {
         break;
       case "control":
         if (m.state === "pause") status("Paused at " + clock(at) + " · Resume or stop the run.");
-        else if (m.state === "stop") status("Stopping after the current report step…");
+        else if (m.state === "stop") status("Stopping at the next preview sample…");
         break;
       case "backend":
         backend = m.backend;

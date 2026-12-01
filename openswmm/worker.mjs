@@ -3,11 +3,12 @@ import { simulate, runScenarios } from "./simulation.mjs";
 import { buildSurface } from "./surface.mjs";
 import { getTerrain } from "./terrain.mjs";
 // Run control: the stepping loop yields at every preview sample so these messages get through.
-const control = { paused: false, stop: false, resume: null, forcings: [] };
+// `wake` releases a paused run; `resume` is the state a stopped run saved (simulate's input), never a function.
+const control = { paused: false, stop: false, wake: null, resume: null, forcings: [] };
 control.check = async () => {
   await new Promise((r) => setTimeout(r, 0));
   while (control.paused && !control.stop)
-    await new Promise((r) => (control.resume = r));
+    await new Promise((r) => (control.wake = r));
   return control.stop ? "stop" : "continue";
 };
 self.onmessage = async ({ data }) => {
@@ -19,7 +20,7 @@ self.onmessage = async ({ data }) => {
   if (data.type === "pause" || data.type === "resume" || data.type === "stop") {
     control.paused = data.type === "pause";
     if (data.type === "stop") control.stop = true;
-    if (!control.paused) control.resume?.();
+    if (!control.paused) control.wake?.();
     postMessage({ type: "control", state: data.type });
     return;
   }
