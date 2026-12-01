@@ -136,6 +136,57 @@ export function readSlices(module, bytes, requests) {
     module.FS.unlink("/slices.out");
   }
 }
+/**
+ * Live results on the map (interaction phase O2): the slices of a binary output the run is still writing, as the
+ * desktop tails the .out. `reader` is open live and refreshed; each request `{key, kind, variable, from}` gets its
+ * values for the periods from `from` to the last the file holds (periods × objects, as readSlices), with its kind's
+ * ids when `from` is 0. A load waits for the end of the run (it needs the whole series). Returns the periods as
+ * seconds after the start, the flow units' name, the pollutants and the slices that have new periods.
+ */
+export function liveSlices(reader, requests) {
+  const start = reader.startDatetime;
+  const seconds = reader.periodTimes.map((t) => Math.round((t.getTime() - start.getTime()) / 1000));
+  const periods = seconds.length;
+  const slices = requests
+    .filter((q) => q.from < periods)
+    .map(({ key, kind, variable, from }) => {
+      try {
+        if (/^(LOAD|CUMLOAD):/.test(variable)) throw new Error("A load is shown when the run ends.");
+        const code = variableCode(kind, variable),
+          ids = kind === "node" ? reader.nodeIds : kind === "link" ? reader.linkIds : reader.subcatchmentIds,
+          values = new Float32Array((periods - from) * ids.length);
+        for (let p = from; p < periods; p++) values.set(kind === "node" ? reader.nodeResult(p, code) : kind === "link" ? reader.linkResult(p, code) : reader.subcatchmentResult(p, code), (p - from) * ids.length);
+        return { key, kind, variable, from, values, ...(from ? {} : { ids }) };
+      } catch (e) {
+        return { key, kind, variable, from, error: e.message || String(e) };
+      }
+    });
+  return { seconds, flowUnits: FlowUnits[reader.flowUnits], pollutants: reader.pollutantIds, slices };
+}
+/**
+ * A run's playback frames from its 2D results file (interaction phase O2), for a run whose preview samples were not
+ * all taken (Live results off): each report time's depth and velocities as a run samples them (`{seconds, depth, u,
+ * v}`, Float32Array, seconds after `start`, the run's start date). The file is read where the run wrote it (`path`
+ * in the module's file system).
+ */
+export function surfaceFrames(module, path, start) {
+  const reader = new Output2DReader(module, path);
+  try {
+    const sets = new Set(reader.datasets);
+    const missing = ["depth", "vx", "vy"].filter((d) => !sets.has("/Mesh2_face_" + d));
+    if (missing.length) throw new Error("the 2D results file has no " + missing.join(", ") + " (REPORT_2D_VARIABLES)");
+    // The file's time origin is 1899-12-30; SWMM stamps report times 1 ms late: whole seconds.
+    const origin = Math.round((start.getTime() - Date.UTC(1899, 11, 30)) / 1000);
+    return Array.from(reader.read("/time").data, (d, p) => ({
+      seconds: Math.round(d * 86400) - origin,
+      depth: Float32Array.from(reader.read("/Mesh2_face_depth", [p]).data),
+      u: Float32Array.from(reader.read("/Mesh2_face_vx", [p]).data),
+      v: Float32Array.from(reader.read("/Mesh2_face_vy", [p]).data),
+    }));
+  } finally {
+    reader.close();
+  }
+}
 
 // The 2D results file's per-time cell datasets by short name, with the labels the Results dialog shows.
 const surfaceLabels = { depth: "Depth", head: "Water surface", speed: "Speed", vx: "Velocity X", vy: "Velocity Y", infil_rate: "Infiltration rate", infil_cum: "Cumulative infiltration", rainfall: "Rainfall intensity", rain_cum: "Cumulative rainfall" };

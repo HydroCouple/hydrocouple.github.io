@@ -1,5 +1,7 @@
-import { Solver, SplitRole, ForcingMode, ForcingTarget, EngineState } from "./vendor/engine/index.js";
+import { Solver, SplitRole, ForcingMode, ForcingTarget, EngineState, OutputReader } from "./vendor/engine/index.js";
 import { heatState, heatRequested } from "./heat.mjs";
+import { liveSlices, surfaceFrames } from "./series.mjs";
+import { surfaceOutputPath } from "./surface-results.mjs";
 
 export function localPath(path) {
   if (
@@ -48,6 +50,8 @@ function useWebGpu(solver) {
     return false;
   }
 }
+/** The sections that give a deck a 2D surface. */
+const surfaceSections = /^\s*\[2D_(VERTICES|TRIANGLES|QUADS|MESH_FILE)\]/im;
 /**
  * A model without a 2D surface runs in an engine checkpoint session, so a run that stops early
  * can save its state and a later run continue from it. The engine does not yet take 2D surfaces
@@ -55,7 +59,7 @@ function useWebGpu(solver) {
  */
 export function resumable(project) {
   const text = new TextDecoder().decode(project.inputs[project.entry]);
-  return !project.split && !/^\s*\[2D_(VERTICES|TRIANGLES|QUADS|MESH_FILE)\]/im.test(text);
+  return !project.split && !surfaceSections.test(text);
 }
 /**
  * `control.resume`, the bytes of a state a stopped run saved, continues that run from its saved
@@ -66,6 +70,13 @@ export function resumable(project) {
  * `{ kind: "inflow", target: node, value }` adds a lateral inflow (both in the model's units, held
  * until cleared); `{ clear: true, kind, target }` restores the computed value. The engine takes a
  * rainfall change at the gage's next interval. Each applied forcing is logged in the result.
+ *
+ * Live results (interaction phase O2, the desktop's Live rendering): `control.live` false stops every result pull at
+ * the preview samples (no 2D frame, no 1D output read) while progress keeps coming, so the engine has the time; it is
+ * read at each sample, so a change sent during a run applies from the next. While live, each sample also emits the
+ * periods the binary output gained for each of `control.live1d` (the map's 1D results, `{key, kind, variable}`), as
+ * the desktop tails the .out. A 2D run with samples taken while off returns its playback frames from its 2D results
+ * file (`result.frames`, at the file's report times), as the desktop loads the saved results when a run ends.
  */
 export async function simulate(engine, project, emit = () => {}, control = {}, threads = 0, gpu = false, dir = "/project") {
   const fs = engine.FS;
@@ -89,6 +100,7 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
   if (control.resume && !session)
     throw new Error("A saved run state can only continue a model without a 2D surface.");
   let surface, geometry, frame, balance, webgpu = false, peakDepth = 0;
+  let tailed = null; // the binary output, read while it is written for the map's 1D results (live results)
   const report = resultDir + "/model.rpt",
     output = resultDir + "/model.out";
   // The first 200 warnings are kept; the count covers them all.
@@ -99,6 +111,22 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
     emit({ type: "warning", message });
   };
   const runtimeWarning = (code, message) => warn(String(message).trim());
+  // Every 2D run leaves its results on disk, as the desktop's: a model with a 2D surface that names no results file
+  // ([2D_OPTIONS] OUTPUT_FILE) writes this run's to <run folder>/<model>.2d.h5 (the desktop sets the key to
+  // <model>.2d.h5 and saves the deck; here the deck is left as it is). A split model may name none: its surface
+  // instance takes the file once its role is set. Not for a run that records or continues engine checkpoints.
+  let surfaceOutput = null; // that file, as a project path
+  const defaultSurfaceOutput = (solver) => {
+    if (!surfaceSections.test(new TextDecoder().decode(project.inputs[project.entry])) || solver.options.ext.get("OUTPUT_FILE")) return;
+    const path = resultDir + "/" + entry.slice(entry.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "") + ".2d.h5";
+    try {
+      solver.surface2d.setResultsFile(dir + "/" + path);
+      surfaceOutput = path;
+      emit({ type: "status", message: "2D results file defaulted to " + path + " — set [2D_OPTIONS] OUTPUT_FILE to change it." });
+    } catch (e) {
+      warn("This run writes no 2D results file: " + (e.message || String(e)));
+    }
+  };
   try {
     // A checkpoint session refuses external callbacks; its warnings are read from the report.
     if (!session) network.setWarningCallback(runtimeWarning);
@@ -113,6 +141,7 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
       session = false;
       resumeRefusal = "it records or continues a saved state with the engine checkpoint ([RESTART])";
     }
+    if (!project.split && !checkpointed) defaultSurfaceOutput(network);
     // [OPTIONS] THREADS: the deck's own count stays unless the page offers a thread team.
     if (threads > 1) network.options.set("THREADS", String(threads));
     if (project.split) {
@@ -124,6 +153,7 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
       network.split.validateInput();
       network.split.configure(SplitRole.NETWORK);
       surface.split.configure(SplitRole.SURFACE);
+      defaultSurfaceOutput(surface);
       surface.initialize();
       frame = surface.split.geometry();
       network.initialize();
@@ -242,18 +272,37 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
         solver2d,
       };
     };
+    let gap = false; // a 2D sample taken with live results off: the playback frames come from the 2D results file
+    const sent = new Map(); // a 1D result's key → the periods emitted
+    /** The periods the binary output gained for each of the map's 1D results (the desktop's .out tailing). */
+    function tail() {
+      try {
+        tailed ??= new OutputReader(engine, output, { live: true });
+        tailed.refresh();
+      } catch {
+        return; // nothing written yet: the next sample tries again
+      }
+      const r = liveSlices(tailed, control.live1d.map((q) => ({ ...q, from: sent.get(q.key) ?? 0 })));
+      for (const s of r.slices) sent.set(s.key, r.seconds.length);
+      if (r.slices.length) emit({ type: "slices", ...r });
+    }
     function sample(seconds) {
-      if (active) {
-        const [u, v] = field.getVelocities();
-        const depth = Float32Array.from(field.getDepths());
-        for (const d of depth) if (d > peakDepth) peakDepth = d;
-        emit({
-          type: "frame",
-          seconds,
-          depth,
-          u: Float32Array.from(u),
-          v: Float32Array.from(v),
-        });
+      // Live results off: no result is read, so the engine has the time; progress still reports.
+      if (control.live === false) gap ||= active;
+      else {
+        if (active) {
+          const [u, v] = field.getVelocities();
+          const depth = Float32Array.from(field.getDepths());
+          for (const d of depth) if (d > peakDepth) peakDepth = d;
+          emit({
+            type: "frame",
+            seconds,
+            depth,
+            u: Float32Array.from(u),
+            v: Float32Array.from(v),
+          });
+        }
+        if (control.live1d?.length) tail();
       }
       emit({ type: "progress", seconds, total, ...runStatus(seconds) });
       last = seconds;
@@ -285,6 +334,8 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
       }
     }
     if (!stopped && last < total - 1e-6) sample(total);
+    tailed?.close();
+    tailed = null;
     // A stopped session keeps its state at this step boundary for a later run to continue.
     let saved = null;
     if (stopped && session) {
@@ -331,8 +382,21 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
       )
         files[path] = bytes;
     }
+    surfaceOutput ??= active ? surfaceOutputPath(new TextDecoder().decode(project.inputs[project.entry]), project.entry, files) : null;
+    // Samples taken with live results off: the playback is the 2D results file's report times, as the desktop
+    // loads the saved results when a run ends.
+    let frames;
+    if (gap)
+      try {
+        if (!surfaceOutput) throw new Error("this run wrote no 2D results file");
+        frames = surfaceFrames(engine, dir + "/" + surfaceOutput, startDate);
+      } catch (e) {
+        warn("The 2D frames of the time Live results was off are missing: " + (e.message || String(e)) + ".");
+      }
     return {
       files,
+      frames, // the playback frames from the 2D results file (live results were off at a sample), or undefined
+      surfaceOutput, // the 2D results file (a project path), or null
       balance,
       report,
       seconds: stopped ? elapsed : total,
@@ -354,6 +418,7 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
       [error.message || String(error), details].filter(Boolean).join("\n"),
     );
   } finally {
+    tailed?.close();
     frame?.close();
     surface?.destroy();
     network.destroy();

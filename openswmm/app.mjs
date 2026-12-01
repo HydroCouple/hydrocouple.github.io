@@ -134,6 +134,7 @@ let plotRead = null; // the worker reading series now
 const resultStyle = new ResultStyle();
 const themeData = new Map(); // "kind:variable" → {seconds, ids, values (periods × objects), flowUnits} or {error}
 const themeRange = new Map(); // "leaf|kind:variable" → the whole run's [lo, hi] over that kind's objects
+const liveData = new Map(); // O2: "kind:variable" → as themeData, the periods a running model's binary output holds so far
 let themeRead = null, // the worker reading result slices now
   themePollutants = []; // the run's pollutants, offered as variables
 const themeLegends = new Map(); // leaf → the legend last shown (the layer tree redraws only on a change)
@@ -822,7 +823,24 @@ function busy(on) {
   }
   editor.setBusy(on);
 }
-let paused = false;
+let paused = false,
+  jobType = null; // what the running job is: "run", "scenarios" or "build"
+// Live results (O2, the desktop's Live rendering): a model run draws its results on the map while it runs; off, it
+// reads none (no 2D frame, no 1D output) so the engine has the time, and the map holds what it shows. A change during
+// a run reaches it at its next preview sample. Remembered in this browser; on unless turned off, as on the desktop.
+const liveKey = "openswmm.liveResults";
+let liveResults = true;
+try {
+  liveResults = localStorage.getItem(liveKey) !== "off";
+} catch {}
+$("liveresults").checked = liveResults;
+$("liveresults").onchange = () => {
+  liveResults = $("liveresults").checked;
+  try {
+    localStorage.setItem(liveKey, liveResults ? "on" : "off");
+  } catch {}
+  if (job && jobType === "run") job.postMessage({ type: "live", on: liveResults });
+};
 function setPaused(on) {
   paused = on;
   $("pause").replaceChildren();
@@ -840,6 +858,8 @@ function launch(data) {
   // One engine at a time: the editing instance is dropped while a job owns the memory.
   editor.suspend();
   const worker = (job = new Worker("./worker.mjs", { type: "module" }));
+  jobType = data.type;
+  liveData.clear();
   let geometry,
     backend,
     warned = 0,
@@ -849,6 +869,7 @@ function launch(data) {
   function end() {
     clearTimeout(stopTimer);
     worker.terminate();
+    liveData.clear(); // the map's 1D results come from the finished output now
     job = null;
     jobTrack = null;
     busy(false);
@@ -900,6 +921,23 @@ function launch(data) {
       case "frame":
         frames.push(m);
         timeline.push(m);
+        break;
+      case "slices":
+        // Live results: the periods the run's binary output gained, for the map's 1D results.
+        for (const s of m.slices) {
+          const old = liveData.get(s.key);
+          if (s.error) liveData.set(s.key, { error: s.error });
+          else if (!s.from || !old?.values) liveData.set(s.key, { seconds: m.seconds, ids: s.ids, values: s.values, flowUnits: m.flowUnits });
+          else {
+            const values = new Float32Array(old.values.length + s.values.length);
+            values.set(old.values);
+            values.set(s.values, old.values.length);
+            liveData.set(s.key, { ...old, seconds: m.seconds, values });
+          }
+        }
+        themePollutants = (m.pollutants || []).map(speciesLabel);
+        themeRange.clear(); // the run so far: its range grows
+        applyThemes();
         break;
       case "scenario":
         sweepAt = "Scenario " + (m.index + 1) + " of " + m.count + " (" + m.name + ") · ";
@@ -958,7 +996,7 @@ function launch(data) {
           ...m.result,
           backend,
           geometry,
-          frames,
+          frames: m.result.frames || frames, // the 2D results file's when live results were off at a sample
           engine: config.engineVersion,
         };
         // The restart states the run recorded ([RESTART] RECORD_FILE) join the project, as a file
@@ -985,6 +1023,7 @@ function launch(data) {
                     : " · a model with a 2D surface cannot yet continue from a stop"
                   : "") +
             (run.recorded ? " · restart states recorded in " + run.recorded + " (kept in the project)" : "") +
+            (m.result.frames ? " · 2D frames from " + run.surfaceOutput : "") +
             // A model without a 2D surface has no frames, so no time bar: say where its results are.
             (geometry?.cells?.length ? "" : " · network results in Plot and View report"),
         );
@@ -1023,6 +1062,8 @@ function runSettings() {
   return {
     until,
     forcings,
+    live: liveResults,
+    live1d: themeKeys().map(themeRequest),
     simd: !!config.simd && $("compute").value === "auto",
     threads: !!config.threads && $("compute").value !== "cpu" && crossOriginIsolated,
     webgpu: $("compute").value === "webgpu",
@@ -1167,6 +1208,7 @@ $("stop").onclick = () => {
     jobTrack?.kill();
     jobTrack = null;
     job = null;
+    liveData.clear();
     busy(false);
     install(project, run);
     status("Job stopped. Previous saved results retained.");
@@ -1653,7 +1695,7 @@ $("results").onclick = async () => {
   const n = view.network?.ids || {},
     all = (kinds) => kinds.flatMap((k) => n[k] || []);
   // V5c: the run's 2D results file (the deck's [2D_OPTIONS] OUTPUT_FILE), the map's selected cells and the cells' tags.
-  const h5 = run && surfaceOutputPath(decoder.decode(project.inputs[project.entry]), project.entry, run.files),
+  const h5 = run && (run.files[run.surfaceOutput] ? run.surfaceOutput : surfaceOutputPath(decoder.decode(project.inputs[project.entry]), project.entry, run.files)),
     tags = h5 ? await editor.call("cellTags").catch(() => []) : [];
   // V5f: the report's summary tables, saved beside the binary output when the run ended.
   const out = run && Object.keys(run.files).find((p) => p.endsWith("/model.out")),
@@ -2002,8 +2044,7 @@ function themeNote() {
 /** Read the slices the themed kinds need (one reader at a time, as the plots and profiles do). */
 function readThemes() {
   applyThemes();
-  // Each kind's color and size variables (V4e: the size channel reads its own).
-  const wanted = [...new Set(resultStyle.themed.flatMap((leaf) => resultStyle.results(leaf).map((v) => resultLeaves[leaf] + ":" + v)))].filter((k) => !themeData.has(k));
+  const wanted = themeKeys().filter((k) => !themeData.has(k));
   if (!wanted.length || themeRead || plotRead || profileRead || job) return;
   const output = run && Object.keys(run.files).find((p) => p.endsWith("/model.out"));
   if (!output) return;
@@ -2032,21 +2073,27 @@ function readThemes() {
     }
     done();
   };
-  themeRead.postMessage({ type: "result-slices", bytes: run.files[output], requests: wanted.map((key) => ({ key, kind: key.slice(0, key.indexOf(":")), variable: key.slice(key.indexOf(":") + 1) })) });
+  themeRead.postMessage({ type: "result-slices", bytes: run.files[output], requests: wanted.map(themeRequest) });
 }
+/** The results the themed kinds read, as "kind:variable": each kind's color and size variables (V4e: the size channel reads its own). */
+function themeKeys() {
+  return [...new Set(resultStyle.themed.flatMap((leaf) => resultStyle.results(leaf).map((v) => resultLeaves[leaf] + ":" + v)))];
+}
+const themeRequest = (key) => ({ key, kind: key.slice(0, key.indexOf(":")), variable: key.slice(key.indexOf(":") + 1) });
 /**
- * A result's values for a leaf's objects at the time bar's time (the last report period not after it),
- * with the whole run's [lo, hi] over those objects (cached); null while it is read, or {error}.
+ * A result's values for a leaf's objects at the time bar's time (the last report period not after it; a running
+ * model's newest period, O2), with the whole run's [lo, hi] over those objects (cached; a running model's so far);
+ * null while it is read, or {error}.
  */
 function resultAt(leaf, variable) {
   const key = resultLeaves[leaf] + ":" + variable,
-    data = run && !timeline.live ? themeData.get(key) : null,
+    data = timeline.live ? liveData.get(key) : run ? themeData.get(key) : null,
     ids = view.network?.ids?.[leaf] || [];
   if (!data || !ids.length) return null;
   if (data.error) return { error: data.error };
   const count = data.ids.length,
     at = new Map(data.ids.map((id, k) => [id, k])),
-    t = timeline.seconds;
+    t = timeline.live ? Infinity : timeline.seconds; // a running model shows its newest period
   let lo = 0,
     hi = data.seconds.length - 1;
   while (lo < hi) {
@@ -2127,6 +2174,7 @@ function applyThemes() {
   view.setResultThemes(themes);
 }
 resultStyle.addEventListener("change", () => {
+  if (job && jobType === "run") job.postMessage({ type: "live", live1d: themeKeys().map(themeRequest) });
   readThemes();
   readAttributes(); // V4c
 });

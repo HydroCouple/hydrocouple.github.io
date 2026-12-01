@@ -4,7 +4,8 @@ import { buildSurface } from "./surface.mjs";
 import { getTerrain } from "./terrain.mjs";
 // Run control: the stepping loop yields at every preview sample so these messages get through.
 // `wake` releases a paused run; `resume` is the state a stopped run saved (simulate's input), never a function.
-const control = { paused: false, stop: false, wake: null, resume: null, forcings: [] };
+// `live` and `live1d` are the run's live results (O2): off, its samples read no result.
+const control = { paused: false, stop: false, wake: null, resume: null, forcings: [], live: true, live1d: [] };
 control.check = async () => {
   await new Promise((r) => setTimeout(r, 0));
   while (control.paused && !control.stop)
@@ -15,6 +16,12 @@ self.onmessage = async ({ data }) => {
   if (data.type === "force") {
     // Taken by the run at its next preview sample.
     control.forcings.push(data.forcing);
+    return;
+  }
+  if (data.type === "live") {
+    // Live results on or off, or the map's 1D results to read: taken by the run at its next preview sample.
+    if ("on" in data) control.live = !!data.on;
+    if (data.live1d) control.live1d = data.live1d;
     return;
   }
   if (data.type === "pause" || data.type === "resume" || data.type === "stop") {
@@ -104,6 +111,10 @@ self.onmessage = async ({ data }) => {
       postMessage({ type: "built", project });
       return;
     }
+    // Live results, set before the engine loads so a change sent meanwhile is kept. A sweep draws nothing while it
+    // runs: its samples feed its comparison (the deepest cell) whatever the setting.
+    control.live = data.type === "scenarios" || data.live !== false;
+    control.live1d = data.type === "run" ? data.live1d || [] : [];
     let create, engine, backend;
     // Threads need SharedArrayBuffer, which only a crossOriginIsolated page grants to its workers.
     // Measured 2026-11-22 (20k-cell 2D study): 1 → 4 threads 2.2× faster, 6 no better, 8 collapsed

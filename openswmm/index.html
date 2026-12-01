@@ -101,6 +101,8 @@
           <label class="check"><input id="split" type="checkbox" /> Separate 1D solver instance</label>
           <label for="until">Stop at elapsed time</label>
           <input id="until" type="text" inputmode="numeric" placeholder="End of run" pattern="\d{1,4}:[0-5]\d(:[0-5]\d)?" title="Hours:minutes, or hours:minutes:seconds, from the start of the run" />
+          <label class="check"><input id="liveresults" type="checkbox" checked /> Live results</label>
+          <p class="hint">Draws the water and the map's result colors while a run steps. Off (also during a run), the run reads no results, so the engine has the time, and the map holds what it shows; the 2D frames load from the saved 2D results when the run ends.</p>
         </div>
         <button class="tb" id="forcemenu" popovertarget="forcepop"><svg aria-hidden="true"><use href="#i-rain" /></svg>Forcing<svg class="caret" aria-hidden="true"><use href="#i-chevron" /></svg></button>
         <div id="forcepop" class="menu" popover>
