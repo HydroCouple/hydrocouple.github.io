@@ -30,6 +30,8 @@ import { profilePanel } from "./profile-view.mjs";
 import { RunStatus, jobRows } from "./run-status.mjs";
 import { runStatusPage } from "./run-status-view.mjs";
 import { surfacePreflight, oneDimensional } from "./preflight.mjs";
+import { hotStartKind, hotStartUnits } from "./hotstart.mjs";
+import { hotStartView } from "./hotstart-view.mjs";
 import { vertexValues } from "./depth-style.mjs";
 import { scenarioPanel } from "./scenarios.mjs";
 import { dataPanel } from "./data-panel.mjs";
@@ -1369,6 +1371,10 @@ $("archive").onclick = async () => {
 };
 $("files").onclick = () => {
   const list = document.createElement("div");
+  // O4: the desktop's Inspect Hot-Start File…, for a local file or (Inspect, below) a hot-start file of the project or the run.
+  const pick = Object.assign(document.createElement("button"), { type: "button", textContent: "Inspect a hot-start file…" });
+  pick.onclick = chooseHotStart;
+  list.append(pick);
   for (const [title, files] of [
     ["Inputs", project.inputs],
     ["Outputs", run?.files || {}],
@@ -1384,11 +1390,46 @@ $("files").onclick = () => {
       a.textContent = path + " · " + bytes.byteLength.toLocaleString() + " B";
       a.onclick = () => download(new Blob([bytes]), path.split("/").pop());
       li.append(a);
+      if (hotStartKind(bytes)) {
+        const inspect = Object.assign(document.createElement("button"), { type: "button", textContent: "Inspect" });
+        inspect.setAttribute("aria-label", "Inspect " + path);
+        inspect.onclick = () => inspectHotStart(path, bytes);
+        li.append(" ", inspect);
+      }
       ul.append(li);
     }
   }
   dialog("Local files", list);
 };
+/** Choose a local file to inspect as a hot-start file (O4). */
+function chooseHotStart() {
+  const input = Object.assign(document.createElement("input"), { type: "file" });
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (file) inspectHotStart(file.name, new Uint8Array(await file.arrayBuffer()));
+  };
+  input.click();
+}
+/** The hot-start inspector (O4): the file read against the open model, in the editing worker, shown in its window. */
+async function inspectHotStart(name, bytes) {
+  const doc = await editor.call("inspectHotStart", name, bytes).catch((e) => ({ error: e.message || String(e) }));
+  dialog(
+    doc.error ? "Hot-Start File" : "Hot-Start File — " + name.split("/").pop(),
+    hotStartView({
+      name,
+      doc,
+      units: hotStartUnits(doc.flowUnits),
+      onOpen: chooseHotStart,
+      onActivate: (kind, id) => {
+        $("dialog").close();
+        const item = view.itemOf(kind, id);
+        selection.set([item], "hotstart");
+        view.zoomTo([item]);
+      },
+      onClose: () => $("dialog").close(),
+    }),
+  );
+}
 $("edit").onclick = () => {
   const box = document.createElement("div"),
     area = document.createElement("textarea"),

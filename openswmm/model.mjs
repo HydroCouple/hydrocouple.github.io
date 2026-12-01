@@ -1,6 +1,6 @@
 // Engine-as-model: one solver kept in the OPENED state so edits go through the engine API
 // (catalog field paths) and the INP deck becomes a derived artifact written by the engine.
-import { Solver, FIELDS, catalog, NodeType, LinkType, TableType, PatternType, XSectShape, FlowUnits, ConcentrationUnits, LidType, LidExtraField, InletType, GrateType, ThroatType, OutfallType, DividerType, OrificeType, WeirType, OutletRatingType, GageRainType, WeirView, InfilModel, InletPlacement, UserFlagType, StorageShape } from "./vendor/engine/index.js";
+import { Solver, FIELDS, catalog, NodeType, LinkType, TableType, PatternType, XSectShape, FlowUnits, ConcentrationUnits, LidType, LidExtraField, InletType, GrateType, ThroatType, OutfallType, DividerType, OrificeType, WeirType, OutletRatingType, GageRainType, WeirView, InfilModel, InletPlacement, UserFlagType, StorageShape, EngineState } from "./vendor/engine/index.js";
 import { localPath } from "./simulation.mjs";
 import { parseLabels, labelsText } from "./labels.mjs";
 import { propertyGroups, applyGroup, replacedRows } from "./properties.mjs";
@@ -24,6 +24,7 @@ import { replaceOwn } from "./table-groups.mjs";
 import { meshNetwork, topologyReplacementError, adoptedDeck } from "./mesh-adopt.mjs";
 import { meshUnits } from "./mesh-generate.mjs";
 import { resolveBurnSet, prepareBurn } from "./burn-select.mjs";
+import { readHotStart } from "./hotstart.mjs";
 /** The reaction system's component: its settings are saved only in its file (or embedded in the deck). */
 const RXN = "org.hydrocouple.openswmm.reactions";
 
@@ -3422,6 +3423,21 @@ export class ModelSession {
       fs.unlink(to);
     }
     return files;
+  }
+  /**
+   * The hot-start inspector (O4): a hot-start file's bytes (a project file, a run's output or a local file `name`) read
+   * against the open model, as the desktop reads one against its editing engine (hotstart.mjs readHotStart).
+   */
+  inspectHotStart(name, bytes) {
+    const fs = this.engine.FS,
+      path = "/inspect/" + name.split("/").pop();
+    fs.mkdirTree("/inspect");
+    fs.writeFile(path, bytes);
+    try {
+      return readHotStart(this.engine, path, this.solver?.state === EngineState.OPENED ? this.solver : null);
+    } finally {
+      fs.unlink(path);
+    }
   }
   close() {
     if (!this.solver) return;

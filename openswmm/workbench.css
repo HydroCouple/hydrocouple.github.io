@@ -3099,3 +3099,30 @@ dialog:has(.results-editor) {
 .results-editor p[role="status"] {
   min-height: 1.4em;
 }
+/* The hot-start inspector (O4): the file, its fields as the desktop's form, the tables' values to the right. */
+.hotstart-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hotstart-file code {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.hotstart-info {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+}
+.hotstart-info dt {
+  color: var(--ink-mute);
+}
+.hotstart-info dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.hotstart td.num,
+.hotstart th:nth-child(n + 3) {
+  text-align: right;
+}
