@@ -120,7 +120,12 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     rule = select([["constant", "Constant elevation tolerance"], ["targetSize", "Scale with target cell size (experimental)"]], t.rule || "constant", "Tolerance rule"),
     referenceSize = num(t.referenceSize ?? (unit === "ft" ? 10 / 0.3048 : 10), { min: "0", ariaLabel: "Target size at reference tolerance" }),
     toleranceFloor = num(t.toleranceFloor || "", { min: "0", ariaLabel: "Smallest allowed terrain tolerance", placeholder: "No floor" }),
-    toleranceCap = num(t.toleranceCap || "", { min: "0", ariaLabel: "Largest allowed terrain tolerance", placeholder: "Use elevation tolerance" });
+    toleranceCap = num(t.toleranceCap || "", { min: "0", ariaLabel: "Largest allowed terrain tolerance", placeholder: "Use elevation tolerance" }),
+    // The desktop's terrain alignment (on by default): break lines detected on the DEM become mesh edges.
+    align = check("Align edges with terrain features", t.breaklines !== false),
+    lineTolerance = num(t.breaklineTolerance ?? "", { min: "0", ariaLabel: "Break line detection tolerance", placeholder: "Automatic" }),
+    lineLength = num(t.breaklineLength ?? "", { min: "0", ariaLabel: "Minimum break line length", placeholder: "Four times minimum target" }),
+    lineMaximum = num(t.breaklineMaximum || "", { min: "0", step: "1", ariaLabel: "Maximum break lines", placeholder: "Automatic from cell budget" });
   const coarsen = check("Coarsen where terrain and size allow", s.coarsening.enabled),
     passes = num(s.coarsening.passes, { min: "1", max: "10", ariaLabel: "Coarsening passes" }),
     order = select([["legacyFlatness", "Legacy flatness"], ["resolutionAware", "Resolution-aware"]], s.coarsening.order, "Coarsening order");
@@ -169,7 +174,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     "div",
     { className: "mesh-panel" },
     group("Cell size", row("Sizing rules", rules), row("Minimum target cell size", minimum, unit), row("Maximum target cell size", maximum, unit), row("Minimum delivered edge", minimumEdge, unit), row("Size transition rate", transition), refineNear.node, row("Size near features", featureSize, unit)),
-    group("Terrain accuracy", adaptive.node, row("Terrain refinement method", terrainMethod), row("Elevation tolerance", tolerance, unit), row("Tolerance rule", rule), row("Target size at reference tolerance", referenceSize, unit), row("Smallest allowed terrain tolerance", toleranceFloor, unit), row("Largest allowed terrain tolerance", toleranceCap, unit), row("Terrain reference", reference), row("Averaging size", averaging, unit)),
+    group("Terrain accuracy", adaptive.node, row("Terrain refinement method", terrainMethod), row("Elevation tolerance", tolerance, unit), row("Tolerance rule", rule), row("Target size at reference tolerance", referenceSize, unit), row("Smallest allowed terrain tolerance", toleranceFloor, unit), row("Largest allowed terrain tolerance", toleranceCap, unit), row("Terrain reference", reference), row("Averaging size", averaging, unit), align.node, row("Break line detection tolerance", lineTolerance, unit), row("Minimum break line length", lineLength, unit), row("Maximum break lines", lineMaximum)),
     group("Coarsening", coarsen.node, row("Passes", passes), row("Order", order)),
     group("Cell shape", row("Minimum angle", angle, "°"), lattice.node, row("Smoothing passes", smoothing)),
     group("Boundaries", row("Default geometry policy", policy), simplify.node, row("Trim turn", trimTurn, "°"), row("Trim deviation", trimDeviation, unit)),
@@ -270,6 +275,8 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     for (const c of [band, dtmUnit, zFactor, tolerance, reference, averaging, adaptive.box, terrainMethod]) c.disabled = !hasDtm;
     tolerance.disabled = !hasDtm || terrainMethod.value === "off";
     for (const c of [referenceSize, toleranceFloor, toleranceCap]) c.disabled = !hasDtm || terrainMethod.value !== "adaptive" || rule.value !== "targetSize";
+    align.box.disabled = !hasDtm;
+    for (const c of [lineTolerance, lineLength, lineMaximum]) c.disabled = !hasDtm || !align.box.checked;
     for (const c of [method, variant, power]) c.disabled = hasDtm;
     variant.disabled = hasDtm || method.value !== "nn";
     for (const c of [useRim.box, flatten, separationOn.box, separation]) c.disabled = !nodes.box.checked;
@@ -292,7 +299,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
   terrainMethod.addEventListener("change", () => (adaptive.box.checked = terrainMethod.value !== "off"));
   // As the desktop: Legacy sizing takes the constant rule.
   rules.addEventListener("change", () => rules.value === "legacy" && (rule.value = "constant"));
-  for (const c of [dtmUnit, adaptive.box, terrainMethod, rule, method, nodes.box, useRim.box, separationOn.box, rules, refineNear.box, coarsen.box, policy, toFile, inline, quadMode]) c.addEventListener("change", sync);
+  for (const c of [dtmUnit, adaptive.box, terrainMethod, rule, align.box, method, nodes.box, useRim.box, separationOn.box, rules, refineNear.box, coarsen.box, policy, toFile, inline, quadMode]) c.addEventListener("change", sync);
   subcatch.box.addEventListener("change", drawRegions);
   fillBands();
   drawRegions();
@@ -315,7 +322,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     meshUnit: meshUnit.value,
     dtm: dtm.value ? { id: dtm.value, band: Number(band.value) || 1, dtmUnit: dtmUnit.value, zFactor: value(zFactor) } : null,
     sizing: { rules: rules.value, minimum: value(minimum), maximum: value(maximum), minimumEdge: value(minimumEdge), transition: value(transition), refineNear: refineNear.box.checked, featureSize: value(featureSize), minimumAngle: value(angle), smoothing: value(smoothing), latticeSeeding: lattice.box.checked, coarsening: { enabled: coarsen.box.checked, passes: value(passes) || 3, order: order.value }, cellBudget: value(budget) },
-    terrain: { method: terrainMethod.value, rule: rule.value, referenceSize: value(referenceSize), toleranceFloor: value(toleranceFloor), toleranceCap: value(toleranceCap), tolerance: tolerance.value.trim() === "" ? null : Number(tolerance.value), reference: reference.value, averagingSize: value(averaging) },
+    terrain: { method: terrainMethod.value, rule: rule.value, referenceSize: value(referenceSize), toleranceFloor: value(toleranceFloor), toleranceCap: value(toleranceCap), breaklines: align.box.checked, breaklineTolerance: lineTolerance.value.trim() === "" ? null : Number(lineTolerance.value), breaklineLength: lineLength.value.trim() === "" ? null : Number(lineLength.value), breaklineMaximum: value(lineMaximum), tolerance: tolerance.value.trim() === "" ? null : Number(tolerance.value), reference: reference.value, averagingSize: value(averaging) },
     policy: policy.value,
     simplify: simplify.box.checked,
     trimTurn: value(trimTurn),

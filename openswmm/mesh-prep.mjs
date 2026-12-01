@@ -1003,6 +1003,11 @@ export function prepareMeshRequest(J, inputs) {
     limits: { maxCells: budget, maxVertices: CELL_CAP },
   };
   if (hasDem) request.raster = terrain.raster;
+  // Terrain break lines (M2d-B): the job trims them and keeps them as edges that do not bound regions.
+  if (hasDem && terrain.breaklines?.lines.length) {
+    request.terrainLines = terrain.breaklines.lines;
+    if (terrain.breaklines.minimumLength > 0) options.minimumTerrainLineLength = terrain.breaklines.minimumLength;
+  }
   // The graded size field: near features when asked; Legacy terrain block sizes as its terrain term (scaled as the
   // other targets), seeded by the features only when refining near them, as the desktop.
   if (s.refineNear || terrain?.blocks)

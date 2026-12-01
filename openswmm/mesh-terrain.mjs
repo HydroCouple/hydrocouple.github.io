@@ -107,9 +107,10 @@ function pixelWindow(dem, box) {
  * `box`, clipped to the raster, as MeshKit's node grid (node 0, 0 the south-west pixel's center), heights times
  * `zFactor`, NoData kept unknown (NaN). Returns `{columns, rows, x, y, dx, dy, heights}` or `{error}`.
  */
-export function blockGrid(dem, box, zFactor) {
-  const { dx, dy, c0, c1, r0, r1 } = pixelWindow(dem, box),
-    columns = c1 - c0,
+export function blockGrid(dem, box, zFactor, d = 1) {
+  const { dx, dy, c0, c1, r0, r1 } = pixelWindow(dem, box);
+  if (d > 1) return averagedGrid(dem, { dx, dy, c0, c1, r0, r1 }, zFactor, d);
+  const columns = c1 - c0,
     rows = r1 - r0;
   if (!(dx > 0 && dy > 0)) return { error: "The terrain raster must be north-up." };
   if (!(columns > 0 && rows > 0)) return { error: "The terrain raster does not cover the meshing domain." };
@@ -122,6 +123,87 @@ export function blockGrid(dem, box, zFactor) {
       heights[j * columns + i] = valid(dem, v) ? v * zFactor : NaN;
     }
   return { columns, rows, x: dem.origin[0] + (c0 + 0.5) * dx, y: dem.origin[1] - (r1 - 0.5) * dy, dx, dy, heights };
+}
+
+// The window d times coarser for the break-line detector: each node the mean of the known pixels of its d by d block
+// (aligned to the window's top-left), at the block's center; a block with none is unknown. The desktop reads it with
+// GDAL's averaging (and the raster's overviews when present), the same when the window divides into whole blocks.
+function averagedGrid(dem, w, zFactor, d) {
+  const columns = Math.ceil((w.c1 - w.c0) / d),
+    rows = Math.ceil((w.r1 - w.r0) / d);
+  if (!(w.dx > 0 && w.dy > 0)) return { error: "The terrain raster must be north-up." };
+  if (!(columns > 0 && rows > 0)) return { error: "The terrain raster does not cover the meshing domain." };
+  const heights = new Float64Array(columns * rows);
+  for (let j = 0; j < rows; j++) {
+    const top = w.r0 + (rows - 1 - j) * d;
+    for (let i = 0; i < columns; i++) {
+      let sum = 0,
+        n = 0;
+      for (let r = top; r < Math.min(top + d, w.r1); r++)
+        for (let c = w.c0 + i * d; c < Math.min(w.c0 + (i + 1) * d, w.c1); c++) {
+          const v = dem.values[r * dem.width + c];
+          if (valid(dem, v)) {
+            sum += v;
+            n++;
+          }
+        }
+      heights[j * columns + i] = n ? (sum / n) * zFactor : NaN;
+    }
+  }
+  const x = dem.origin[0] + (w.c0 + d / 2) * w.dx,
+    y = dem.origin[1] - (w.r0 + (rows - 1) * d + d / 2) * w.dy;
+  return { columns, rows, x, y, dx: d * w.dx, dy: d * w.dy, heights };
+}
+
+/**
+ * The median residual of the desktop's 16 by 16 pixel planes over `box`'s window (TerrainErrorField
+ * leafResidualQuantile(0.5)): per leaf with 16 or more pixels and none unknown, the largest |z - plane| of its least
+ * squares plane through the pixel centers; heights times `zFactor`. NaN when no leaf qualifies.
+ */
+export function leafResidualMedian(dem, box, zFactor) {
+  const w = pixelWindow(dem, box),
+    errors = [];
+  for (let y = w.r0; y < w.r1; y += 16)
+    for (let x = w.c0; x < w.c1; x += 16) {
+      const pts = [];
+      let missing = 0;
+      for (let r = y; r < Math.min(y + 16, w.r1); r++)
+        for (let c = x; c < Math.min(x + 16, w.c1); c++) {
+          const v = dem.values[r * dem.width + c];
+          if (valid(dem, v)) pts.push([dem.origin[0] + (c + 0.5) * w.dx, dem.origin[1] - (r + 0.5) * w.dy, v * zFactor]);
+          else missing++;
+        }
+      if (missing || pts.length < 16) continue;
+      let sx = 0,
+        sy = 0,
+        sz = 0;
+      for (const [px, py, pz] of pts) (sx += px), (sy += py), (sz += pz);
+      (sx /= pts.length), (sy /= pts.length), (sz /= pts.length);
+      let xx = 0,
+        xy = 0,
+        yy = 0,
+        xz = 0,
+        yz = 0;
+      for (const [px, py, pz] of pts) {
+        const ex = px - sx,
+          ey = py - sy,
+          ez = pz - sz;
+        (xx += ex * ex), (xy += ex * ey), (yy += ey * ey), (xz += ex * ez), (yz += ey * ez);
+      }
+      let a = 0,
+        b = 0;
+      const det = xx * yy - xy * xy;
+      if (det > 1e-14 * xx * yy && det > 0) (a = (xz * yy - yz * xy) / det), (b = (yz * xx - xz * xy) / det);
+      else if (xx >= yy && xx > 0) a = xz / xx;
+      else if (yy > 0) b = yz / yy;
+      const c0 = sz - a * sx - b * sy;
+      let e = 0;
+      for (const [px, py, pz] of pts) e = Math.max(e, Math.abs(pz - (c0 + a * px + b * py)));
+      errors.push(e);
+    }
+  if (!errors.length) return NaN;
+  errors.sort((p, q) => p - q);
+  return errors[Math.min(errors.length - 1, Math.floor(0.5 * (errors.length - 1)))];
 }
 
 export function nativeRaster(dem, box, zFactor) {

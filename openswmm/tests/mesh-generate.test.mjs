@@ -13,7 +13,7 @@ import createMesh from "../vendor/mesh/meshkit.mjs";
 import J from "../vendor/jsts/jsts.mjs";
 import { ModelSession } from "../model.mjs";
 import { trimByStraightness, unfoldPolyline, resampleMinLength, greedyMinSeparation, snapAndDedupe, orientExact, joinConstraints, prepareDomains, prepareMeshRequest, conditionRegion, sizingError, polygonsOfRings } from "../mesh-prep.mjs";
-import { averagedDem, demSampler, nativeRaster, verticalQuantum, automaticTolerance, blockGrid } from "../mesh-terrain.mjs";
+import { averagedDem, demSampler, nativeRaster, verticalQuantum, automaticTolerance, blockGrid, leafResidualMedian } from "../mesh-terrain.mjs";
 import { floodRegions, reorderHilbert, vertexElevations, mapNodesToMesh, coupleNetwork, stampCells, meshSectionsText, meshOfCells, tagPatchQuads, cellCount } from "../mesh-finish.mjs";
 import { topologyReplacementError, stripSections, adoptedDeck, splitRings } from "../mesh-adopt.mjs";
 import { generateMesh, meshUnits } from "../mesh-generate.mjs";
@@ -823,4 +823,57 @@ test("terrain tolerance: the automatic one from the full DEM's increments, the d
   const constant = generateMesh(await kit(), J, inputs({ rules: "verified" }, { mode: "adaptive", tolerance: 1, policy: { ...scaled, mode: "constant" } }));
   assert.equal(constant.report.job.resolvedOptions.terrainPolicy, "constant");
   assert.deepEqual([meshDefaults("SI").terrain.rule, meshDefaults("SI").terrain.referenceSize], ["constant", 10]);
+});
+
+test("terrain break lines: the desktop's leaf relief and averaged grid, lines along a DEM step as edges, on by default", async () => {
+  // Leaf relief: a plane has none; 32 by 32 pixels with one pixel 1 m high per leaf: the median residual is that bump's.
+  const plane = { width: 32, height: 32, origin: [0, 32], resolution: [1, -1], values: new Float64Array(1024).map((_, k) => (k % 32) * 0.5 + Math.floor(k / 32)), nodata: null };
+  assert.ok(leafResidualMedian(plane, [0, 0, 32, 32], 1) < 1e-9);
+  const bumps = { ...plane, values: new Float64Array(1024).map((_, k) => ((k % 32) % 16 === 5 && Math.floor(k / 32) % 16 === 7 ? 1 : 0)) };
+  const r = leafResidualMedian(bumps, [0, 0, 32, 32], 2);
+  assert.ok(r > 1.8 && r < 2, String(r));
+  // Leaves with an unknown pixel do not count: two bumpy leaves, two flat ones each with a NoData pixel.
+  const gaps = { ...bumps, nodata: -9999, values: bumps.values.map((v, k) => (Math.floor(k / 32) < 16 ? v : (k % 32) % 16 === 3 && Math.floor(k / 32) === 20 ? -9999 : 0)) };
+  assert.equal(leafResidualMedian(gaps, [0, 0, 32, 32], 2), r);
+  // The averaged grid: 2 by 2 block means at block centers, a block with no known pixel unknown.
+  const values = new Float64Array(16).map((_, k) => k);
+  values[0] = values[1] = values[4] = values[5] = -9999;
+  const g = blockGrid({ width: 4, height: 4, origin: [0, 4], resolution: [1, -1], values, nodata: -9999 }, [0, 0, 4, 4], 1, 2);
+  assert.deepEqual([g.columns, g.rows, g.x, g.y, g.dx, g.dy], [2, 2, 1, 1, 2, 2]);
+  assert.deepEqual([...g.heights.slice(0, 2)], [(8 + 9 + 12 + 13) / 4, (10 + 11 + 14 + 15) / 4], "the bottom row first");
+  assert.ok(Number.isNaN(g.heights[2]));
+  // A 4 m step at x = 20 on 1 m pixels of whole meters (the automatic detection tolerance: three increments, 3 m):
+  // with break lines the mesh lays vertices along it.
+  const step = { width: 50, height: 50, origin: [-5, 45], resolution: [1, -1], values: new Float64Array(2500).map((_, k) => 100 + (k % 50 >= 25 ? 4 : 0)), nodata: null };
+  const inputs = (breaklines) => ({
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network: { nodes: [{ id: "J1", type: "JUNCTION", x: 5, y: 5, rim: 100, coupleable: true }], links: [], subcatchments: [], extent: [0, 0, 40, 40], couplingLaw: "" },
+    boundary: { source: "polygons", polygons: [[square(0, 0, 40)]] },
+    sizing: { minimum: 1, maximum: 8, transition: 1.5, featureSize: 4 },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    dem: { dem: step, zFactor: 1, reference: "full" },
+    terrain: { mode: "off", tolerance: null, breaklines },
+  });
+  const onStep = (m) => {
+    let n = 0;
+    for (let v = 0; v < m.x.length; v++) if (Math.abs(m.x[v] - 20) < 1e-9 && m.y[v] > 2 && m.y[v] < 38) n++;
+    return n;
+  };
+  const on = generateMesh(await kit(), J, inputs({ enabled: true, tolerance: 0, minimumLength: 0, maximum: 0 })),
+    off = generateMesh(await kit(), J, inputs({ enabled: false }));
+  assert.ok(!on.error && !off.error, on.error || off.error);
+  assert.ok(onStep(on.mesh) >= 4 && onStep(off.mesh) === 0, onStep(on.mesh) + " vs " + onStep(off.mesh));
+  const lines = reportLines(on.report);
+  assert.ok(lines.some((l) => /^Terrain: full DEM, no terrain refinement\. Break lines: \d+ found at a detection tolerance of 3, the \d+ strongest kept\.$/.test(l)), lines.join("\n"));
+  assert.ok(lines.some((l) => /^Terrain break lines kept as mesh edges: \d+ pieces of \d+ lines/.test(l)), lines.join("\n"));
+  assert.ok(!reportLines(off.report).some((l) => /[Bb]reak lines/.test(l)));
+  // A 2 m minimum on 1 m pixels: the detector reads 2 by 2 pixel averages, as the desktop.
+  const coarse = generateMesh(await kit(), J, { ...inputs({ enabled: true }), sizing: { minimum: 2, maximum: 8, transition: 1.5, featureSize: 4 } });
+  assert.ok(reportLines(coarse.report).some((l) => / on 2 × 2 pixel averages, the \d+ strongest kept\.$/.test(l)), reportLines(coarse.report).join("\n"));
+  // On by default, as the desktop; settings saved before (no key) align too.
+  const ctx = { network: { nodes: [], links: [], subcatchments: [], extent: [0, 0, 10, 10] }, unitSystem: "SI", metersPerUnit: 1, crs: "local", vectors: [], entry: "m.inp" };
+  assert.equal(meshDefaults("SI").terrain.breaklines, true);
+  const { breaklines: _, ...older } = meshDefaults("SI").terrain;
+  assert.equal(assembleInputs({ ...meshDefaults("SI"), terrain: older }, ctx).inputs.terrain.breaklines.enabled, true);
 });

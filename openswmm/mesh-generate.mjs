@@ -6,7 +6,7 @@
  * worker runs it, the session adopts the sections (model.mjs adoptMesh).
  */
 import { prepareMeshRequest, CELL_CAP, polygonsOfRings } from "./mesh-prep.mjs";
-import { averagedDem, demSampler, nativeRaster, automaticTolerance, demOf, blockGrid } from "./mesh-terrain.mjs";
+import { averagedDem, demSampler, nativeRaster, automaticTolerance, demOf, blockGrid, verticalQuantum, leafResidualMedian } from "./mesh-terrain.mjs";
 import { meshOfResult, floodRegions, reorderHilbert, vertexElevations, coupleNetwork, stampCells, meshSectionsText, tagRegions, tagPatchQuads, regionSeeds as quadRegionSeeds, cellCount } from "./mesh-finish.mjs";
 
 /**
@@ -74,7 +74,31 @@ export function generateMesh(meshkit, J, inputs) {
         const p = inputs.terrain?.policy,
           policy = p?.mode === "targetSize" ? { mode: "targetSize", referenceSize: p.referenceSize, minimumTolerance: (p.minimumTolerance || 0) * k, maximumTolerance: (p.maximumTolerance || 0) * k } : null;
         if (policy) terrainNote += " Tolerance scaled with the target cell size (" + +tolerance.toPrecision(6) + " at " + +policy.referenceSize.toPrecision(6) + (policy.minimumTolerance ? ", at least " + +policy.minimumTolerance.toPrecision(6) : "") + (policy.maximumTolerance ? ", at most " + +policy.maximumTolerance.toPrecision(6) : "") + ").";
-        return { raster, sample, demAt: (x, y) => sample(x, y) * d.zFactor, tolerance, blocks, policy };
+        // Terrain break lines (M2d-B), as the desktop's "Align edges with terrain features": detected on the window
+        // (minimum-size blocks averaged, unless Legacy block sizing reads the full DEM), ranked by their step on the full
+        // DEM, at most the cell budget ÷ 200 unless set; the job trims them and keeps them as non-barrier edges.
+        let breaklines = null;
+        const b = inputs.terrain?.breaklines;
+        if (b?.enabled) {
+          const minCell = inputs.sizing.minimum,
+            pixel = (Math.abs(d.dem.resolution[0]) + Math.abs(d.dem.resolution[1])) / 2,
+            decimation = mode === "blocks" && inputs.terrain?.tolerance > 0 ? 1 : Math.max(1, Math.floor(minCell / pixel)),
+            grid = blockGrid(d.dem, box, d.zFactor, decimation),
+            full = decimation > 1 ? blockGrid(d.dem, box, d.zFactor) : grid;
+          if (grid.error) return grid;
+          if (full.error) return full;
+          const relief = leafResidualMedian(d.dem, box, d.zFactor),
+            lineTolerance = b.tolerance > 0 ? b.tolerance * k : Math.max(0.1 / units.zMetersPerUnit, 3 * verticalQuantum(d.dem, d.zFactor, box), Number.isFinite(relief) ? relief : 0),
+            minLength = b.minimumLength > 0 ? b.minimumLength : 4 * minCell,
+            found = meshkit.extractTerrainLines({ grid, tolerance: lineTolerance, lowRatio: 0.7, minPixels: Math.max(5, Math.floor(minLength / (Math.SQRT2 * pixel * decimation))) });
+          if (!found.ok) return { error: "Terrain break lines: " + found.message };
+          const budget = Math.min(CELL_CAP, Math.max(1000, Math.round(inputs.sizing.cellBudget || CELL_CAP))),
+            ranked = meshkit.rankTerrainLines({ lines: found.lines, grid: full, offset: minCell, maxKeep: b.maximum > 0 ? b.maximum : Math.max(1, Math.floor(budget / 200)) });
+          if (!ranked.ok) return { error: "Terrain break lines: " + ranked.message };
+          breaklines = { lines: ranked.lines, minimumLength: b.minimumLength > 0 ? b.minimumLength : 0 };
+          terrainNote += " Break lines: " + found.lines.length + " found at a detection tolerance of " + +lineTolerance.toPrecision(6) + (decimation > 1 ? " on " + decimation + " × " + decimation + " pixel averages" : "") + ", the " + ranked.kept + " strongest kept.";
+        }
+        return { raster, sample, demAt: (x, y) => sample(x, y) * d.zFactor, tolerance, blocks, policy, breaklines };
       }
     : null;
   // Corridors (M2c): the desktop's swept and bank-pair patches, built natively and inserted as given.
@@ -171,7 +195,7 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     meshUnit: "auto",
     dtm: null, // {id, band, dtmUnit: "m" | "ft", zFactor (0: automatic)}
     sizing: { rules: "legacy", minimum: us ? 20 : 6.096, maximum: 0, minimumEdge: 0, transition: 2, refineNear: false, featureSize: us ? 20 : 6.096, minimumAngle: 33, smoothing: 4, latticeSeeding: true, coarsening: { enabled: false, passes: 3, order: "legacyFlatness" }, cellBudget: CELL_CAP },
-    terrain: { method: "adaptive", tolerance: null, reference: "averaged", averagingSize: 0, rule: "constant", referenceSize: us ? 10 / 0.3048 : 10, toleranceFloor: 0, toleranceCap: 0 },
+    terrain: { method: "adaptive", tolerance: null, reference: "averaged", averagingSize: 0, rule: "constant", referenceSize: us ? 10 / 0.3048 : 10, toleranceFloor: 0, toleranceCap: 0, breaklines: true, breaklineTolerance: null, breaklineLength: null, breaklineMaximum: 0 },
     policy: "legacy",
     simplify: true,
     trimTurn: 5,
@@ -320,6 +344,7 @@ export function assembleInputs(o, ctx) {
       terrain: {
         mode: o.terrain?.method ?? (o.terrain?.adaptive === false ? "off" : "adaptive"),
         tolerance: finite(o.terrain?.tolerance) && Number(o.terrain.tolerance) > 0 ? Number(o.terrain.tolerance) : null,
+        breaklines: { enabled: o.terrain?.breaklines !== false, tolerance: Number(o.terrain?.breaklineTolerance) > 0 ? Number(o.terrain.breaklineTolerance) : 0, minimumLength: Number(o.terrain?.breaklineLength) > 0 ? L(Number(o.terrain.breaklineLength)) : 0, maximum: Math.max(0, Math.round(Number(o.terrain?.breaklineMaximum) || 0)) },
         policy: { mode: o.terrain?.rule === "targetSize" ? "targetSize" : "constant", referenceSize: L(finite(o.terrain?.referenceSize) ? Number(o.terrain.referenceSize) : unitSystem === "US" ? 10 / 0.3048 : 10), minimumTolerance: Number(o.terrain?.toleranceFloor) || 0, maximumTolerance: Number(o.terrain?.toleranceCap) || 0 },
       },
       mannings: Number(o.mannings ?? 0.035),
@@ -401,6 +426,7 @@ export function reportLines(report = {}, { adopted = null, meshFile = null } = {
     for (const d of planning.slice(0, 20)) lines.push(named(d.source) + ": " + (outcome[d.disposition]?.(d) ?? d.disposition) + ".");
     if (planning.length > 20) lines.push("… and " + (planning.length - 20) + " more planning decisions.");
     // Conduit strips (the desktop logs each one dropped): the counts, then the dropped ones the list kept.
+    if (k.terrainLines) lines.push("Terrain break lines kept as mesh edges: " + n(k.terrainLinesKept) + " pieces of " + n(k.terrainLines) + " lines (" + n(k.terrainLinesDropped) + " dropped near features, patches or as too short).");
     if (k.stripsPlaced || k.stripsDropped) {
       lines.push("Conduit strips: " + n(k.stripsPlaced) + " placed, " + n(k.stripsDropped) + " dropped.");
       const dropped = (k.planning || []).filter((d) => d.source.startsWith("conduit:") && d.disposition !== "accepted");
