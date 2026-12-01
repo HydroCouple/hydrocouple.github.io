@@ -593,7 +593,7 @@ test("quad inputs: regions from a layer's fields and named subcatchments, corrid
     { id: "reg", features: [{ id: 4, properties: { quad_spacing: 3, cells: "required_quads", tag: "pond" }, parts: { polygons: [[square(1, 1, 5), square(2, 2, 1)]], lines: [], points: [] } }] },
     { id: "cor", features: [{ id: 1, properties: { width: 6, tag: "street" }, parts: { polygons: [], lines: [[[0, 0, 9], [10, 0]]], points: [] } }, { id: 2, properties: {}, parts: { polygons: [], lines: [[[0, 5], [10, 5]]], points: [] } }] },
   ];
-  assert.deepEqual(meshDefaults("SI").quads, { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [], conduitStripWidth: 3.048 });
+  assert.deepEqual(meshDefaults("SI").quads, { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [], conduitStripWidth: 3.048, streetQuads: true });
   const o = { ...meshDefaults("US"), quads: { mode: "corridors", requireMapped: true, regionLayer: "reg", regionSubcatchments: "A", corridors: [{ layer: "cor", features: "", kind: "swept", width: 10, across: 2, along: 5, tag: "road" }] } };
   const a = assembleInputs(o, { network, unitSystem: "US", metersPerUnit: 1, vectors });
   assert.ok(!a.error, a.error);
@@ -876,4 +876,38 @@ test("terrain break lines: the desktop's leaf relief and averaged grid, lines al
   assert.equal(meshDefaults("SI").terrain.breaklines, true);
   const { breaklines: _, ...older } = meshDefaults("SI").terrain;
   assert.equal(assembleInputs({ ...meshDefaults("SI"), terrain: older }, ctx).inputs.terrain.breaklines.enabled, true);
+});
+
+test("quads between facing break lines: a sunken street's curbs carry quads between them, on with quads by default", async () => {
+  // 1 m pixels; a street 8 m wide (x 20..28) sunk 0.5 m: two facing curbs with lower ground between.
+  const values = new Float64Array(60 * 60).map((_, k) => 100 - (k % 60 >= 25 && k % 60 < 33 ? 0.5 : 0));
+  const dem = { width: 60, height: 60, origin: [-5, 55], resolution: [1, -1], values, nodata: null };
+  const inputs = (streetQuads, mode = "corridors") => ({
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network: { nodes: [{ id: "J1", type: "JUNCTION", x: 5, y: 5, rim: 100, coupleable: true }], links: [], subcatchments: [], extent: [0, 0, 50, 50], couplingLaw: "" },
+    boundary: { source: "polygons", polygons: [[square(0, 0, 50)]] },
+    sizing: { minimum: 1, maximum: 10, transition: 1.5, featureSize: 4 },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    dem: { dem, zFactor: 1, reference: "full" },
+    terrain: { mode: "off", tolerance: null, breaklines: { enabled: true } },
+    quads: { mode, streetQuads, conduitStripWidth: 0 },
+  });
+  const on = generateMesh(await kit(), J, inputs(true)),
+    off = generateMesh(await kit(), J, inputs(false)),
+    noQuads = generateMesh(await kit(), J, inputs(true, "off"));
+  assert.ok(!on.error && !off.error && !noQuads.error, on.error || off.error || noQuads.error);
+  const quads = (o) => o.mesh.co.length - 1 - o.mesh.nt;
+  assert.ok(on.report.job.breaklineStrips >= 1 && quads(on) > 0, reportLines(on.report).join("\n"));
+  assert.ok(reportLines(on.report).some((l) => /^Quads between facing break lines: \d+ strips placed, \d+ dropped\.$/.test(l)), reportLines(on.report).join("\n"));
+  assert.ok(!reportLines(on.report).some((l) => /terrain bank pair/.test(l)), "not in the region planning lines");
+  // Every quad lies on the street.
+  for (let c = on.mesh.nt; c < on.mesh.co.length - 1; c++)
+    for (let k = on.mesh.co[c]; k < on.mesh.co[c + 1]; k++) assert.ok(on.mesh.x[on.mesh.cv[k]] > 20 - 1e-6 && on.mesh.x[on.mesh.cv[k]] < 28 + 1e-6);
+  assert.equal(quads(off), 0);
+  assert.equal(quads(noQuads), 0);
+  assert.equal(meshDefaults("SI").quads.streetQuads, true);
+  const ctx = { network: { nodes: [], links: [], subcatchments: [], extent: [0, 0, 10, 10] }, unitSystem: "SI", metersPerUnit: 1, crs: "local", vectors: [], entry: "m.inp" };
+  const { streetQuads: _, ...older } = meshDefaults("SI").quads;
+  assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: older }, ctx).inputs.quads.streetQuads, true, "settings saved before");
 });

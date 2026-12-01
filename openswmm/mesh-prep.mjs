@@ -1059,6 +1059,11 @@ export function prepareMeshRequest(J, inputs) {
     options.automaticBlocks = quadMode === "blocks";
   }
   if (report.conduitPaths) options.stripSizeScale = f;
+  // The desktop's streets and ditches (on with quads by default): quads between facing terrain break lines.
+  if (quadMode !== "off" && q.streetQuads && request.terrainLines?.length) {
+    options.quadsBetweenBreaklines = true;
+    options.stripSizeScale = f;
+  }
   if (quadRegions.length)
     request.quadRegions = quadRegions.map((r) => ({ ring: r.ring.flat(), holes: r.holes.map((h) => h.flat()), attribute: r.attribute || 0, mode: r.mode, requireMapped: r.requireMapped, spacing: r.spacing, tag: r.tag }));
   if (labels.length) request.labels = labels;
