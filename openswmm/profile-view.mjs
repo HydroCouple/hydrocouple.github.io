@@ -5,7 +5,8 @@
  * the HGL at the shown time and its maximum; a terrain profile draws the bed, the water and its surface
  * at the shown time, and the maximum surface. One elevation axis. A crosshair lists the values at the
  * nearest node or sample and marks the place on the map (`onHover`); a table, CSV and PNG. The time
- * follows the time bar when the run has 2D frames; otherwise the profile has its own slider.
+ * follows the time bar when the run has 2D frames; otherwise the profile has its own slider. The Run
+ * tab (run-status-view.mjs) is a page beside them.
  */
 import { niceTicks, elapsed } from "./plots.mjs";
 
@@ -27,12 +28,13 @@ const nearest = (times, t) => {
  * @param {object} o
  * @param {HTMLElement} o.root the bottom panel (#plotpanel)
  * @param {{page: HTMLElement, redraw: () => void}} o.series the time series page (plot-view.mjs)
+ * @param {{page: HTMLElement, shown: () => boolean}} o.run the Run tab's page (run-status-view.mjs), a tab once a job has run
  * @param {import("./profiles.mjs").ProfileSet} o.set
  * @param {import("./timeline.mjs").Timeline} o.timeline
  * @param {() => void} o.onClose close the panel
  * @param {(point: number[] | null) => void} o.onHover the crosshair's place on the map (model x, y)
  */
-export function profilePanel({ root, series, set, timeline, onClose, onHover }) {
+export function profilePanel({ root, series, run, set, timeline, onClose, onHover }) {
   const tabs = el("div", { className: "panel-tabs", role: "tablist", ariaLabel: "Bottom panel tabs" });
   root.insertBefore(tabs, series.page);
   const title = el("h2"),
@@ -63,7 +65,7 @@ export function profilePanel({ root, series, set, timeline, onClose, onHover }) 
 
   // ---- tabs ------------------------------------------------------------------------------------------
   function renderTabs() {
-    tabs.hidden = !set.profiles.length;
+    tabs.hidden = !set.profiles.length && !run.shown();
     const tab = (id, label, closable) => {
       const b = el("button", { type: "button", role: "tab", className: "panel-tab", textContent: label });
       b.setAttribute("aria-selected", String(set.active === id));
@@ -73,9 +75,10 @@ export function profilePanel({ root, series, set, timeline, onClose, onHover }) 
       x.onclick = () => set.remove(id);
       return el("span", { className: "panel-tab-wrap" + (set.active === id ? " on" : "") }, b, x);
     };
-    tabs.replaceChildren(tab("series", "Time series", false), ...set.profiles.map((p) => tab(p.id, p.title, true)));
+    tabs.replaceChildren(tab("series", "Time series", false), ...(run.shown() ? [tab("run", "Run", false)] : []), ...set.profiles.map((p) => tab(p.id, p.title, true)));
     series.page.hidden = set.active !== "series";
-    page.hidden = set.active === "series";
+    run.page.hidden = set.active !== "run";
+    page.hidden = set.active === "series" || set.active === "run";
     if (!series.page.hidden) series.redraw();
     render();
   }

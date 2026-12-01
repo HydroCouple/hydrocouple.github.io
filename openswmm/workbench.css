@@ -2591,6 +2591,65 @@ dialog:has(.lid-usage-editor) {
   width: 100%;
   font-size: 12px;
 }
+/* Run tab (interaction phase O1): the desktop's Simulation Status table, each row in its status's color. */
+.run-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.run-table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.run-table th {
+  position: sticky;
+  top: 0;
+  padding: 5px 8px;
+  background: var(--mist);
+  color: var(--ink-soft);
+  font-weight: 500;
+  text-align: left;
+}
+.run-table td {
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.run-table td.num {
+  text-align: right;
+}
+.run-running,
+.run-paused {
+  color: var(--deep);
+}
+.run-success {
+  color: var(--ok-ink);
+}
+.run-failed {
+  color: var(--danger-ink);
+}
+.run-stopped {
+  color: var(--flag-ink);
+}
+.run-canceled {
+  color: var(--ink-mute);
+}
+.run-bar {
+  display: inline-block;
+  width: 64px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--mist);
+  vertical-align: middle;
+  overflow: hidden;
+}
+.run-bar i {
+  display: block;
+  height: 100%;
+  background: currentColor;
+}
 :root {
   --ground: #9b7b55;
   --ground-fill: #ece2d1;

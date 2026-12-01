@@ -251,7 +251,7 @@ export function atSamples(samples, field) {
   return Float64Array.from(samples, (s) => (s.w ? s.w.reduce((v, [k, w]) => v + w * field[k], 0) : NaN));
 }
 
-/** The open profiles, the bottom panel's tabs ("series" is the time series tab). */
+/** The open profiles, the bottom panel's tabs ("series" is the time series tab, "run" the Run tab). */
 export class ProfileSet extends EventTarget {
   constructor() {
     super();
@@ -287,7 +287,8 @@ export class ProfileSet extends EventTarget {
     this.emit("profiles", null);
   }
   setActive(id) {
-    if (this.active === id || (id !== "series" && !this.get(id))) return;
+    // "series" and "run" are the Time series and Run tabs; any other id is a profile's.
+    if (this.active === id || (id !== "series" && id !== "run" && !this.get(id))) return;
     this.active = id;
     this.emit("active", id);
   }

@@ -27,6 +27,8 @@ import { catalog } from "./vendor/engine/index.js";
 import { basemapPicker } from "./basemaps-view.mjs";
 import { ProfileSet, networkOf, route, pipeProfile, peakIndex, lineSamples, atSamples } from "./profiles.mjs";
 import { profilePanel } from "./profile-view.mjs";
+import { RunStatus, jobRows } from "./run-status.mjs";
+import { runStatusPage } from "./run-status-view.mjs";
 import { vertexValues } from "./depth-style.mjs";
 import { scenarioPanel } from "./scenarios.mjs";
 import { dataPanel } from "./data-panel.mjs";
@@ -123,6 +125,9 @@ view.useStreakStyle(streakStyle);
 const plots = new PlotModel();
 // Profiles (MVC): the open pipe and terrain profiles, tabs of the bottom panel beside the plots.
 const profiles = new ProfileSet();
+// Run status (MVC, O1): a row per job of this session, the desktop's Simulation Status; the Run tab shows it.
+const runs = new RunStatus();
+let jobTrack = null; // the running job's rows (jobRows), or null
 const panelLayout = new PanelLayout();
 let plotRead = null; // the worker reading series now
 // ---- Results on the map (V4b): network kinds colored (and sized) by a result at the time bar's time.
@@ -845,6 +850,7 @@ function launch(data) {
     clearTimeout(stopTimer);
     worker.terminate();
     job = null;
+    jobTrack = null;
     busy(false);
   }
   function recover(message) {
@@ -852,15 +858,16 @@ function launch(data) {
     if (project) install(project, run);
     status(message);
   }
-  worker.onerror = (e) =>
-    recover(
-      e.message ||
-        "Worker failed to start. Check that the runtime assets are installed.",
-    );
+  worker.onerror = (e) => {
+    const message = e.message || "Worker failed to start. Check that the runtime assets are installed.";
+    jobTrack?.message({ type: "error", message });
+    recover(message);
+  };
   worker.onmessage = ({ data: m }) => {
     if (job !== worker) return;
     // A sweep's runs do not take over the map.
     if (m.scenario !== undefined && (m.type === "geometry" || m.type === "frame")) return;
+    jobTrack?.message(m); // the Run tab's rows
     switch (m.type) {
       case "error":
         recover(m.message);
@@ -985,6 +992,18 @@ function launch(data) {
         break;
     }
   };
+  // A run's row, or a row per scenario of a sweep; the Run tab opens as the desktop shows and raises its Simulation
+  // Status dock.
+  if (data.type === "run" || data.type === "scenarios")
+    jobTrack = jobRows(runs, {
+      version: config.engineVersion,
+      name: data.type === "run" ? data.project.entry : null,
+      names: (data.scenarios || []).map((s) => s.project.entry + " · " + s.name),
+      onBegin: () => {
+        panelLayout.setOpen("plot", true);
+        profiles.setActive("run");
+      },
+    });
   status(
     data.type === "build" ? "Preparing terrain…" : "Starting local solver…",
   );
@@ -1145,6 +1164,8 @@ $("stop").onclick = () => {
   const kill = () => {
     clearTimeout(stopTimer);
     job?.terminate();
+    jobTrack?.kill();
+    jobTrack = null;
     job = null;
     busy(false);
     install(project, run);
@@ -1667,9 +1688,12 @@ $("series").onclick = () => {
   if (selection.count) plotView.addSelected();
 };
 
+const runView = runStatusPage({ model: runs, onClose: () => panelLayout.setOpen("plot", false) });
+$("plotpanel").append(runView.page);
 const profileView = profilePanel({
   root: $("plotpanel"),
   series: plotView,
+  run: runView,
   set: profiles,
   timeline,
   onClose: () => panelLayout.setOpen("plot", false),

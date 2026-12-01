@@ -215,6 +215,33 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
     emit({ type: "geometry", geometry });
     if (!session) network.start(true);
     const start = control.resume ? network.elapsed : 0;
+    let stopped = false,
+      elapsed = start,
+      steps = 0;
+    // The run's status, as the desktop's Simulation Status row polls it: the runoff continuity error and the flow
+    // routing one as the report prints it (fractions, as the engine gives them), the 2D surface's when it is active,
+    // the average routing step (s) and the simulated dates (the engine's start and end, UTC wall clock). The 2D
+    // marcher's statistics (its backend, closure, substeps and LTS tiers) are read before the run ends, which frees them.
+    const startDate = network.simStartTime,
+      endDate = network.simEndTime;
+    const solverStats = () => {
+      if (!active) return null;
+      const s = field.runStats;
+      return { backend: s.backend, momentum: s.momentum, ltsTiers: s.ltsTiers, steps: s.steps, tierCells: s.tierCells };
+    };
+    const runStatus = (seconds, solver2d = solverStats()) => {
+      const balance = network.massBalance;
+      return {
+        runoffError: balance.runoffContinuityError,
+        routingError: balance.routingReportContinuityError,
+        surfaceError: active ? field.continuityError : null,
+        averageStep: steps ? (elapsed - start) / steps : 0,
+        startDate,
+        date: new Date(startDate.getTime() + seconds * 1000),
+        endDate,
+        solver2d,
+      };
+    };
     function sample(seconds) {
       if (active) {
         const [u, v] = field.getVelocities();
@@ -228,20 +255,19 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
           v: Float32Array.from(v),
         });
       }
-      emit({ type: "progress", seconds, total });
+      emit({ type: "progress", seconds, total, ...runStatus(seconds) });
       last = seconds;
     }
     sample(start);
     applyForcings(start);
     const interval = Math.max(0.001, total / (count - 1));
     next = start + interval;
-    let stopped = false,
-      elapsed = start;
     const until = control.until > 0 && control.until < total ? control.until : 0;
     for (;;) {
       const t = network.step();
       if (!t) break;
       elapsed = t;
+      steps++;
       if (until && t >= until) {
         // Run until: the first routing step at or past the requested time.
         sample(t);
@@ -266,7 +292,11 @@ export async function simulate(engine, project, emit = () => {}, control = {}, t
       saved = { path: resultDir + "/state.ckpt", seconds: elapsed };
     }
     if (active) balance = field.getMassBalance();
+    const solved = solverStats();
     network.end();
+    // The finished values, read once the engine has ended the run, as the desktop reads them.
+    const seconds = stopped ? elapsed : total;
+    emit({ type: "progress", seconds, total, ...runStatus(seconds, solved), final: true, stopped });
     network.report();
     // The report's summary tables, saved beside the output as the desktop saves them (V5f).
     try {
