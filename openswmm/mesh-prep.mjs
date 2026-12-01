@@ -994,9 +994,53 @@ export function prepareMeshRequest(J, inputs) {
   };
   if (hasDem) request.raster = terrain.raster;
   if (s.refineNear) request.sizeField = { nearSize: f * s.featureSize, gradation: s.transition - 1, areaFloor: 0.4330127018922193 * minimum * minimum, maxSize: max };
+
+  // Quads (M2c): quad regions (a polygon layer's features, named subcatchments) and prebuilt corridor patches, as the
+  // desktop's quad modes: off (triangles; regions keep their outlines, spacing and tags), corridors, and corridors
+  // with open blocks (MeshKit's unified planning).
+  const q = inputs.quads || {},
+    quadMode = q.mode || "off",
+    kit = geometryKit(J),
+    quadRegions = [],
+    labels = [],
+    ids = new Map();
+  for (const r of q.regions || []) {
+    const name = r.label || r.tag || "#" + (quadRegions.length + 1),
+      cells = String(r.cells ?? "").trim().toLowerCase() || "auto";
+    if (!["auto", "triangles", "required_quads"].includes(cells)) return { error: "Quad region " + name + " has cells = " + r.cells + ": use auto, triangles or required_quads." };
+    const required = cells === "required_quads" || (!!q.requireMapped && cells !== "triangles");
+    if (required && quadMode === "off") return { error: "Quads are off (triangles only), which conflicts with quad region " + name + " requiring mapped quads." };
+    let ring = openRing(r.ring);
+    if (legacy) ring = trimByStraightness(ring, turn, deviation, [], true).pts;
+    if (!kit.ringValid(ring)) {
+      if (required) return { error: "Quad region " + name + " requires mapped quads, but its outline is not a simple polygon." };
+      report.notes.push("Quad region " + name + " is not a simple polygon and was skipped.");
+      continue;
+    }
+    const region = { ring, holes: (r.holes || []).map(openRing).filter((h) => h.length >= 3), mode: cells === "triangles" ? "trianglesOnly" : "auto", requireMapped: required, spacing: r.spacing > 0 && Number.isFinite(r.spacing) ? r.spacing : 0, tag: r.tag || "" };
+    if (region.tag) {
+      if (!ids.has(region.tag)) {
+        ids.set(region.tag, ids.size + 1);
+        labels.push({ id: ids.size, name: region.tag });
+      }
+      region.attribute = ids.get(region.tag);
+    }
+    quadRegions.push(region);
+  }
+  const patches = q.patches || [];
+  if (patches.length && quadMode === "off") return { error: "Quads are off (triangles only), so the corridors cannot be inserted: choose a quad mode or remove the corridors." };
+  if (quadMode !== "off") {
+    options.cells = "automaticMixed";
+    options.automaticBlocks = quadMode === "blocks";
+  }
+  if (quadRegions.length)
+    request.quadRegions = quadRegions.map((r) => ({ ring: r.ring.flat(), holes: r.holes.map((h) => h.flat()), attribute: r.attribute || 0, mode: r.mode, requireMapped: r.requireMapped, spacing: r.spacing, tag: r.tag }));
+  if (labels.length) request.labels = labels;
+  if (patches.length) request.fixedPatches = patches;
+  report.quadRegions = quadRegions.length;
   return {
     request,
-    plan: { domains, nodeMarker, rimNodes, seeds, regionSeeds, sourceHeights: heights, legacy, minimum, conditioned: dom.conditioned, terrain },
+    plan: { domains, nodeMarker, rimNodes, seeds, regionSeeds, sourceHeights: heights, legacy, minimum, conditioned: dom.conditioned, terrain, quadRegions, patches },
     report,
   };
 }

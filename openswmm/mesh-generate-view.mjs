@@ -124,6 +124,38 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     trimTurn = num(o.trimTurn, { min: "0", max: "45", ariaLabel: "Trim turn" }),
     trimDeviation = num(o.trimDeviation, { min: "0", ariaLabel: "Trim deviation", placeholder: "Minimum ÷ 10" });
   const budget = num(s.cellBudget, { min: "1000", max: "4000000", step: "1", ariaLabel: "Cell budget" });
+  // Quads and regions, corridors (M2c), as the desktop's Quads and regions and Corridors pages.
+  const qo = o.quads || { mode: "off", corridors: [] };
+  const quadMode = select([["off", "Off (triangles only)"], ["corridors", "Corridors and strips"], ["blocks", "Corridors, strips and open blocks"]], qo.mode || "off", "Quads"),
+    requireMapped = check("Require mapped quads in selected regions", qo.requireMapped),
+    regionLayer = select([["", "(none)"], ...polygonLayers.map((v) => [v.id, v.name])], qo.regionLayer || "", "Quad region layer"),
+    regionSubcatchments = el("input", { type: "text", value: qo.regionSubcatchments || "", placeholder: "IDs, separated by commas", ariaLabel: "Subcatchment regions" });
+  const corridorBody = el("tbody");
+  const corridorRows = [];
+  const addCorridor = (c = {}) => {
+    const r = {
+      layer: select([["", "(choose)"], ...lineLayers.map((v) => [v.id, v.name])], c.layer || "", "Corridor layer"),
+      features: el("input", { type: "text", value: c.features || "", placeholder: "all", ariaLabel: "Corridor features" }),
+      kind: select([["swept", "Centerline and width"], ["bankPair", "Bank pair"]], c.kind || "swept", "Corridor kind"),
+      width: num(c.width ?? (unit === "ft" ? 33 : 10), { min: "0", ariaLabel: "Corridor width" }),
+      across: num(c.across ?? 2, { min: "1", step: "1", ariaLabel: "Quads across" }),
+      along: num(c.along, { min: "0", ariaLabel: "Station spacing", placeholder: "at vertices" }),
+      tag: el("input", { type: "text", value: c.tag || "", placeholder: "field tag", ariaLabel: "Corridor tag" }),
+    };
+    const remove = el("button", { type: "button", className: "tb ghost", textContent: "Remove", ariaLabel: "Remove corridor" });
+    const tr = el("tr", {}, ...[r.layer, r.features, r.kind, r.width, r.across, r.along, r.tag, remove].map((x) => el("td", {}, x)));
+    remove.onclick = () => {
+      corridorRows.splice(corridorRows.indexOf(r), 1);
+      tr.remove();
+    };
+    r.kind.onchange = () => (r.width.disabled = r.kind.value === "bankPair");
+    r.width.disabled = r.kind.value === "bankPair";
+    corridorRows.push(r);
+    corridorBody.append(tr);
+  };
+  for (const c of qo.corridors || []) addCorridor(c);
+  const addButton = el("button", { type: "button", className: "tb ghost", textContent: "Add corridor", disabled: !lineLayers.length });
+  addButton.onclick = () => addCorridor();
   const quality = el(
     "div",
     { className: "mesh-panel" },
@@ -133,6 +165,20 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     group("Cell shape", row("Minimum angle", angle, "°"), row("Smoothing passes", smoothing)),
     group("Boundaries", row("Default geometry policy", policy), simplify.node, row("Trim turn", trimTurn, "°"), row("Trim deviation", trimDeviation, unit)),
     group("Limits", row("Cell budget (at most 4,000,000)", budget)),
+    group(
+      "Quads and regions",
+      row("Quads", quadMode),
+      requireMapped.node,
+      row("Quad region layer", regionLayer),
+      row("Subcatchment regions", regionSubcatchments),
+      el("p", { className: "hint", textContent: "A region polygon's fields: h or quad_spacing (its quad spacing, in the model's units), cells (auto, triangles or required_quads) and tag. Off keeps region outlines, tags and spacing. Open blocks use MeshKit's unified planning; strips between facing break lines and along conduits are not generated in the browser yet." }),
+    ),
+    group(
+      "Corridors",
+      el("p", { className: "hint", textContent: lineLayers.length ? "Quad strips along a line layer's features (all, or the feature IDs listed): each centerline swept to the width (or its feature's width field), or two lines as a bank pair. A feature's tag field tags its quads." : "No line layers. Add one with Add feature layer…" }),
+      el("div", { className: "scoped-scroll" }, el("table", { className: "scoped-table" }, el("thead", {}, el("tr", {}, ...["Layer", "Features", "Kind", "Width (" + unit + ")", "Across", "Spacing (" + unit + ")", "Tag", ""].map((h) => el("th", { textContent: h })))), corridorBody)),
+      addButton,
+    ),
   );
   // ---- Hydraulics
   const mannings = num(o.mannings, { min: "0.001", max: "1", ariaLabel: "Manning's n" }),
@@ -223,13 +269,14 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     passes.disabled = order.disabled = !coarsen.box.checked;
     for (const c of [simplify.box, trimTurn, trimDeviation]) c.disabled = policy.value !== "legacy";
     meshFile.disabled = !toFile.checked;
+    requireMapped.box.disabled = quadMode.value === "off";
     autoFactor();
   };
   dtm.onchange = () => {
     fillBands();
     sync();
   };
-  for (const c of [dtmUnit, adaptive.box, method, nodes.box, useRim.box, separationOn.box, rules, refineNear.box, coarsen.box, policy, toFile, inline]) c.addEventListener("change", sync);
+  for (const c of [dtmUnit, adaptive.box, method, nodes.box, useRim.box, separationOn.box, rules, refineNear.box, coarsen.box, policy, toFile, inline, quadMode]) c.addEventListener("change", sync);
   subcatch.box.addEventListener("change", drawRegions);
   fillBands();
   drawRegions();
@@ -260,6 +307,13 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     mannings: value(mannings),
     initial: { mode: initialMode.value, value: value(initialValue) },
     regions: [...regionRows].map(([tag, r]) => ({ tag, n: r.n.value, value: r.value.value, infiltration: r.infiltration.value })),
+    quads: {
+      mode: quadMode.value,
+      requireMapped: requireMapped.box.checked,
+      regionLayer: regionLayer.value,
+      regionSubcatchments: regionSubcatchments.value,
+      corridors: corridorRows.map((r) => ({ layer: r.layer.value, features: r.features.value, kind: r.kind.value, width: value(r.width), across: value(r.across), along: value(r.along), tag: r.tag.value })),
+    },
     output: toFile.checked ? "file" : "inline",
     meshFile: meshFile.value,
   });

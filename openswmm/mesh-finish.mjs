@@ -1,16 +1,18 @@
 /**
- * Generate Mesh for the open model (interaction phase M2b), the results half: what the desktop does with a
- * generated mesh before adopting it (openswmm.gui meshgenerationdialog.cpp steps 14–19, MeshKit's region
- * flood and meshreorder.cpp, the GUI's meshnodemapper.cpp, MeshKit's InpMeshWriter): subcatchment region
- * tags flooded across constraint edges, Hilbert renumbering, vertex elevations (the DEM with its coverage
- * fill, or inverse distance / natural neighbor from the rim and feature heights; the flatten radius only
- * lowers), node coupling (pinned vertices, then the mapper: coincident vertex, else containing cell),
- * Manning's n and the initial condition, and the [2D_*] sections the deck takes. No DOM, no engine.
+ * Generate Mesh for the open model (interaction phases M2b, M2c), the results half: what the desktop does with a
+ * generated mesh before adopting it (openswmm.gui meshgenerationdialog.cpp steps 14–19, MeshKit's region flood
+ * and meshreorder.cpp, the GUI's meshnodemapper.cpp, MeshKit's InpMeshWriter): region tags (quad regions and
+ * corridor patches, then subcatchment and region seeds flooded across constraint edges), Hilbert renumbering,
+ * vertex elevations (the DEM with its coverage fill, or inverse distance / natural neighbor from the rim and
+ * feature heights; the flatten radius only lowers), node coupling (pinned vertices, then the mapper: coincident
+ * vertex, else containing cell), Manning's n and the initial condition, and the [2D_*] sections the deck takes.
+ * No DOM, no engine.
  *
- * A mesh here: `{x, y, z, marker, vtag, tri (3 per cell), tag, n, depth, hgl, vertexCoupling: Map(vertex →
- * {node, cd, area, set}), cellCoupling: [{cell, node, cd, area, set}]}`.
+ * A mesh here holds triangles then quads, the engine's cell order: `{x, y, z, marker, vtag, cv (every cell's
+ * vertices, flat), co (cell c's vertices are cv[co[c]..co[c+1]]), nt (triangles), tag, region, n, depth, hgl,
+ * vertexCoupling: Map(vertex → {node, cd, area, set}), cellCoupling: [{cell, node, cd, area, set}]}`.
  */
-import { naturalNeighbors } from "./nn-weights.mjs";
+import { naturalNeighbors, interiorPoint } from "./nn-weights.mjs";
 import { gText } from "./spatial-assign.mjs";
 import { NODE_ORDER } from "./mesh-prep.mjs";
 
@@ -20,17 +22,52 @@ export const VERTEX_CD = 0.65,
   CELL_CD = 0.65,
   CELL_AREA = 2;
 
-/** A native job result as a mesh (triangles only). */
+export const cellCount = (m) => m.co.length - 1;
+const ringOf = (m, c) => m.cv.subarray(m.co[c], m.co[c + 1]);
+
+/** A mesh from vertex coordinates and cells (`[[v0, v1, v2] | [v0, v1, v2, v3]]`, triangles first). */
+export function meshOfCells(x, y, cells, z = null) {
+  const nv = x.length,
+    co = new Uint32Array(cells.length + 1);
+  cells.forEach((c, i) => (co[i + 1] = co[i] + c.length));
+  const cv = new Uint32Array(co[cells.length]);
+  cells.forEach((c, i) => cv.set(c, co[i]));
+  const nt = cells.findIndex((c) => c.length === 4);
+  return {
+    x: Float64Array.from(x),
+    y: Float64Array.from(y),
+    z: z ? Float64Array.from(z) : new Float64Array(nv),
+    marker: new Int32Array(nv),
+    vtag: new Array(nv).fill(""),
+    cv,
+    co,
+    nt: nt < 0 ? cells.length : nt,
+    tag: new Array(cells.length).fill(""),
+    region: new Int32Array(cells.length),
+    vertexCoupling: new Map(),
+    cellCoupling: [],
+  };
+}
+
+/** A native job result as a mesh: its triangles, then its quads; each cell's region id. */
 export function meshOfResult(r) {
   const nv = r.xyz.length / 3,
+    nt = r.triangles.length / 3,
+    nq = (r.quads?.length || 0) / 4,
     x = new Float64Array(nv),
     y = new Float64Array(nv),
     z = new Float64Array(nv);
   for (let i = 0; i < nv; i++) [x[i], y[i], z[i]] = [r.xyz[3 * i], r.xyz[3 * i + 1], r.xyz[3 * i + 2]];
-  const nc = r.triangles.length / 3;
-  return { x, y, z, marker: Int32Array.from(r.vertexMarkers), vtag: new Array(nv).fill(""), tri: Uint32Array.from(r.triangles), tag: new Array(nc).fill(""), vertexCoupling: new Map(), cellCoupling: [] };
+  const co = new Uint32Array(nt + nq + 1);
+  for (let c = 1; c <= nt + nq; c++) co[c] = co[c - 1] + (c <= nt ? 3 : 4);
+  const cv = new Uint32Array(co[nt + nq]);
+  cv.set(r.triangles, 0);
+  if (nq) cv.set(r.quads, 3 * nt);
+  const region = new Int32Array(nt + nq);
+  region.set(r.triangleRegion || [], 0);
+  if (nq) region.set(r.quadRegion || [], nt);
+  return { x, y, z, marker: Int32Array.from(r.vertexMarkers), vtag: new Array(nv).fill(""), cv, co, nt, tag: new Array(nt + nq).fill(""), region, vertexCoupling: new Map(), cellCoupling: [] };
 }
-const cellCount = (m) => m.tri.length / 3;
 
 /** Containment of a point in a triangle, edges included (meshnodemapper.cpp pointInTriangle). */
 export function pointInTriangle(p, a, b, c) {
@@ -41,6 +78,13 @@ export function pointInTriangle(p, a, b, c) {
   const neg = d1 < -eps || d2 < -eps || d3 < -eps,
     pos = d1 > eps || d2 > eps || d3 > eps;
   return !(neg && pos);
+}
+const corner = (m, v) => [m.x[v], m.y[v]];
+/** Whether a cell holds `p`, edges included; a quad as its fan from the first corner (the engine's split). */
+function inCell(m, c, p) {
+  const r = ringOf(m, c);
+  for (let k = 1; k + 1 < r.length; k++) if (pointInTriangle(p, corner(m, r[0]), corner(m, r[k]), corner(m, r[k + 1]))) return true;
+  return false;
 }
 
 /** A grid of cell bounding boxes: `cellsNear([x0, y0, x1, y1])` lists candidate cells in ascending order. */
@@ -60,11 +104,17 @@ function cellGrid(m) {
     grid = new Map(),
     boxes = new Float64Array(4 * nc);
   for (let c = 0; c < nc; c++) {
-    const vs = [m.tri[3 * c], m.tri[3 * c + 1], m.tri[3 * c + 2]],
-      bx0 = Math.min(...vs.map((v) => m.x[v])),
-      bx1 = Math.max(...vs.map((v) => m.x[v])),
-      by0 = Math.min(...vs.map((v) => m.y[v])),
-      by1 = Math.max(...vs.map((v) => m.y[v]));
+    const vs = ringOf(m, c);
+    let bx0 = Infinity,
+      by0 = Infinity,
+      bx1 = -Infinity,
+      by1 = -Infinity;
+    for (const v of vs) {
+      bx0 = Math.min(bx0, m.x[v]);
+      bx1 = Math.max(bx1, m.x[v]);
+      by0 = Math.min(by0, m.y[v]);
+      by1 = Math.max(by1, m.y[v]);
+    }
     boxes.set([bx0, by0, bx1, by1], 4 * c);
     for (let j = Math.floor(by0 / g); j <= Math.floor(by1 / g); j++)
       for (let i = Math.floor(bx0 / g); i <= Math.floor(bx1 / g); i++) {
@@ -83,33 +133,64 @@ function cellGrid(m) {
     },
   };
 }
-const corner = (m, c, k) => {
-  const v = m.tri[3 * c + k];
-  return [m.x[v], m.y[v]];
-};
 /** The lowest-numbered cell holding `p` (edges included), or -1. */
 function cellAt(m, grid, p, tol = 0) {
-  for (const c of grid.cellsNear([p[0] - tol, p[1] - tol, p[0] + tol, p[1] + tol])) if (pointInTriangle(p, corner(m, c, 0), corner(m, c, 1), corner(m, c, 2))) return c;
+  for (const c of grid.cellsNear([p[0] - tol, p[1] - tol, p[0] + tol, p[1] + tol])) if (inCell(m, c, p)) return c;
   return -1;
 }
 const edgeKey = (a, b) => (a < b ? a + "," + b : b + "," + a);
 
+/** Cells whose native region id a label names take that name as their tag (quad regions). */
+export function tagRegions(m, labels = []) {
+  const names = new Map(labels.map((l) => [l.id, l.name]));
+  for (let c = 0; c < cellCount(m); c++) if (!m.tag[c] && m.region[c] && names.has(m.region[c])) m.tag[c] = names.get(m.region[c]);
+}
+const quadKey = (pts) =>
+  pts
+    .map((p) => p[0] + "," + p[1])
+    .sort()
+    .join(";");
+/**
+ * Quads a corridor patch delivered (inserted as given, so their corners are the patch's exactly) take its tag;
+ * `patches`: `[{xy, quads, tag}]`. Returns the number tagged.
+ */
+export function tagPatchQuads(m, patches) {
+  const tags = new Map();
+  for (const p of patches) {
+    if (!p.tag) continue;
+    for (let i = 0; i < p.quads.length; i += 4) tags.set(quadKey([0, 1, 2, 3].map((k) => [p.xy[2 * p.quads[i + k]], p.xy[2 * p.quads[i + k] + 1]])), p.tag);
+  }
+  let n = 0;
+  if (!tags.size) return n;
+  for (let c = m.nt; c < cellCount(m); c++) {
+    const t = tags.get(quadKey([...ringOf(m, c)].map((v) => corner(m, v))));
+    if (t && !m.tag[c]) {
+      m.tag[c] = t;
+      n++;
+    }
+  }
+  return n;
+}
+
 /**
  * Region tags (the generator's flood): each seed's cell floods its constrained component across edges no
- * constraint lies on; one visited set for all seeds, so the first seed to reach a component tags it. Returns
- * `{outside: [ids], repeated: [ids]}`: seeds no cell holds, and seeds in a component already tagged.
+ * constraint lies on; one visited set for all seeds, so the first seed to reach a component tags it, and cells
+ * already tagged keep their tag. Returns `{outside: [ids], repeated: [ids]}`: seeds no cell holds, and seeds in a
+ * component already flooded.
  */
 export function floodRegions(m, barrierEdges, seeds) {
   const nc = cellCount(m),
     cellsOfEdge = new Map(),
     locked = new Set();
   for (let i = 0; i < barrierEdges.length; i += 2) locked.add(edgeKey(barrierEdges[i], barrierEdges[i + 1]));
-  for (let c = 0; c < nc; c++)
-    for (let e = 0; e < 3; e++) {
-      const k = edgeKey(m.tri[3 * c + e], m.tri[3 * c + ((e + 1) % 3)]);
+  for (let c = 0; c < nc; c++) {
+    const r = ringOf(m, c);
+    for (let e = 0; e < r.length; e++) {
+      const k = edgeKey(r[e], r[(e + 1) % r.length]);
       if (!cellsOfEdge.has(k)) cellsOfEdge.set(k, []);
       cellsOfEdge.get(k).push(c);
     }
+  }
   const grid = cellGrid(m),
     seen = new Uint8Array(nc),
     outside = [],
@@ -129,8 +210,9 @@ export function floodRegions(m, barrierEdges, seeds) {
     while (stack.length) {
       const c = stack.pop();
       if (!m.tag[c]) m.tag[c] = s.tag;
-      for (let e = 0; e < 3; e++) {
-        const k = edgeKey(m.tri[3 * c + e], m.tri[3 * c + ((e + 1) % 3)]);
+      const r = ringOf(m, c);
+      for (let e = 0; e < r.length; e++) {
+        const k = edgeKey(r[e], r[(e + 1) % r.length]);
         if (locked.has(k)) continue;
         for (const o of cellsOfEdge.get(k))
           if (!seen[o]) {
@@ -141,6 +223,15 @@ export function floodRegions(m, barrierEdges, seeds) {
     }
   }
   return { outside, repeated };
+}
+/** A seed strictly inside each tagged region ring (EditGeometry::interiorPoint), flooded after the subcatchments'. */
+export function regionSeeds(regions) {
+  return regions
+    .filter((r) => r.tag)
+    .map((r) => {
+      const [x, y] = interiorPoint(r.ring);
+      return { x, y, tag: r.tag, id: r.tag };
+    });
 }
 
 /** Hilbert index of (x, y) on a 2^order grid (meshreorder.cpp hilbertXY2D). */
@@ -160,15 +251,33 @@ function hilbert(order, x, y) {
   }
   return d;
 }
+/** A cell's area centroid (a triangle's corner mean; a quad's polygon centroid, as cellGeom). */
+function centroid(m, c) {
+  const r = ringOf(m, c);
+  if (r.length === 3) return [(m.x[r[0]] + m.x[r[1]] + m.x[r[2]]) / 3, (m.y[r[0]] + m.y[r[1]] + m.y[r[2]]) / 3];
+  let a = 0,
+    cx = 0,
+    cy = 0;
+  for (let k = 0; k < r.length; k++) {
+    const [x0, y0] = corner(m, r[k]),
+      [x1, y1] = corner(m, r[(k + 1) % r.length]),
+      w = x0 * y1 - x1 * y0;
+    a += w;
+    cx += (x0 + x1) * w;
+    cy += (y0 + y1) * w;
+  }
+  if (!a) return [r.reduce((s, v) => s + m.x[v], 0) / r.length, r.reduce((s, v) => s + m.y[v], 0) / r.length];
+  return [cx / (3 * a), cy / (3 * a)];
+}
 /**
- * Renumber cells along a Hilbert curve of their centroids and vertices by first use (reorderMeshHilbert), in
- * place: the engine's explicit marcher reads neighbors that sit close in memory. Cell tags move with cells;
- * vertex arrays move with vertices.
+ * Renumber cells along a Hilbert curve of their centroids, triangles before quads (the engine's order), and
+ * vertices by first use (reorderMeshHilbert), in place: the explicit marcher reads neighbours that sit close in
+ * memory. Cell tags and region ids move with cells; vertex arrays move with vertices. Returns the vertex map.
  */
 export function reorderHilbert(m) {
   const nc = cellCount(m),
     nv = m.x.length;
-  if (!nc || !nv) return;
+  if (!nc || !nv) return new Int32Array(nv).map((_, i) => i);
   let x0 = Infinity,
     y0 = Infinity,
     x1 = -Infinity,
@@ -184,22 +293,26 @@ export function reorderHilbert(m) {
     sy = y1 > y0 ? Q / (y1 - y0) : 0,
     key = new Float64Array(nc);
   for (let c = 0; c < nc; c++) {
-    const [a, b, d] = [m.tri[3 * c], m.tri[3 * c + 1], m.tri[3 * c + 2]],
-      cx = (m.x[a] + m.x[b] + m.x[d]) / 3,
-      cy = (m.y[a] + m.y[b] + m.y[d]) / 3;
+    const [cx, cy] = centroid(m, c);
     key[c] = hilbert(16, Math.trunc(Math.min(Q, Math.max(0, (cx - x0) * sx))), Math.trunc(Math.min(Q, Math.max(0, (cy - y0) * sy))));
   }
-  const order = Array.from({ length: nc }, (_, i) => i).sort((a, b) => key[a] - key[b] || a - b);
+  const quad = (c) => (c >= m.nt ? 1 : 0),
+    order = Array.from({ length: nc }, (_, i) => i).sort((a, b) => quad(a) - quad(b) || key[a] - key[b] || a - b);
   const vmap = new Int32Array(nv).fill(-1);
   let next = 0;
-  for (const c of order) for (let k = 0; k < 3; k++) if (vmap[m.tri[3 * c + k]] < 0) vmap[m.tri[3 * c + k]] = next++;
+  for (const c of order) for (const v of ringOf(m, c)) if (vmap[v] < 0) vmap[v] = next++;
   for (let v = 0; v < nv; v++) if (vmap[v] < 0) vmap[v] = next++;
-  const tri = new Uint32Array(3 * nc);
+  const co = new Uint32Array(nc + 1),
+    cv = new Uint32Array(m.cv.length);
   order.forEach((c, i) => {
-    for (let k = 0; k < 3; k++) tri[3 * i + k] = vmap[m.tri[3 * c + k]];
+    const r = ringOf(m, c);
+    co[i + 1] = co[i] + r.length;
+    for (let k = 0; k < r.length; k++) cv[co[i] + k] = vmap[r[k]];
   });
   m.tag = order.map((c) => m.tag[c]);
-  m.tri = tri;
+  m.region = Int32Array.from(order, (c) => m.region[c]);
+  m.cv = cv;
+  m.co = co;
   for (const name of ["x", "y", "z", "marker"]) {
     const from = m[name],
       to = new from.constructor(nv);
@@ -244,8 +357,8 @@ const cacheKey = (x, y) => Math.round(x * 1e7) + "," + Math.round(y * 1e7);
  * Vertex heights (mesh Z units). `authored`: vertex → height (source points with a height); `seeds`: feature
  * heights `[{x, y, z}]` (also exact wherever a vertex sits on one); `dem`: `{sample(x, y), zFactor}` or null;
  * `interpolation`: `{method: "idw" | "nn", power, laplace}`; `rims` and `flattenRadius`: the flatten rule (only
- * lowers). With a DEM, vertices it does not cover take the mean of their neighbors, front by front, then
- * relax (at most 512 sweeps, 1e-4). Returns `{filled, sweeps}` or `{error}`.
+ * lowers). With a DEM, vertices it does not cover take the mean of their neighbors, front by front, then relax
+ * (at most 512 sweeps, 1e-4). Returns `{filled, sweeps}` or `{error}`.
  */
 export function vertexElevations(m, { authored = new Map(), seeds = [], dem = null, interpolation = {}, rims = [], flattenRadius = 0 }) {
   const nv = m.x.length,
@@ -311,17 +424,19 @@ export function vertexElevations(m, { authored = new Map(), seeds = [], dem = nu
   return { filled: 0, sweeps: 0 };
 }
 
-/** Fill heights the DEM did not give from the mesh's own edges (umbrella weights), then relax them. */
+/** Fill heights the DEM did not give from the mesh's own edges (umbrella weights; a quad's ring edges), then relax them. */
 function coverageFill(m) {
   const nv = m.x.length,
     adj = Array.from({ length: nv }, () => []);
-  for (let c = 0; c < cellCount(m); c++)
-    for (let k = 0; k < 3; k++) {
-      const a = m.tri[3 * c + k],
-        b = m.tri[3 * c + ((k + 1) % 3)];
+  for (let c = 0; c < cellCount(m); c++) {
+    const r = ringOf(m, c);
+    for (let k = 0; k < r.length; k++) {
+      const a = r[k],
+        b = r[(k + 1) % r.length];
       adj[a].push(b);
       adj[b].push(a);
     }
+  }
   let pending = [];
   for (let v = 0; v < nv; v++) if (!Number.isFinite(m.z[v])) pending.push(v);
   if (!pending.length) return { filled: 0, sweeps: 0 };
@@ -371,8 +486,8 @@ function coverageFill(m) {
  * The desktop's node mapper (meshnodemapper.cpp mapNodesToMesh) over `nodes` `[{id, x, y}]` in order: a node
  * already coupled is skipped; else the nearest vertex within the tolerance (a millionth of the vertex extent's
  * diagonal, at least 1e-9) that no other node holds or claimed in this run; else the lowest-numbered cell
- * holding it (several nodes may share a cell); else it is outside. Returns `{vertexMatches: Map(vertex → id),
- * cellMatches: [{cell, node}], skipped, outside, sharedCells}`.
+ * holding it (a quad as its fan; several nodes may share a cell); else it is outside. Returns `{vertexMatches:
+ * Map(vertex → id), cellMatches: [{cell, node}], skipped, outside, sharedCells}`.
  */
 export function mapNodesToMesh(m, nodes) {
   const out = { vertexMatches: new Map(), cellMatches: [], skipped: [], outside: [], sharedCells: 0 };
@@ -500,10 +615,11 @@ export function stampCells(m, { mannings = 0.035, initial = { mode: "depth", val
 const g = (v) => gText(v, 17); // max_digits10, as InpMeshWriter
 /**
  * The [2D_*] sections of a generated mesh, as InpMeshWriter::buildSectionText writes them: vertices (TAG = a
- * pinned node's name), triangles (the INIT_DEPTH column on every row once any cell has a depth or a tag),
- * the vertex map (by tag when the vertex has one), the cell map (CD, or `*` before an authored AREA),
- * infiltration options and region defaults when given, and [2D_INITIAL_HGL] in HGL mode (`*` when uniform).
- * `header`: `{units, crs}` comment lines first. `infiltration`: `{options: [rows], defaults: [rows]}` as text.
+ * pinned node's name), triangles then quads (the INIT_DEPTH column on every row of both once any cell has a
+ * depth or a tag; [2D_QUADS] only when there are quads), the vertex map (by tag when the vertex has one), the cell
+ * map (CD, or `*` before an authored AREA), infiltration options and region defaults when given, and
+ * [2D_INITIAL_HGL] in HGL mode (`*` when uniform). `header`: `{units, crs}` comment lines first. `infiltration`:
+ * `{options: [rows], defaults: [rows]}` as text.
  */
 export function meshSectionsText(m, { header = {}, infiltration = {} } = {}) {
   const lines = [];
@@ -515,14 +631,18 @@ export function meshSectionsText(m, { header = {}, infiltration = {} } = {}) {
   lines.push("");
   const nc = cellCount(m),
     depthColumn = m.tag.some(Boolean) || [...m.depth].some((d) => d !== 0 && !Number.isNaN(d));
-  lines.push("[2D_TRIANGLES]", depthColumn ? ";; V1   V2   V3   MANNINGS_N   INIT_DEPTH   TAG" : ";; V1   V2   V3   MANNINGS_N   TAG");
-  for (let c = 0; c < nc; c++) {
-    let row = m.tri[3 * c] + "  " + m.tri[3 * c + 1] + "  " + m.tri[3 * c + 2] + "  " + g(m.n[c]);
-    if (depthColumn) row += "  " + g(Number.isNaN(m.depth[c]) ? 0 : m.depth[c]);
-    if (m.tag[c]) row += "  " + m.tag[c];
-    lines.push(row);
-  }
-  lines.push("");
+  const cellRows = (from, to, quads) => {
+    lines.push(quads ? "[2D_QUADS]" : "[2D_TRIANGLES]", (quads ? ";; V1   V2   V3   V4   " : ";; V1   V2   V3   ") + (depthColumn ? "MANNINGS_N   INIT_DEPTH   TAG" : "MANNINGS_N   TAG"));
+    for (let c = from; c < to; c++) {
+      let row = [...ringOf(m, c)].join("  ") + "  " + g(m.n[c]);
+      if (depthColumn) row += "  " + g(Number.isNaN(m.depth[c]) ? 0 : m.depth[c]);
+      if (m.tag[c]) row += "  " + m.tag[c];
+      lines.push(row);
+    }
+    lines.push("");
+  };
+  cellRows(0, m.nt, false);
+  if (nc > m.nt) cellRows(m.nt, nc, true);
   if (m.vertexCoupling.size) {
     lines.push("[2D_VERTEX_NODE_MAP]", ";; VERTEX_INDEX_OR_TAG    SWMM_NODE_NAME    CD    AREA");
     for (const [v, c] of [...m.vertexCoupling].sort((a, b) => a[0] - b[0])) lines.push((m.vtag[v] || v) + "        " + c.node + (c.set ? "  " + g(c.cd) + "  " + g(c.area) : ""));

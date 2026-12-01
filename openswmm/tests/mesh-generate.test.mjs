@@ -14,7 +14,7 @@ import J from "../vendor/jsts/jsts.mjs";
 import { ModelSession } from "../model.mjs";
 import { trimByStraightness, unfoldPolyline, resampleMinLength, greedyMinSeparation, snapAndDedupe, orientExact, joinConstraints, prepareDomains, prepareMeshRequest, conditionRegion, sizingError, polygonsOfRings } from "../mesh-prep.mjs";
 import { averagedDem, demSampler, nativeRaster, verticalQuantum, automaticTolerance } from "../mesh-terrain.mjs";
-import { floodRegions, reorderHilbert, vertexElevations, mapNodesToMesh, coupleNetwork, stampCells, meshSectionsText } from "../mesh-finish.mjs";
+import { floodRegions, reorderHilbert, vertexElevations, mapNodesToMesh, coupleNetwork, stampCells, meshSectionsText, meshOfCells, tagPatchQuads, cellCount } from "../mesh-finish.mjs";
 import { topologyReplacementError, stripSections, adoptedDeck, splitRings } from "../mesh-adopt.mjs";
 import { generateMesh, meshUnits } from "../mesh-generate.mjs";
 
@@ -226,16 +226,16 @@ function grid2() {
   const x = [],
     y = [];
   for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) x.push(i), y.push(j);
-  const tri = [];
+  const cells = [];
   for (let j = 0; j < 2; j++)
     for (let i = 0; i < 2; i++) {
       const a = j * 3 + i,
         b = a + 1,
         c = a + 4,
         d = a + 3;
-      tri.push(a, b, c, a, c, d);
+      cells.push([a, b, c], [a, c, d]);
     }
-  return { x: Float64Array.from(x), y: Float64Array.from(y), z: new Float64Array(9), marker: new Int32Array(9), vtag: new Array(9).fill(""), tri: Uint32Array.from(tri), tag: new Array(8).fill(""), vertexCoupling: new Map(), cellCoupling: [] };
+  return meshOfCells(x, y, cells);
 }
 
 test("region flood: across free edges only, first seed per component, outside seeds listed", () => {
@@ -249,11 +249,11 @@ test("region flood: across free edges only, first seed per component, outside se
 test("Hilbert renumbering permutes cells and vertices without moving the mesh", () => {
   const m = grid2();
   m.tag = m.tag.map((_, c) => "c" + c);
-  const shape = (m) => new Set([...Array(m.tri.length / 3).keys()].map((c) => m.tag[c] + ":" + [0, 1, 2].map((k) => m.x[m.tri[3 * c + k]] + "," + m.y[m.tri[3 * c + k]]).join(";")));
+  const shape = (m) => new Set([...Array(cellCount(m)).keys()].map((c) => m.tag[c] + ":" + [...m.cv.subarray(m.co[c], m.co[c + 1])].map((v) => m.x[v] + "," + m.y[v]).join(";")));
   const before = shape(m),
     vmap = reorderHilbert(m);
   assert.deepEqual(shape(m), before);
-  assert.deepEqual([...m.tri.slice(0, 3)], [0, 1, 2], "vertices numbered by first use");
+  assert.deepEqual([...m.cv.slice(0, 3)], [0, 1, 2], "vertices numbered by first use");
   assert.equal(new Set(vmap).size, 9);
 });
 
@@ -540,4 +540,102 @@ test("heights entered in feet are written in meters under the SI header; the rep
   assert.match(lines[0], /^Cells: \d+ triangles · vertices: \d+\.$/);
   assert.ok(lines.some((l) => /inline in the model: Undo puts the previous mesh back/.test(l)));
   assert.ok(lines.includes("Replaced: [2D_VERTICES] (3 rows)."));
+});
+
+// ---- M2c: quads ----
+test("quad inputs: regions from a layer's fields and named subcatchments, corridors swept or as a bank pair", () => {
+  const network = { nodes: [], links: [], subcatchments: [{ id: "A", rings: [square(0, 0, 10)] }, { id: "B", rings: [] }], extent: [0, 0, 10, 10], couplingLaw: "" };
+  const vectors = [
+    { id: "reg", features: [{ id: 4, properties: { quad_spacing: 3, cells: "required_quads", tag: "pond" }, parts: { polygons: [[square(1, 1, 5), square(2, 2, 1)]], lines: [], points: [] } }] },
+    { id: "cor", features: [{ id: 1, properties: { width: 6, tag: "street" }, parts: { polygons: [], lines: [[[0, 0, 9], [10, 0]]], points: [] } }, { id: 2, properties: {}, parts: { polygons: [], lines: [[[0, 5], [10, 5]]], points: [] } }] },
+  ];
+  assert.deepEqual(meshDefaults("SI").quads, { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [] });
+  const o = { ...meshDefaults("US"), quads: { mode: "corridors", requireMapped: true, regionLayer: "reg", regionSubcatchments: "A", corridors: [{ layer: "cor", features: "", kind: "swept", width: 10, across: 2, along: 5, tag: "road" }] } };
+  const a = assembleInputs(o, { network, unitSystem: "US", metersPerUnit: 1, vectors });
+  assert.ok(!a.error, a.error);
+  const q = a.inputs.quads;
+  assert.equal(q.mode, "corridors");
+  assert.equal(q.requireMapped, true);
+  assert.deepEqual(q.regions.map((r) => [r.tag, r.spacing, r.cells, r.holes.length]), [["pond", 3, "required_quads", 1], ["subcatch_A", 0, "", 0]]);
+  // Swept: one strip per feature; a feature's width (model units) and tag win; the row's values in feet otherwise.
+  assert.deepEqual(q.corridors.map((c) => [c.kind, c.width, c.tag, c.centreline[0]]), [["swept", 6, "street", [0, 0]], ["swept", 3.048, "road", [0, 5]]]);
+  assert.ok(Math.abs(q.corridors[0].along - 1.524) < 1e-12);
+  const pair = assembleInputs({ ...o, quads: { ...o.quads, corridors: [{ layer: "cor", features: "", kind: "bankPair", across: 3, tag: "ditch" }] } }, { network, unitSystem: "US", metersPerUnit: 1, vectors });
+  assert.deepEqual(pair.inputs.quads.corridors.map((c) => [c.kind, c.across, c.tag]), [["bankPair", 3, "ditch"]]);
+  const refuse = (quads) => assembleInputs({ ...o, quads: { ...o.quads, ...quads } }, { network, unitSystem: "US", metersPerUnit: 1, vectors }).error;
+  assert.match(refuse({ regionSubcatchments: "Z" }), /subcatchment 'Z' not found/);
+  assert.match(refuse({ regionSubcatchments: "B" }), /subcatchment 'B' has no polygon/);
+  assert.match(refuse({ corridors: [{ layer: "cor", features: "1", kind: "bankPair", across: 2 }] }), /bank pair needs exactly two lines; 1 are selected/);
+  assert.match(refuse({ corridors: [{ layer: "cor", features: "9", kind: "swept", width: 1, across: 2 }] }), /no feature 9/);
+  assert.match(refuse({ corridors: [{ layer: "cor", features: "", kind: "swept", width: 1, across: 0 }] }), /quads across/);
+  assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: undefined }, { network, unitSystem: "SI", metersPerUnit: 1, vectors }).inputs.quads.mode, "off");
+});
+
+test("quad request: the mode's cell plan, region ids named by labels, the desktop's refusals", () => {
+  const base = { boundary: { source: "polygons", polygons: [[square(0, 0, 100)]] }, network: {}, sizing: { minimum: 2, transition: 2 } };
+  const region = { ring: square(10, 10, 30), holes: [], spacing: 4, cells: "", tag: "pond" };
+  const blocks = prepareMeshRequest(J, { ...base, quads: { mode: "blocks", regions: [region, { ...region, ring: square(50, 50, 20), tag: "pond" }, { ...region, ring: square(50, 10, 20), tag: "" }] } });
+  assert.equal(blocks.request.options.cells, "automaticMixed");
+  assert.equal(blocks.request.options.automaticBlocks, true);
+  assert.deepEqual(blocks.request.quadRegions.map((r) => [r.attribute, r.tag, r.mode, r.spacing]), [[1, "pond", "auto", 4], [1, "pond", "auto", 4], [0, "", "auto", 4]]);
+  assert.deepEqual(blocks.request.labels, [{ id: 1, name: "pond" }]);
+  const off = prepareMeshRequest(J, { ...base, quads: { mode: "off", regions: [{ ...region, cells: "triangles" }] } });
+  assert.equal(off.request.options.cells, "triangles");
+  assert.equal(off.request.quadRegions[0].mode, "trianglesOnly");
+  assert.match(prepareMeshRequest(J, { ...base, quads: { mode: "off", regions: [{ ...region, cells: "required_quads" }] } }).error, /conflicts with quad region pond requiring mapped quads/);
+  assert.match(prepareMeshRequest(J, { ...base, quads: { mode: "off", patches: [{ xy: [], quads: [], boundary: [] }] } }).error, /corridors cannot be inserted/);
+  assert.match(prepareMeshRequest(J, { ...base, quads: { mode: "blocks", regions: [{ ...region, cells: "maybe" }] } }).error, /cells = maybe/);
+  assert.equal(prepareMeshRequest(J, { ...base, quads: { mode: "corridors", requireMapped: true, regions: [region] } }).request.quadRegions[0].requireMapped, true);
+});
+
+test("mixed cells: Hilbert keeps triangles first, the mapper and the coverage fill read quads, corridor quads tagged", () => {
+  // A unit-square quad beside two triangles: 0 1 4 3 is the quad.
+  const m = meshOfCells([0, 1, 2, 0, 1, 2], [0, 0, 0, 1, 1, 1], [[1, 2, 5], [1, 5, 4], [0, 1, 4, 3]]);
+  reorderHilbert(m);
+  assert.deepEqual([m.co[1] - m.co[0], m.co[2] - m.co[1], m.co[3] - m.co[2]], [3, 3, 4]);
+  const r = mapNodesToMesh(m, [{ id: "Q", x: 0.4, y: 0.6 }]);
+  assert.deepEqual(r.cellMatches.map((c) => c.cell), [2], "a node inside the quad couples to it");
+  const fill = meshOfCells([0, 1, 1, 0], [0, 0, 1, 1], [[0, 1, 2, 3]]);
+  assert.equal(vertexElevations(fill, { dem: { sample: (x) => (x < 0.5 ? 4 : NaN), zFactor: 1 } }).filled, 2);
+  assert.ok([...fill.z].every((z) => z === 4));
+  const tagged = meshOfCells([0, 1, 1, 0], [0, 0, 1, 1], [[0, 1, 2, 3]]);
+  assert.equal(tagPatchQuads(tagged, [{ xy: [1, 1, 0, 1, 0, 0, 1, 0], quads: [2, 3, 0, 1], tag: "street" }]), 1);
+  assert.equal(tagged.tag[0], "street");
+});
+
+test("generate with quads: a region's mapped quads and a corridor's strip, tagged, written after the triangles, adopted", async () => {
+  const s = await open(),
+    network = s.meshNetwork();
+  const vectors = [
+    { id: "bnd", features: [{ id: 1, properties: {}, parts: { polygons: [[square(0, 0, 200)]], lines: [], points: [] } }] },
+    { id: "reg", features: [{ id: 7, properties: { tag: "pond", h: 4 }, parts: { polygons: [[square(120, 120, 40)]], lines: [], points: [] } }] },
+    { id: "cor", features: [{ id: 3, properties: { tag: "street" }, parts: { polygons: [], lines: [[[30, 150], [100, 150]]], points: [] } }] },
+  ];
+  const o = { ...meshDefaults("SI"), boundary: "bnd", output: "inline", sizing: { ...meshDefaults("SI").sizing, minimum: 2, maximum: 8 }, quads: { mode: "corridors", requireMapped: false, regionLayer: "reg", regionSubcatchments: "", corridors: [{ layer: "cor", features: "", kind: "swept", width: 8, across: 2, along: 4, tag: "" }] } };
+  // A subcatchment whose seed (its box center, 140 140) lies in the pond: the pond's quads keep their region tag.
+  const withSub = { ...network, subcatchments: [{ id: "S", rings: [square(110, 110, 60)] }] };
+  const a = assembleInputs(o, { network: withSub, unitSystem: s.unitSystem, metersPerUnit: 1, crs: "local", vectors });
+  const out = generateMesh(await kit(), J, a.inputs);
+  assert.ok(!out.error, out.error);
+  const m = out.mesh,
+    quadTags = m.tag.slice(m.nt);
+  assert.ok(!m.tag.includes("subcatch_S"), "the subcatchment's flood met only the tagged pond");
+  assert.equal(out.report.quads, quadTags.length);
+  assert.equal(quadTags.filter((t) => t === "pond").length, 100, "the region's mapped patch");
+  assert.equal(quadTags.filter((t) => t === "street").length, 36, "the corridor's strip");
+  assert.equal(out.report.corridorQuads, 36);
+  assert.ok(!m.tag.slice(0, m.nt).includes("street"));
+  // [2D_QUADS] after [2D_TRIANGLES], the INIT_DEPTH column on both once a cell has a tag.
+  assert.ok(out.sections.indexOf("[2D_QUADS]") > out.sections.indexOf("[2D_TRIANGLES]"));
+  assert.match(out.sections, /\[2D_QUADS\]\n;; V1 {3}V2 {3}V3 {3}V4 {3}MANNINGS_N {3}INIT_DEPTH {3}TAG\n\d+ {2}\d+ {2}\d+ {2}\d+ {2}0.035000000000000003 {2}0 {2}(pond|street)\n/);
+  const lines = reportLines(out.report);
+  assert.match(lines[0], /^Cells: [\d,]+ triangles and 136 quads · vertices: [\d,]+\.$/);
+  assert.ok(lines.includes("Quad region pond: mapped quads (100 cells)."), lines.join("\n"));
+  assert.ok(lines.includes("Corridor quads tagged: 36."));
+  const adopted = s.adoptMesh(out.sections);
+  assert.equal(adopted.summary.cells, out.report.cells);
+  assert.equal(s.cells.verts.filter((v) => v.length === 4).length, 136);
+  assert.equal(s.cells.tag.filter((t) => t === "pond").length, 100);
+  s.restoreMesh(adopted.before);
+  assert.equal(s.cells.mannings.length, 8);
 });

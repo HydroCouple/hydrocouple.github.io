@@ -5,9 +5,9 @@
  * coupling, Manning's n and the initial condition, and the [2D_*] sections (mesh-finish.mjs). No DOM: the mesh
  * worker runs it, the session adopts the sections (model.mjs adoptMesh).
  */
-import { prepareMeshRequest, CELL_CAP } from "./mesh-prep.mjs";
+import { prepareMeshRequest, CELL_CAP, polygonsOfRings } from "./mesh-prep.mjs";
 import { averagedDem, demSampler, nativeRaster, automaticTolerance, demOf } from "./mesh-terrain.mjs";
-import { meshOfResult, floodRegions, reorderHilbert, vertexElevations, coupleNetwork, stampCells, meshSectionsText } from "./mesh-finish.mjs";
+import { meshOfResult, floodRegions, reorderHilbert, vertexElevations, coupleNetwork, stampCells, meshSectionsText, tagRegions, tagPatchQuads, regionSeeds as quadRegionSeeds, cellCount } from "./mesh-finish.mjs";
 
 /**
  * The units a generated mesh is written in, as the engine reads them back: a meter CRS writes `;; UNITS: SI (m)`
@@ -57,8 +57,17 @@ export function generateMesh(meshkit, J, inputs) {
         return { raster, sample, demAt: (x, y) => sample(x, y) * d.zFactor, tolerance };
       }
     : null;
+  // Corridors (M2c): the desktop's swept and bank-pair patches, built natively and inserted as given.
+  const patches = [];
+  for (const c of inputs.quads?.corridors || []) {
+    const spec = { across: c.across, along: c.along || 0, tag: c.tag || "" },
+      p = c.kind === "bankPair" ? meshkit.makeBankPairPatch({ ...spec, bankA: c.bankA.flat(), bankB: c.bankB.flat() }) : meshkit.makeSweptPatch({ ...spec, centreline: c.centreline.flat(), width: c.width });
+    if (!p.ok) return { error: "Corridor " + (c.label || c.tag || patches.length + 1) + ": " + p.message };
+    patches.push(p);
+  }
   const prep = prepareMeshRequest(J, {
     ...inputs,
+    quads: { ...inputs.quads, patches },
     network,
     points: (inputs.points || []).map(scaleZ),
     lines: (inputs.lines || []).map((l) => l.map(scaleZ)),
@@ -74,10 +83,16 @@ export function generateMesh(meshkit, J, inputs) {
   // Heights authored on source points (rims, feature Z), keyed by the delivered vertex.
   const authored = new Map();
   plan.sourceHeights.forEach((z, i) => Number.isFinite(z) && authored.set(result.sourceVertex[i], z));
-  if (plan.regionSeeds.length) {
-    const f = floodRegions(m, result.edgeVertices, plan.regionSeeds);
-    report.seedsOutside = f.outside;
-    report.seedsRepeated = f.repeated;
+  // Tags: quad regions' cells (their ids), corridor quads, then the floods: subcatchment seeds, then each tagged
+  // region's interior (the desktop's order; a tagged cell keeps its tag).
+  tagRegions(m, result.labels);
+  report.corridorQuads = tagPatchQuads(m, plan.patches);
+  const regionSeedList = quadRegionSeeds(plan.quadRegions).map((s) => ({ ...s, id: "region:" + s.tag }));
+  if (plan.regionSeeds.length || regionSeedList.length) {
+    const f = floodRegions(m, result.edgeVertices, [...plan.regionSeeds, ...regionSeedList]),
+      subcatchments = new Set(plan.regionSeeds.map((s) => s.id));
+    report.seedsOutside = f.outside.filter((id) => subcatchments.has(id));
+    report.seedsRepeated = f.repeated.filter((id) => subcatchments.has(id));
   }
   const vmap = reorderHilbert(m);
   const heights = vertexElevations(m, {
@@ -100,7 +115,9 @@ export function generateMesh(meshkit, J, inputs) {
   const sections = meshSectionsText(m, { header: { units: units.header, crs: inputs.crs }, infiltration: inputs.infiltration });
   Object.assign(report, {
     vertices: m.x.length,
-    cells: m.tri.length / 3,
+    cells: cellCount(m),
+    triangles: m.nt,
+    quads: cellCount(m) - m.nt,
     vertexCouplings: m.vertexCoupling.size,
     cellCouplings: m.cellCoupling.length,
     nodesOutsideMesh: mapped?.outside || [],
@@ -142,6 +159,8 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     mannings: 0.035,
     initial: { mode: "depth", value: 0 },
     regions: [], // [{tag, n, value, infiltration}]; "*" carries an infiltration row only
+    // M2c: the desktop's default quad mode (corridors, strips and open blocks), regions, corridors.
+    quads: { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [] },
     output: "file",
     meshFile: entry.replace(/^.*\//, "").replace(/\.[^.]*$/, "") + ".2dm",
   };
@@ -193,8 +212,58 @@ export function assembleInputs(o, ctx) {
   }
   const regions = (o.regions || []).filter((r) => r.tag && r.tag !== "*" && (finite(r.n) || finite(r.value))).map((r) => ({ tag: r.tag, n: finite(r.n) ? Number(r.n) : NaN, value: finite(r.value) ? Number(r.value) : NaN }));
   const defaults = (o.regions || []).filter((r) => r.tag && String(r.infiltration || "").trim()).map((r) => r.tag + " " + String(r.infiltration).trim().replace(/\s+/g, " "));
+  // Quads (M2c): quad regions from a polygon layer's features (fields h | quad_spacing, cells, tag; values in the model's
+  // units) and named subcatchments (subcatch_<ID>); corridors from line layers (centerlines swept to a width, or a
+  // bank pair); lengths entered in the project's unit.
+  const qo = o.quads || {},
+    quadRegions = [],
+    corridors = [];
+  if (qo.regionLayer) {
+    const v = layer(qo.regionLayer);
+    if (!v) return { error: "Choose the quad region layer." };
+    for (const f of v.features) {
+      const p = f.properties || {},
+        h = finite(p.h) ? Number(p.h) : finite(p.quad_spacing) ? Number(p.quad_spacing) : 0;
+      for (const [outer, ...holes] of f.parts.polygons) quadRegions.push({ ring: outer, holes, spacing: h > 0 ? h : 0, cells: p.cells ?? "", tag: p.tag === null || p.tag === undefined ? "" : String(p.tag), label: "feature " + f.id });
+    }
+  }
+  for (const raw of String(qo.regionSubcatchments || "").split(",")) {
+    const id = raw.trim();
+    if (!id) continue;
+    const sc = (network?.subcatchments || []).find((x) => x.id === id);
+    if (!sc) return { error: "Quad region: subcatchment '" + id + "' not found." };
+    const poly = polygonsOfRings(sc.rings || [])[0];
+    if (!poly) return { error: "Quad region: subcatchment '" + id + "' has no polygon." };
+    quadRegions.push({ ring: poly.outer, holes: poly.holes, spacing: 0, cells: "", tag: "subcatch_" + id, label: "subcatchment " + id });
+  }
+  for (const [i, c] of (qo.corridors || []).entries()) {
+    const v = layer(c.layer),
+      name = "row " + (i + 1);
+    if (!v) return { error: "Corridor " + name + ": choose its line layer." };
+    const wanted = String(c.features || "").split(",").map((x) => x.trim()).filter(Boolean),
+      features = v.features.filter((f) => !wanted.length || wanted.includes(String(f.id))),
+      missing = wanted.find((w) => !features.some((f) => String(f.id) === w));
+    if (missing) return { error: "Corridor " + name + ": the layer has no feature " + missing + "." };
+    const lines = features.flatMap((f) => f.parts.lines.map((l) => ({ line: l.map((q) => [q[0], q[1]]), f }))),
+      across = Number(c.across),
+      along = L(c.along);
+    if (!(Number.isInteger(across) && across >= 1)) return { error: "Corridor " + name + ": quads across must be a whole number of at least 1." };
+    if (c.kind === "bankPair") {
+      if (lines.length !== 2) return { error: "Corridor " + name + ": a bank pair needs exactly two lines; " + lines.length + " are selected." };
+      corridors.push({ kind: "bankPair", bankA: lines[0].line, bankB: lines[1].line, across, along, tag: String(c.tag || ""), label: name });
+      continue;
+    }
+    if (!lines.length) return { error: "Corridor " + name + ": the layer has no line features." };
+    for (const { line, f } of lines) {
+      const p = f.properties || {},
+        width = finite(p.width) && Number(p.width) > 0 ? Number(p.width) : L(c.width);
+      if (!(width > 0)) return { error: "Corridor " + name + ": the width must be positive." };
+      corridors.push({ kind: "swept", centreline: line, width, across, along, tag: p.tag === null || p.tag === undefined || p.tag === "" ? String(c.tag || "") : String(p.tag), label: name + " (feature " + f.id + ")" });
+    }
+  }
   return {
     inputs: {
+      quads: { mode: qo.mode || "off", requireMapped: !!qo.requireMapped, regions: quadRegions, corridors },
       unitSystem,
       crsMetersPerUnit: metersPerUnit,
       crs: crs || "",
@@ -257,7 +326,8 @@ const listed = (ids, max = 20) => ids.slice(0, max).join(", ") + (ids.length > m
  */
 export function reportLines(report = {}, { adopted = null, meshFile = null } = {}) {
   const lines = [];
-  if (Number.isFinite(report.cells)) lines.push("Cells: " + report.cells.toLocaleString("en-US") + " triangles · vertices: " + report.vertices.toLocaleString("en-US") + ".");
+  const n = (v) => v.toLocaleString("en-US");
+  if (Number.isFinite(report.cells)) lines.push("Cells: " + (report.quads ? n(report.triangles) + " triangles and " + n(report.quads) + " quads" : n(report.cells) + " triangles") + " · vertices: " + n(report.vertices) + ".");
   if (Number.isFinite(report.nodesPinned)) lines.push("Nodes pinned as vertices: " + report.nodesPinned + "; coupled at a vertex: " + (report.vertexCouplings ?? 0) + ", in a cell: " + (report.cellCouplings ?? 0) + (report.sharedCells ? " (" + report.sharedCells + " cells hold several nodes)" : "") + ".");
   for (const note of report.notes || []) lines.push(note);
   const lists = [
@@ -290,7 +360,23 @@ export function reportLines(report = {}, { adopted = null, meshFile = null } = {
     lines.push(issues.length ? "Exceptions: " + issues.map(([key, text]) => k[key] + " " + text).join(", ") + "." : "No size, transition, edge or terrain exceptions.");
     if (k.belowMinimum > 0) lines.push("Advisory: " + k.belowMinimum.toLocaleString("en-US") + " cells are smaller than the minimum target (required geometry and shape repair can make them so).");
     if (k.largestAdjacentRatio > 0) lines.push("Largest adjacent size ratio: " + +k.largestAdjacentRatio.toPrecision(4) + ".");
+    const outcome = {
+      accepted: (d) => "mapped quads (" + n(d.cells) + " cells)",
+      repaired: (d) => "mapped quads after repair (" + n(d.cells) + " cells)",
+      triangles: (d) => "left to triangles" + (d.reason ? ": " + d.reason.replace(/\.$/, "") : ""),
+      requiredFailure: (d) => "required mapped quads failed" + (d.reason ? ": " + d.reason.replace(/\.$/, "") : ""),
+    };
+    // The planner's untagged sources are "region:<index>": the request's quad regions, then its open blocks.
+    const own = report.quadRegions || 0,
+      named = (s) => {
+        const i = /^region:(\d+)$/.exec(s)?.[1];
+        return i === undefined ? "Quad region " + s : Number(i) < own ? "Quad region #" + (Number(i) + 1) : "Open block " + (Number(i) - own + 1);
+      };
+    const planning = k.planning || [];
+    for (const d of planning.slice(0, 20)) lines.push(named(d.source) + ": " + (outcome[d.disposition]?.(d) ?? d.disposition) + ".");
+    if (planning.length > 20) lines.push("… and " + (planning.length - 20) + " more planning decisions.");
   }
+  if (report.corridorQuads) lines.push("Corridor quads tagged: " + n(report.corridorQuads) + ".");
   if (adopted) {
     lines.push("Adopted as one edit" + (meshFile ? ", the mesh in " + meshFile : ", inline in the model") + ": Undo puts the previous mesh back; Apply to model writes it.");
     if (adopted.dropped?.length) lines.push("Replaced: " + adopted.dropped.map((d) => d.section + " (" + d.rows + " row" + (d.rows === 1 ? "" : "s") + ")").join(", ") + ".");
