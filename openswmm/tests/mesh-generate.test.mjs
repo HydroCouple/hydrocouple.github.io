@@ -593,7 +593,7 @@ test("quad inputs: regions from a layer's fields and named subcatchments, corrid
     { id: "reg", features: [{ id: 4, properties: { quad_spacing: 3, cells: "required_quads", tag: "pond" }, parts: { polygons: [[square(1, 1, 5), square(2, 2, 1)]], lines: [], points: [] } }] },
     { id: "cor", features: [{ id: 1, properties: { width: 6, tag: "street" }, parts: { polygons: [], lines: [[[0, 0, 9], [10, 0]]], points: [] } }, { id: 2, properties: {}, parts: { polygons: [], lines: [[[0, 5], [10, 5]]], points: [] } }] },
   ];
-  assert.deepEqual(meshDefaults("SI").quads, { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [], conduitStripWidth: 3.048, streetQuads: true });
+  assert.deepEqual(meshDefaults("SI").quads, { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [], conduitStripWidth: 3.048, streetQuads: true, planning: "legacy" });
   const o = { ...meshDefaults("US"), quads: { mode: "corridors", requireMapped: true, regionLayer: "reg", regionSubcatchments: "A", corridors: [{ layer: "cor", features: "", kind: "swept", width: 10, across: 2, along: 5, tag: "road" }] } };
   const a = assembleInputs(o, { network, unitSystem: "US", metersPerUnit: 1, vectors });
   assert.ok(!a.error, a.error);
@@ -963,4 +963,49 @@ test("bounded simplification: the desktop's third policy simplifies rings and li
   const ctx = { network: { nodes: [], links: [], subcatchments: [], extent: [0, 0, 10, 10] }, unitSystem: "SI", metersPerUnit: 1, crs: "local", vectors: [], entry: "m.inp" };
   const chosen = assembleInputs({ ...meshDefaults("SI"), policy: "bounded", geometryArea: 0.5, geometryZ: 0.2 }, ctx).inputs;
   assert.deepEqual([chosen.policy, chosen.bounded], ["bounded", { areaPercent: 0.5, zDeviation: 0.2 }]);
+});
+
+test("patch planning: the desktop's Legacy routing by default, Unified with Verified or Strict sizing; skewed regions mesh", async () => {
+  const network = { nodes: [{ id: "J1", type: "JUNCTION", x: 5, y: 5, rim: 100, coupleable: true }], links: [], subcatchments: [], extent: [0, 0, 100, 100], couplingLaw: "" };
+  const region = (ring, tag) => ({ ring, holes: [], spacing: 5, cells: "auto", tag });
+  const inputs = (planning, rules, regions, mode = "corridors") => ({
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network,
+    boundary: { source: "polygons", polygons: [[square(0, 0, 100)]] },
+    sizing: { rules, minimum: 2, maximum: 8, transition: 2 },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+    quads: { mode, planning, regions, conduitStripWidth: 0 },
+  });
+  const skew = [region([[20, 20], [60, 25], [65, 70], [15, 60]], "skew")],
+    leaning = [region([[20, 30], [60, 30], [80, 65], [40, 65]], "lean")];
+  // The request: Legacy unless Unified is chosen with Verified or Strict sizing; none with quads off.
+  assert.equal(prepareMeshRequest(J, inputs("unified", "legacy", skew)).request.options.patchRouting, "legacy");
+  assert.equal(prepareMeshRequest(J, inputs("unified", "verified", skew)).request.options.patchRouting, "unified");
+  assert.equal(prepareMeshRequest(J, inputs("legacy", "verified", skew)).request.options.patchRouting, "legacy");
+  assert.equal(prepareMeshRequest(J, inputs("unified", "verified", skew, "off")).request.options.patchRouting, undefined);
+  const ctx = { network: { nodes: [], links: [], subcatchments: [], extent: [0, 0, 10, 10] }, unitSystem: "SI", metersPerUnit: 1, crs: "local", vectors: [], entry: "m.inp" };
+  assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: { ...meshDefaults("SI").quads, planning: "unified" } }, ctx).inputs.quads.planning, "unified");
+  const { planning: _, ...older } = meshDefaults("SI").quads;
+  assert.equal(assembleInputs({ ...meshDefaults("SI"), quads: older }, ctx).inputs.quads.planning, "legacy", "settings saved before");
+  const quads = (o) => o.mesh.co.length - 1 - o.mesh.nt;
+  // A skewed four-sided region meshes with its quads under both routings (it failed the job under unified planning).
+  for (const [planning, rules] of [["legacy", "legacy"], ["unified", "verified"]]) {
+    const out = generateMesh(await kit(), J, inputs(planning, rules, skew));
+    assert.ok(!out.error, planning + ": " + out.error);
+    assert.ok(quads(out) > 0 && out.mesh.tag.slice(out.mesh.nt).every((t) => t === "skew"), planning);
+  }
+  // A parallelogram leaning 60°: the desktop's Legacy classifier finds no four corners (triangles, its reason); the
+  // unified planner maps it.
+  const legacy = generateMesh(await kit(), J, inputs("legacy", "legacy", leaning)),
+    unified = generateMesh(await kit(), J, inputs("unified", "verified", leaning));
+  assert.ok(!legacy.error && !unified.error, legacy.error || unified.error);
+  assert.equal(quads(legacy), 0);
+  assert.ok(reportLines(legacy.report).some((l) => /^Quad region lean: left to triangles: not four-sided/.test(l)), reportLines(legacy.report).join("\n"));
+  assert.ok(reportLines(unified.report).some((l) => /^Quad region lean: mapped quads \(\d+ cells\)\.$/.test(l)) && quads(unified) > 0, reportLines(unified.report).join("\n"));
+  // Open blocks under Legacy routing come from the desktop's pilot pass, and the report says so.
+  const blocks = generateMesh(await kit(), J, { ...inputs("legacy", "legacy", []), boundary: { source: "polygons", polygons: [[square(0, 0, 400)]] }, network: { ...network, extent: [0, 0, 400, 400] }, quads: { mode: "blocks", planning: "legacy", regions: [], conduitStripWidth: 0 } });
+  assert.ok(!blocks.error, blocks.error);
+  assert.ok(blocks.report.job.openBlocksPlaced > 0 && quads(blocks) > 0, reportLines(blocks.report).join("\n"));
+  assert.ok(reportLines(blocks.report).some((l) => /^Open blocks \(the desktop's pilot pass\): \d+ placed, \d+ embedded, [\d,]+ quads\.$/.test(l)), reportLines(blocks.report).join("\n"));
 });

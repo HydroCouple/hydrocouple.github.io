@@ -147,7 +147,8 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     regionLayer = select([["", "(none)"], ...polygonLayers.map((v) => [v.id, v.name])], qo.regionLayer || "", "Quad region layer"),
     regionSubcatchments = el("input", { type: "text", value: qo.regionSubcatchments || "", placeholder: "IDs, separated by commas", ariaLabel: "Subcatchment regions" }),
     stripWidth = num(qo.conduitStripWidth ?? (unit === "ft" ? 10 : 3.048), { min: "0", ariaLabel: "Conduit quad strip width", placeholder: "off" }),
-    streetQuads = check("Quads between facing break lines (streets, ditches)", qo.streetQuads !== false);
+    streetQuads = check("Quads between facing break lines (streets, ditches)", qo.streetQuads !== false),
+    planning = select([["legacy", "Legacy patch routing"], ["unified", "Unified patch planning"]], qo.planning || "legacy", "Patch planning");
   const corridorBody = el("tbody");
   const corridorRows = [];
   const addCorridor = (c = {}) => {
@@ -186,6 +187,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     group(
       "Quads and regions",
       row("Quads", quadMode),
+      row("Patch planning", planning),
       requireMapped.node,
       row("Quad region layer", regionLayer),
       row("Subcatchment regions", regionSubcatchments),
@@ -299,6 +301,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     requireMapped.box.disabled = quadMode.value === "off";
     stripWidth.disabled = quadMode.value === "off";
     streetQuads.box.disabled = quadMode.value === "off";
+    planning.disabled = quadMode.value === "off";
     autoFactor();
   };
   dtm.onchange = () => {
@@ -307,8 +310,10 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
   };
   adaptive.box.addEventListener("change", () => (terrainMethod.value = adaptive.box.checked ? "adaptive" : "off"));
   terrainMethod.addEventListener("change", () => (adaptive.box.checked = terrainMethod.value !== "off"));
-  // As the desktop: Legacy sizing takes the constant rule.
-  rules.addEventListener("change", () => rules.value === "legacy" && (rule.value = "constant"));
+  // As the desktop: Legacy sizing takes the constant rule and Legacy patch routing; Unified planning needs Verified or
+  // Strict sizing.
+  rules.addEventListener("change", () => rules.value === "legacy" && ((rule.value = "constant"), (planning.value = "legacy")));
+  planning.addEventListener("change", () => planning.value === "unified" && rules.value === "legacy" && ((rules.value = "verified"), rules.dispatchEvent(new Event("change"))));
   for (const c of [dtmUnit, adaptive.box, terrainMethod, rule, align.box, method, nodes.box, useRim.box, separationOn.box, rules, refineNear.box, coarsen.box, policy, toFile, inline, quadMode]) c.addEventListener("change", sync);
   subcatch.box.addEventListener("change", drawRegions);
   fillBands();
@@ -349,6 +354,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
       regionSubcatchments: regionSubcatchments.value,
       conduitStripWidth: value(stripWidth),
       streetQuads: streetQuads.box.checked,
+      planning: planning.value,
       corridors: corridorRows.map((r) => ({ layer: r.layer.value, features: r.features.value, kind: r.kind.value, width: value(r.width), across: value(r.across), along: value(r.along), tag: r.tag.value })),
     },
     output: toFile.checked ? "file" : "inline",

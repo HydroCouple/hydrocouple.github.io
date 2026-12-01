@@ -208,7 +208,7 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     initial: { mode: "depth", value: 0 },
     regions: [], // [{tag, n, value, infiltration}]; "*" carries an infiltration row only
     // M2c: the desktop's default quad mode (corridors, strips and open blocks), regions, corridors.
-    quads: { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [], conduitStripWidth: us ? 10 : 3.048, streetQuads: true },
+    quads: { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [], conduitStripWidth: us ? 10 : 3.048, streetQuads: true, planning: "legacy" },
     output: "file",
     meshFile: entry.replace(/^.*\//, "").replace(/\.[^.]*$/, "") + ".2dm",
   };
@@ -311,7 +311,7 @@ export function assembleInputs(o, ctx) {
   }
   return {
     inputs: {
-      quads: { mode: qo.mode || "off", requireMapped: !!qo.requireMapped, regions: quadRegions, corridors, conduitStripWidth: L(finite(qo.conduitStripWidth) ? Number(qo.conduitStripWidth) : unitSystem === "US" ? 10 : 3.048), streetQuads: qo.streetQuads !== false },
+      quads: { mode: qo.mode || "off", requireMapped: !!qo.requireMapped, regions: quadRegions, corridors, conduitStripWidth: L(finite(qo.conduitStripWidth) ? Number(qo.conduitStripWidth) : unitSystem === "US" ? 10 : 3.048), streetQuads: qo.streetQuads !== false, planning: qo.planning === "unified" ? "unified" : "legacy" },
       unitSystem,
       crsMetersPerUnit: metersPerUnit,
       crs: crs || "",
@@ -433,6 +433,7 @@ export function reportLines(report = {}, { adopted = null, meshFile = null } = {
     for (const d of planning.slice(0, 20)) lines.push(named(d.source) + ": " + (outcome[d.disposition]?.(d) ?? d.disposition) + ".");
     if (planning.length > 20) lines.push("… and " + (planning.length - 20) + " more planning decisions.");
     // Conduit strips (the desktop logs each one dropped): the counts, then the dropped ones the list kept.
+    if (k.openBlocksPlaced) lines.push("Open blocks (the desktop's pilot pass): " + n(k.openBlocksPlaced) + " placed, " + n(k.openBlocksEmbedded) + " embedded, " + n(k.openBlockQuads) + " quads.");
     if (k.breaklineStrips || k.breaklineStripsDropped) lines.push("Quads between facing break lines: " + n(k.breaklineStrips) + " strips placed, " + n(k.breaklineStripsDropped) + " dropped.");
     if (k.terrainLines) lines.push("Terrain break lines kept as mesh edges: " + n(k.terrainLinesKept) + " pieces of " + n(k.terrainLines) + " lines (" + n(k.terrainLinesDropped) + " dropped near features, patches or as too short).");
     if (k.stripsPlaced || k.stripsDropped) {

@@ -1086,6 +1086,9 @@ export function prepareMeshRequest(J, inputs) {
   if (quadMode !== "off") {
     options.cells = "automaticMixed";
     options.automaticBlocks = quadMode === "blocks";
+    // The desktop's patch planning: Legacy routing (its default, and the only one with Legacy sizing) maps each
+    // four-sided region alone and places open blocks by a pilot pass; Unified plans them jointly.
+    options.patchRouting = q.planning === "unified" && (s.rules || "legacy") !== "legacy" ? "unified" : "legacy";
   }
   if (report.conduitPaths) options.stripSizeScale = f;
   // The desktop's streets and ditches (on with quads by default): quads between facing terrain break lines.
