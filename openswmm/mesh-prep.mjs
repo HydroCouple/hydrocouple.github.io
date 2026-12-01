@@ -974,6 +974,8 @@ export function prepareMeshRequest(J, inputs) {
     minimumTarget: minimum,
     minimumAngleDegrees: s.minimumAngle ?? 33,
     smoothingPasses: s.smoothing ?? 4,
+    // The desktop's lattice seeding: hexagonal lattices from the minimum target (times 1.22 under Legacy sizing).
+    latticeSpacing: s.latticeSeeding ? f * minimum : 0,
     strictSizing: s.rules === "strict",
     adjacentRatio: legacySizing ? 0 : s.transition,
     minimumEdge: !legacySizing && s.minimumEdge > 0 ? s.minimumEdge : 0,

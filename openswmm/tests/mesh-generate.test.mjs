@@ -138,6 +138,44 @@ test("sizing: the desktop's validation; Legacy scales targets by 1.22 and never 
   assert.equal(strict.options.adjacentRatio, 1.5);
   assert.equal(strict.options.minimumEdge, 0.5);
   assert.equal(strict.sizeField, undefined);
+  // Lattice seeding (M2d): from the minimum target, times 1.22 under Legacy sizing; off unless asked.
+  assert.equal(legacy.options.latticeSpacing, 0);
+  assert.equal(prepareMeshRequest(J, { ...base, sizing: { minimum: 2, maximum: 4, transition: 2, latticeSeeding: true } }).request.options.latticeSpacing, 2.44);
+  assert.equal(prepareMeshRequest(J, { ...base, sizing: { rules: "strict", minimum: 2, maximum: 4, transition: 1.5, latticeSeeding: true } }).request.options.latticeSpacing, 2);
+});
+
+test("lattice seeding: on by default as the desktop, seeds open ground, reported; off seeds nothing", async () => {
+  assert.equal(meshDefaults("SI").sizing.latticeSeeding, true);
+  const inputs = (latticeSeeding) => ({
+    unitSystem: "SI",
+    crsMetersPerUnit: 1,
+    network: { nodes: [{ id: "J1", type: "JUNCTION", x: 100, y: 100, rim: 100, coupleable: true }], links: [], subcatchments: [], extent: [0, 0, 200, 200], couplingLaw: "" },
+    boundary: { source: "polygons", polygons: [[square(0, 0, 200)]] },
+    sizing: { minimum: 2, maximum: 10, transition: 2, latticeSeeding },
+    nodes: { enabled: true, useRim: true, separation: 2 },
+  });
+  const on = generateMesh(await kit(), J, inputs(true)),
+    off = generateMesh(await kit(), J, inputs(false));
+  assert.ok(!on.error && !off.error, on.error || off.error);
+  assert.ok(on.report.job.latticeSeeds > 0);
+  assert.equal(off.report.job.latticeSeeds, 0);
+  assert.ok(reportLines(on.report).some((l) => /^MeshKit .*: \d+ lattice points seeded, \d+ vertices inserted; constraint audit passed\.$/.test(l)), reportLines(on.report).join("\n"));
+  assert.ok(!reportLines(off.report).some((l) => /lattice/.test(l)));
+  // Near-equilateral cells (every angle 45 to 75 degrees): more with the lattice, as the desktop's test.
+  const share = (m) => {
+    let good = 0;
+    for (let c = 0; c < m.nt; c++) {
+      const v = [0, 1, 2].map((k) => m.cv[m.co[c] + k]);
+      const angles = [0, 1, 2].map((k) => {
+        const p = v[k], a = v[(k + 1) % 3], b = v[(k + 2) % 3],
+          ux = m.x[a] - m.x[p], uy = m.y[a] - m.y[p], wx = m.x[b] - m.x[p], wy = m.y[b] - m.y[p];
+        return (Math.acos(Math.max(-1, Math.min(1, (ux * wx + uy * wy) / Math.hypot(ux, uy) / Math.hypot(wx, wy)))) * 180) / Math.PI;
+      });
+      if (Math.min(...angles) >= 45 && Math.max(...angles) <= 75) good++;
+    }
+    return good / m.nt;
+  };
+  assert.ok(share(on.mesh) > share(off.mesh) + 0.1, share(on.mesh) + " vs " + share(off.mesh));
 });
 
 test("request: node order and markers, separation, outside and hole nodes, the rim rule, links, aux points", () => {

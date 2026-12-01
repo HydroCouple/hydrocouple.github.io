@@ -118,7 +118,8 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     passes = num(s.coarsening.passes, { min: "1", max: "10", ariaLabel: "Coarsening passes" }),
     order = select([["legacyFlatness", "Legacy flatness"], ["resolutionAware", "Resolution-aware"]], s.coarsening.order, "Coarsening order");
   const angle = num(s.minimumAngle, { min: "0", max: "34", ariaLabel: "Minimum angle" }),
-    smoothing = num(s.smoothing, { min: "0", max: "10", ariaLabel: "Smoothing passes" });
+    smoothing = num(s.smoothing, { min: "0", max: "10", ariaLabel: "Smoothing passes" }),
+    lattice = check("Seed near-equilateral points before refinement", s.latticeSeeding !== false);
   const policy = select([["legacy", "Use existing trimming settings (legacy)"], ["preserve", "Preserve authored geometry"]], o.policy, "Default geometry policy"),
     simplify = check("Simplify footprints to the minimum cell size", o.simplify),
     trimTurn = num(o.trimTurn, { min: "0", max: "45", ariaLabel: "Trim turn" }),
@@ -162,7 +163,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     group("Cell size", row("Sizing rules", rules), row("Minimum target cell size", minimum, unit), row("Maximum target cell size", maximum, unit), row("Minimum delivered edge", minimumEdge, unit), row("Size transition rate", transition), refineNear.node, row("Size near features", featureSize, unit)),
     group("Terrain accuracy", adaptive.node, row("Elevation tolerance", tolerance, unit), row("Terrain reference", reference), row("Averaging size", averaging, unit)),
     group("Coarsening", coarsen.node, row("Passes", passes), row("Order", order)),
-    group("Cell shape", row("Minimum angle", angle, "°"), row("Smoothing passes", smoothing)),
+    group("Cell shape", row("Minimum angle", angle, "°"), lattice.node, row("Smoothing passes", smoothing)),
     group("Boundaries", row("Default geometry policy", policy), simplify.node, row("Trim turn", trimTurn, "°"), row("Trim deviation", trimDeviation, unit)),
     group("Limits", row("Cell budget (at most 4,000,000)", budget)),
     group(
@@ -298,7 +299,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     interpolation: { method: method.value, power: value(power) || 2, laplace: variant.value === "laplace" },
     meshUnit: meshUnit.value,
     dtm: dtm.value ? { id: dtm.value, band: Number(band.value) || 1, dtmUnit: dtmUnit.value, zFactor: value(zFactor) } : null,
-    sizing: { rules: rules.value, minimum: value(minimum), maximum: value(maximum), minimumEdge: value(minimumEdge), transition: value(transition), refineNear: refineNear.box.checked, featureSize: value(featureSize), minimumAngle: value(angle), smoothing: value(smoothing), coarsening: { enabled: coarsen.box.checked, passes: value(passes) || 3, order: order.value }, cellBudget: value(budget) },
+    sizing: { rules: rules.value, minimum: value(minimum), maximum: value(maximum), minimumEdge: value(minimumEdge), transition: value(transition), refineNear: refineNear.box.checked, featureSize: value(featureSize), minimumAngle: value(angle), smoothing: value(smoothing), latticeSeeding: lattice.box.checked, coarsening: { enabled: coarsen.box.checked, passes: value(passes) || 3, order: order.value }, cellBudget: value(budget) },
     terrain: { adaptive: adaptive.box.checked, tolerance: tolerance.value.trim() === "" ? null : Number(tolerance.value), reference: reference.value, averagingSize: value(averaging) },
     policy: policy.value,
     simplify: simplify.box.checked,

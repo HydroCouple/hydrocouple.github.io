@@ -150,7 +150,7 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     interpolation: { method: "idw", power: 2, laplace: false },
     meshUnit: "auto",
     dtm: null, // {id, band, dtmUnit: "m" | "ft", zFactor (0: automatic)}
-    sizing: { rules: "legacy", minimum: us ? 20 : 6.096, maximum: 0, minimumEdge: 0, transition: 2, refineNear: false, featureSize: us ? 20 : 6.096, minimumAngle: 33, smoothing: 4, coarsening: { enabled: false, passes: 3, order: "legacyFlatness" }, cellBudget: CELL_CAP },
+    sizing: { rules: "legacy", minimum: us ? 20 : 6.096, maximum: 0, minimumEdge: 0, transition: 2, refineNear: false, featureSize: us ? 20 : 6.096, minimumAngle: 33, smoothing: 4, latticeSeeding: true, coarsening: { enabled: false, passes: 3, order: "legacyFlatness" }, cellBudget: CELL_CAP },
     terrain: { adaptive: true, tolerance: null, reference: "averaged", averagingSize: 0 },
     policy: "legacy",
     simplify: true,
@@ -293,6 +293,7 @@ export function assembleInputs(o, ctx) {
         featureSize: L(s.featureSize),
         minimumAngle: Number(s.minimumAngle ?? 33),
         smoothing: Number(s.smoothing ?? 4),
+        latticeSeeding: s.latticeSeeding !== false,
         coarsening: s.coarsening,
         cellBudget: Number(s.cellBudget) || CELL_CAP,
       },
@@ -349,7 +350,7 @@ export function reportLines(report = {}, { adopted = null, meshFile = null } = {
   if (j && j.merged + j.snapped + j.crossings) lines.push("Constraint lines joined: " + j.merged + " vertices merged, " + j.snapped + " put on a line beside them, " + j.crossings + " crossings split.");
   const k = report.job;
   if (k) {
-    lines.push("MeshKit " + k.algorithmVersion + ": " + k.inserted + " vertices inserted; constraint audit " + (k.constraintAuditPassed ? "passed" : "FAILED") + ".");
+    lines.push("MeshKit " + k.algorithmVersion + ": " + (k.latticeSeeds ? k.latticeSeeds + " lattice points seeded, " : "") + k.inserted + " vertices inserted; constraint audit " + (k.constraintAuditPassed ? "passed" : "FAILED") + ".");
     const issues = [
       ["sizeConflicts", "size"],
       ["transitionConflicts", "transition"],
