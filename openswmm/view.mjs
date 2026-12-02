@@ -580,7 +580,12 @@ export class ModelView {
   projectVertices() {
     const g = this.geo,
       n = g.x.length,
-      V = new Float64Array(2 * n);
+      key = this.viewKey(),
+      kept = this.projected;
+    // Kept while the view, the canvas and the geometry stay: a new frame draws over the same vertices.
+    if (kept?.geo === g && kept.placement === this.placement && kept.key === key) return kept.V;
+    const V = new Float64Array(2 * n);
+    this.projected = { geo: g, placement: this.placement, key, V };
     if (this.map && this.placement) {
       const ll = this.vertexLonLat();
       for (let k = 0; k < n; k++) {
@@ -590,6 +595,16 @@ export class ModelView {
       }
     } else for (let k = 0; k < n; k++) [V[2 * k], V[2 * k + 1]] = this.project(g.x[k], g.y[k]);
     return V;
+  }
+  /** What screen positions depend on: the canvas size and the view (the basemap's camera, or zoom and pan). */
+  viewKey() {
+    const w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight;
+    if (this.map && this.placement) {
+      const c = this.map.getCenter();
+      return [w, h, c.lng, c.lat, this.map.getZoom(), this.map.getBearing(), this.map.getPitch()].join();
+    }
+    return [w, h, this.zoom, this.pan[0], this.pan[1], ...(this.bounds || [])].join();
   }
   /**
    * The flow streaks as teardrops: per particle one outline (tail to head, its width from STREAK,
@@ -1841,20 +1856,32 @@ export class ModelView {
         c.strokeStyle = E.color;
         c.lineWidth = E.width;
         const V = vertices();
+        // One path per fill color and one for the edges (a fill and a stroke per cell made most of a drawing at
+        // Bellinge's 27,628 cells); the edges go over every fill.
+        const fills = new Map(),
+          outline = edges ? new Path2D() : null;
+        // No closePath: on a path of many thousand polygons it takes seconds in Chrome. A fill closes each one
+        // itself; an outline ends with a line back to its first corner.
+        const trace = (path, cell, close) => {
+          cell.forEach((v, j) => (j ? path.lineTo(V[2 * v], V[2 * v + 1]) : path.moveTo(V[2 * v], V[2 * v + 1])));
+          if (close) path.lineTo(V[2 * cell[0]], V[2 * cell[0] + 1]);
+        };
         this.geo.cells.forEach((cell, i) => {
-          c.beginPath();
-          cell.forEach((v, j) => (j ? c.lineTo(V[2 * v], V[2 * v + 1]) : c.moveTo(V[2 * v], V[2 * v + 1])));
-          c.closePath();
           if (fill && (!shades || shades.cell[i] >= 0)) {
-            if (shades) c.fillStyle = shades.palette[shades.cell[i]];
-            c.globalAlpha = fillAlpha;
-            c.fill();
+            const color = shades ? shades.palette[shades.cell[i]] : F.color;
+            trace(fills.get(color) || fills.set(color, new Path2D()).get(color), cell, false);
           }
-          if (edges) {
-            c.globalAlpha = edgeAlpha;
-            c.stroke();
-          }
+          if (outline) trace(outline, cell, true);
         });
+        c.globalAlpha = fillAlpha;
+        for (const [color, path] of fills) {
+          c.fillStyle = color;
+          c.fill(path);
+        }
+        if (outline) {
+          c.globalAlpha = edgeAlpha;
+          c.stroke(outline);
+        }
         c.globalAlpha = base;
       },
       swmm: () => {
@@ -2039,16 +2066,23 @@ export class ModelView {
               c.lineWidth = 0.6;
               c.stroke();
             });
-          else
+          else {
+            // One path per color (a fill per wet cell took ~70 ms a frame at Bellinge; a ramp has at most
+            // ~1,400 distinct colors). No closePath (seconds on a path of many thousand polygons): a fill closes
+            // each one itself.
+            const byColor = new Map();
             this.geo.cells.forEach((cell, i) => {
               const d = f.depth[i];
               if (!(d > dry)) return;
-              c.beginPath();
-              cell.forEach((v, j) => (j ? c.lineTo(V[2 * v], V[2 * v + 1]) : c.moveTo(V[2 * v], V[2 * v + 1])));
-              c.closePath();
-              c.fillStyle = scheme.colorOf(d);
-              c.fill();
+              const color = scheme.colorOf(d),
+                path = byColor.get(color) || byColor.set(color, new Path2D()).get(color);
+              cell.forEach((v, j) => (j ? path.lineTo(V[2 * v], V[2 * v + 1]) : path.moveTo(V[2 * v], V[2 * v + 1])));
             });
+            for (const [color, path] of byColor) {
+              c.fillStyle = color;
+              c.fill(path);
+            }
+          }
           c.globalAlpha /= 0.9;
           if (geom?.lines.length) {
             const ink = getComputedStyle(this.canvas).getPropertyValue("--ink").trim() || "#0a1c2e";
