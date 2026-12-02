@@ -278,7 +278,7 @@ export class ModelView {
           this.drag[2] + e.clientX - this.drag[0],
           this.drag[3] + e.clientY - this.drag[1],
         ];
-        this.draw();
+        this.moving();
       } else this.probeRasters(e.offsetX, e.offsetY);
     };
     this.canvas.onpointerup = (e) => {
@@ -293,6 +293,7 @@ export class ModelView {
         else this.click(e.offsetX, e.offsetY, e);
       }
       this.drag = null;
+      this.settle();
     };
     this.canvas.onpointercancel = () => {
       this.drag = this.band = this.editing = null;
@@ -348,7 +349,7 @@ export class ModelView {
     });
     this.canvas.onwheel = (e) => {
       e.preventDefault();
-      this.scale(e.deltaY < 0 ? 1.18 : 1 / 1.18);
+      this.scale(e.deltaY < 0 ? 1.18 : 1 / 1.18, true);
     };
     el("fit").onclick = () => this.fit();
     el("zoomin").onclick = () => this.scale(1.4);
@@ -379,6 +380,7 @@ export class ModelView {
         !this.still &&
         this.layers.visible("streaks") &&
         !document.hidden &&
+        !this.settleTimer &&
         t - last > 40
       ) {
         this.advance(Math.min((t - last) / 1000, 0.15));
@@ -957,10 +959,60 @@ export class ModelView {
     const leaf = { node: nodeKinds, link: linkKinds, subcatchment: ["subcatchments"] }[kind]?.find((k) => ids[k]?.includes(id));
     return { kind, id, type: leaf ? typeNames[leaf] || (kind === "subcatchment" ? "subcatchment" : kind) : kind };
   }
-  scale(f) {
-    if (this.map) this.map.zoomTo(this.map.getZoom() + Math.log2(f));
-    else this.zoom = Math.min(100, Math.max(0.1, this.zoom * f));
+  scale(f, wheel = false) {
+    if (this.map) return this.map.zoomTo(this.map.getZoom() + Math.log2(f)); // its move events draw
+    this.zoom = Math.min(100, Math.max(0.1, this.zoom * f));
+    if (wheel) this.moving();
+    else this.draw();
+  }
+  /**
+   * The view moves (a pan or zoom: the local view's drag and wheel, the basemap's moves): the last full drawing
+   * is moved and scaled with it instead of drawing every object again (Bellinge: ~160 ms a drawing, so a pan ran
+   * at ~6 frames a second). The map is drawn in full when the move ends (pointer up, the basemap's moveend) or
+   * pauses for 150 ms. A turn or tilt of the basemap, the 3D view, a resized canvas or no drawing yet: the full
+   * drawing, at most once a frame.
+   */
+  moving() {
+    const s = this.shot,
+      w = this.canvas.clientWidth,
+      h = this.canvas.clientHeight;
+    const turned = this.map && s && (this.map.getBearing() !== s.bearing || this.map.getPitch() !== s.pitch);
+    if (!s || this.mode3d || turned || s.w !== w || s.h !== h) {
+      this.frameRequest ||= requestAnimationFrame(() => {
+        this.frameRequest = 0;
+        this.draw();
+      });
+      return;
+    }
+    const [x0, y0] = this.project(...s.a),
+      [x1, y1] = this.project(...s.b),
+      dpr = Math.min(devicePixelRatio, 2);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.ctx.globalAlpha = 1;
+    this.ctx.clearRect(0, 0, w, h);
+    this.ctx.drawImage(s.canvas, x0, y0, x1 - x0, y1 - y0);
+    clearTimeout(this.settleTimer);
+    this.settleTimer = setTimeout(() => this.settle(), 150);
+  }
+  /** The move ended: the map drawn in full once. */
+  settle() {
+    if (!this.settleTimer) return;
+    clearTimeout(this.settleTimer);
+    this.settleTimer = 0;
     this.draw();
+  }
+  /** A copy of the full drawing just made, with the model points at its corners (for moving). */
+  keepShot(w, h) {
+    const shot = (this.shotCanvas ||= document.createElement("canvas"));
+    if (shot.width !== this.canvas.width || shot.height !== this.canvas.height) {
+      shot.width = this.canvas.width;
+      shot.height = this.canvas.height;
+    }
+    const c = shot.getContext("2d");
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, shot.width, shot.height);
+    c.drawImage(this.canvas, 0, 0);
+    this.shot = { canvas: shot, w, h, a: this.unproject(0, 0), b: this.unproject(w, h), bearing: this.map?.getBearing(), pitch: this.map?.getPitch() };
   }
   /** Observe the water depth style (depth-style.mjs): classes, colors, range, contours. */
   useDepthStyle(style) {
@@ -2391,6 +2443,8 @@ export class ModelView {
           : " · run the model for depth and speed");
     }
     if (el("probe").textContent !== probe) el("probe").textContent = probe;
+    if (!streaksOnly && !this.mode3d) this.keepShot(w, h);
+    else if (this.mode3d) this.shot = null;
   }
   /**
    * The 3D view (basemap only): rotate and tilt gestures, the map tilted, the buildings raised. Off:
@@ -2581,8 +2635,9 @@ export class ModelView {
     this.map.on("move", () => {
       // The compass points north as the map turns.
       el("view-north").firstElementChild.style.transform = "rotate(" + -this.map.getBearing() + "deg)";
-      this.draw();
+      this.moving();
     });
+    this.map.on("moveend", () => this.settle());
     this.map.on("click", (e) =>
       this.onPick
         ? this.onPick(e.lngLat)
