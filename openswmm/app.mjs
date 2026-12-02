@@ -42,6 +42,7 @@ import { openRaster, defaultStyle, modelToRaster } from "./rasters.mjs";
 import { rasterStyleView } from "./raster-style-view.mjs";
 import { parseGeoJson, placeLayer } from "./features.mjs";
 import { readGeoPackage } from "./geopackage.mjs";
+import { blankProject } from "./blank.mjs";
 const $ = (id) => document.getElementById(id),
   decoder = new TextDecoder(),
   encoder = new TextEncoder();
@@ -1096,6 +1097,9 @@ async function start(resume) {
     const applied = await editor.apply().finally(() => (starting = false));
     if (!applied) return status("The model edits were not applied, so the run did not start: " + $("editnote").textContent);
   }
+  // Nothing to run (a new project before its first objects): say so instead of the engine's "no outlet" error.
+  if (!preview.nodes.length && !preview.network.subcatchments?.length && !preview.cells.length)
+    return status("Nothing to run yet: add a drainage network (with an outfall) or generate a 2D mesh.");
   const settings = runSettings();
   if (!settings) return;
   const until = settings.until;
@@ -1322,6 +1326,23 @@ async function example(key) {
 $("example").onchange = () =>
   example($("example").value).then(persist).catch(feedback);
 $("open").onclick = () => $("input").click();
+/**
+ * File → New project (Plan B1, as the desktop's File → New): a blank untitled model in WGS 84 / UTM zone 16N with SI
+ * units, the map on Cincinnati (blank.mjs). Layers, drawn or generated meshes and network objects go into it; it is
+ * kept in this browser once it has content (opening it saves nothing).
+ */
+async function newProject() {
+  if (job) return status("Stop the run first: it holds the model.");
+  ++loadId; // an example or files still loading are dropped
+  const p = blankProject();
+  install(p);
+  status("New project · WGS 84 / UTM zone 16N, SI units. Add layers, place network objects or generate a 2D mesh.");
+  // The basemap draws on the model's place: on once the CRS has placed it, if this project is still open.
+  if (!config.mapboxPublicToken) return;
+  await placeModel(preview.crs);
+  if (project === p && placed) layers.setVisible("basemap", true);
+}
+$("newproject").onclick = () => newProject().catch(feedback);
 $("input").onchange = async () => {
   try {
     const files = Array.from($("input").files);
@@ -1984,6 +2005,7 @@ const closeMenus = () => {
   for (const id of ["filepop", "settingspop"]) $(id).hidePopover?.();
 };
 $("open").addEventListener("click", closeMenus);
+$("newproject").addEventListener("click", closeMenus);
 
 // Welcome: first visit, or whenever asked for.
 const welcomeKey = "openswmm.welcome";

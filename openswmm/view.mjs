@@ -128,7 +128,11 @@ function networkOf(s) {
   const links = ["conduits", "pumps", "weirs", "orifices", "outlets"].flatMap((k) => network[k]);
   // [MAP] UNITS: what a coordinate unit is (FEET, METERS, DEGREES or NONE), for traced lengths.
   const mapUnits = ((s["[MAP]"] || []).find((row) => /^UNITS$/i.test(row[0]))?.[1] || "NONE").toUpperCase();
-  return { network, links, mapUnits };
+  // [MAP] DIMENSIONS x1 y1 x2 y2: the map's extent, which the view fits while the model has no objects (a new
+  // project opens on its area); null when absent or degenerate.
+  const d = ((s["[MAP]"] || []).find((row) => /^DIMENSIONS$/i.test(row[0])) || []).slice(1, 5).map(Number);
+  const dimensions = d.length === 4 && d.every(Number.isFinite) && d[2] > d[0] && d[3] > d[1] ? d : null;
+  return { network, links, mapUnits, dimensions };
 }
 /**
  * A deck's [GW_SOURCES] rows as map markers (E3d-8, as the desktop's): a point source at its x, y; a cell
@@ -159,7 +163,7 @@ export function sketch(text, inputs = {}, dir = "") {
   const meshText = bytes ? new TextDecoder().decode(bytes) : text;
   const mesh = bytes ? sections(meshText) : s;
   const vertices = mesh["[2D_VERTICES]"] || [];
-  const { network, links, mapUnits } = networkOf(s);
+  const { network, links, mapUnits, dimensions } = networkOf(s);
   network.labels = deckLabels(text);
   return {
     x: vertices.map((v) => +v[0]),
@@ -174,6 +178,7 @@ export function sketch(text, inputs = {}, dir = "") {
     links, // every link as a polyline (saved with a run's geometry)
     network, // per kind, as the layer tree (layers.mjs) lists them
     mapUnits,
+    dimensions, // [MAP] DIMENSIONS, or null
     meshSI: /^\s*;;\s*UNITS\s*:\s*SI\b/im.test(meshText), // a mesh that declares itself metric
     // What the live forcings can address, and the units their values are in.
     gages: (s["[RAINGAGES]"] || []).map((row) => row[0]),
@@ -418,7 +423,7 @@ export class ModelView {
       ],
       [Infinity, Infinity, -Infinity, -Infinity],
     );
-    if (!points.length) this.bounds = [0, 0, 100, 100];
+    if (!points.length) this.bounds = geo.dimensions || [0, 0, 100, 100]; // a new project: its [MAP] extent
     this.polys = geo.cells.map((cell) => cell.map((v) => [geo.x[v], geo.y[v]]));
     this.centroids = this.polys.map((poly) => [poly.reduce((a, p) => a + p[0], 0) / poly.length, poly.reduce((a, p) => a + p[1], 0) / poly.length]);
     // Edges (E3d-6): every cell's local edges; a run's geometry carries no boundary rows, so the deck's stay.
