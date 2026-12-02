@@ -1,5 +1,5 @@
 import { readHydrograph, readSeries, readSlices, readSurface } from "./series.mjs";
-import { simulate, runScenarios } from "./simulation.mjs";
+import { simulate, runScenarios, ownBuffers } from "./simulation.mjs";
 import { buildSurface } from "./surface.mjs";
 import { getTerrain } from "./terrain.mjs";
 // Run control: the stepping loop yields at every preview sample so these messages get through.
@@ -194,8 +194,10 @@ self.onmessage = async ({ data }) => {
       });
       return;
     }
-    const result = await simulate(engine, data.project, (message) => postMessage(message), control, team, gpu);
-    postMessage({ type: "done", result, backend });
+    // A preview frame's arrays and the finished run's files and frames are handed to the page, not copied (the
+    // run keeps none of them; a 2D run's results file and frames are tens of MB).
+    const result = await simulate(engine, data.project, (message) => postMessage(message, message.type === "frame" ? ownBuffers([message.depth, message.u, message.v]) : []), control, team, gpu);
+    postMessage({ type: "done", result, backend }, ownBuffers([result.files, result.frames]));
   } catch (error) {
     postMessage({ type: "error", message: error.message || String(error) });
   }

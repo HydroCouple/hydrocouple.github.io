@@ -521,7 +521,9 @@ function install(p, r = null) {
   renderForcing();
   finishUI();
   status(r ? "Reopened local results." : "Ready to run.");
-  editor.load(p);
+  // Another model's editing engine goes; this one's opens now, or once the readers finishUI started are done.
+  if (engineBusy()) editor.suspend("Editing resumes when the results have been read.");
+  else editor.load(p);
   showStations();
   loadRasters();
   loadFeatures();
@@ -854,6 +856,16 @@ function setPaused(on) {
   icon.append(use);
   $("pause").append(icon, on ? "Resume" : "Pause");
 }
+// One engine instance at a time (README): a run or build (`job`) or a results reader (plots, map styling, profiles,
+// the Results dialog, the scenario comparison) holds the engine; the editing engine comes back only when none does.
+let resultsRead = null; // the Results dialog's or the scenario comparison's reader ("queued" while it waits its turn)
+function engineBusy() {
+  return !!(job || plotRead || profileRead || themeRead || resultsRead);
+}
+/** The editing engine comes back when nothing holds the engine (an open one is left as it is, with its edits). */
+function resumeEditing() {
+  if (!engineBusy() && !editor.worker) editor.load(project);
+}
 function launch(data) {
   if (job) return;
   timeline.pause();
@@ -955,7 +967,7 @@ function launch(data) {
             data.scenarios.length +
             (m.results.some((r) => r.stopped) ? " · stopped early" : ""),
         );
-        editor.load(project);
+        resumeEditing();
         openScenarios();
         break;
       case "progress":
@@ -1031,7 +1043,7 @@ function launch(data) {
             // A model without a 2D surface has no frames, so no time bar: say where its results are.
             (geometry?.cells?.length ? "" : " · network results in Plot and View report"),
         );
-        editor.load(project); // the run worker is gone; the editing engine may come back
+        resumeEditing(); // the run worker is gone; the editing engine comes back once the readers are done
         break;
     }
   };
@@ -1195,18 +1207,13 @@ function openScenarios() {
         });
       },
       onSeries(selection) {
-        return new Promise((resolve, reject) => {
-          const reader = new Worker("./worker.mjs", { type: "module" });
-          reader.onerror = (e) => {
-            reader.terminate();
-            reject(new Error(e.message || "The output reader failed to start."));
-          };
-          reader.onmessage = ({ data }) => {
-            reader.terminate();
-            if (data.type === "error") reject(new Error(data.message));
-            else resolve(data.results);
-          };
-          reader.postMessage({ type: "series-many", list: sweep.results.map((r) => r.out), selection });
+        return dialogRead("Editing resumes when the scenarios' series have been read.", (reader) => {
+          const list = sweep.results.map((r) => r.out);
+          return new Promise((resolve, reject) => {
+            reader.onerror = (e) => reject(new Error(e.message || "The output reader failed to start."));
+            reader.onmessage = ({ data }) => (data.type === "error" ? reject(new Error(data.message)) : resolve(data.results));
+            reader.postMessage({ type: "series-many", list, selection });
+          });
         });
       },
     }),
@@ -1759,26 +1766,42 @@ const readersFree = () =>
     const wait = () => (plotRead || profileRead || themeRead || job ? setTimeout(wait, 150) : resolve());
     wait();
   });
-function readOutput(type, payload, file) {
+/**
+ * A dialog's reader (Results, the scenario comparison): one at a time, after the other readers and never during a
+ * run; the map's and plots' readers wait meanwhile, and editing comes back after (one engine at a time). `use` gets
+ * the reader worker and returns the read's promise.
+ */
+function dialogRead(reason, use) {
   const next = resultsReads.then(async () => {
-    await readersFree();
-    const output = file || (run && Object.keys(run.files).find((p) => p.endsWith("/model.out")));
-    if (!output || !run?.files[output]) throw new Error("run the model first");
-    editor.suspend("Editing resumes when the results have been read.");
-    const worker = new Worker("./worker.mjs", { type: "module" });
+    resultsRead = "queued";
+    let worker = null;
     try {
-      return await new Promise((resolve, reject) => {
-        worker.onerror = (e) => reject(new Error(e.message || "the results could not be read"));
-        worker.onmessage = ({ data }) => (data.type === "error" ? reject(new Error(data.message)) : resolve(data.result));
-        worker.postMessage({ type, bytes: run.files[output], ...payload });
-      });
+      await readersFree();
+      editor.suspend(reason);
+      worker = resultsRead = new Worker("./worker.mjs", { type: "module" });
+      return await use(worker);
     } finally {
-      worker.terminate();
-      if (!job) editor.load(project);
+      worker?.terminate();
+      resultsRead = null;
+      readPlots();
+      readThemes();
+      readProfiles();
+      resumeEditing();
     }
   });
   resultsReads = next.catch(() => {});
   return next;
+}
+function readOutput(type, payload, file) {
+  return dialogRead("Editing resumes when the results have been read.", (worker) => {
+    const output = file || (run && Object.keys(run.files).find((p) => p.endsWith("/model.out")));
+    if (!output || !run?.files[output]) throw new Error("run the model first");
+    return new Promise((resolve, reject) => {
+      worker.onerror = (e) => reject(new Error(e.message || "the results could not be read"));
+      worker.onmessage = ({ data }) => (data.type === "error" ? reject(new Error(data.message)) : resolve(data.result));
+      worker.postMessage({ type, bytes: run.files[output], ...payload });
+    });
+  });
 }
 $("results").onclick = async () => {
   const n = view.network?.ids || {},
@@ -1902,7 +1925,7 @@ function readProfiles() {
     profiles.setData(pr.id, { samples, length, bed: atSamples(samples, geo.z), depth, max, dry: view.dry(), note: frames.length ? "" : "Run the model for the water." });
   }
   const pipes = missing.filter((pr) => pr.kind === "pipe");
-  if (!pipes.length || profileRead || plotRead || job) return; // the engine is busy: read when it is free
+  if (!pipes.length || engineBusy()) return; // the engine is busy: read when it is free
   const output = run && Object.keys(run.files).find((path) => path.endsWith("/model.out"));
   if (!output) {
     for (const pr of pipes) profiles.setData(pr.id, { seconds: [], heads: {}, max: {}, note: "Run the model for the hydraulic grade line." });
@@ -1914,10 +1937,10 @@ function readProfiles() {
   const done = () => {
     profileRead?.terminate();
     profileRead = null;
-    if (!job) editor.load(project);
     readPlots();
     readProfiles(); // profiles opened meanwhile
     readThemes();
+    resumeEditing();
   };
   profileRead.onerror = (e) => {
     for (const pr of pipes) profiles.setError(pr.id, e.message || "The heads could not be read.");
@@ -2134,7 +2157,7 @@ function themeNote() {
 function readThemes() {
   applyThemes();
   const wanted = themeKeys().filter((k) => !themeData.has(k));
-  if (!wanted.length || themeRead || plotRead || profileRead || job) return;
+  if (!wanted.length || engineBusy()) return;
   const output = run && Object.keys(run.files).find((p) => p.endsWith("/model.out"));
   if (!output) return;
   editor.suspend("Editing resumes when the map has read its results.");
@@ -2143,10 +2166,10 @@ function readThemes() {
   const done = () => {
     themeRead?.terminate();
     themeRead = null;
-    if (!job) editor.load(project);
     readThemes(); // styles changed meanwhile
     readPlots();
     readProfiles();
+    resumeEditing();
   };
   themeRead.onerror = (e) => {
     fail(e.message || "the results could not be read");
@@ -2363,7 +2386,7 @@ function readPlots() {
       });
   }
   const network = missing.filter((s) => s.kind !== "cell");
-  if (!network.length || plotRead || profileRead || job) return; // a run owns the engine: finishUI reads after it
+  if (!network.length || engineBusy()) return; // a run or reader owns the engine: it reads after them
   const output = run && Object.keys(run.files).find((p) => p.endsWith("/model.out"));
   if (!output) {
     for (const s of network) plots.setData(s.key, { error: "run the model first" });
@@ -2377,10 +2400,10 @@ function readPlots() {
   const done = () => {
     plotRead?.terminate();
     plotRead = null;
-    if (!job) editor.load(project);
     readPlots(); // series added meanwhile
     readThemes();
     readProfiles();
+    resumeEditing();
   };
   plotRead.onerror = (e) => {
     fail(e.message || "the series could not be read");

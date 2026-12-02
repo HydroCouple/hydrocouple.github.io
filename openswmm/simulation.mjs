@@ -482,3 +482,20 @@ export async function runScenarios(engine, scenarios, emit = () => {}, control =
   }
   return results;
 }
+
+/**
+ * The buffers a message can hand over instead of copying (postMessage's transfer list): each typed array under
+ * `values` (arrays and plain objects are walked) whose ArrayBuffer it spans whole, each buffer once. A view into a
+ * larger buffer (the engine's memory) or into a SharedArrayBuffer is left out, so it is copied as before.
+ */
+export function ownBuffers(values) {
+  const out = new Set();
+  const visit = (v) => {
+    if (ArrayBuffer.isView(v)) {
+      if (v.buffer instanceof ArrayBuffer && v.byteOffset === 0 && v.byteLength === v.buffer.byteLength) out.add(v.buffer);
+    } else if (Array.isArray(v)) v.forEach(visit);
+    else if (v && typeof v === "object") Object.values(v).forEach(visit);
+  };
+  visit(values);
+  return [...out];
+}
