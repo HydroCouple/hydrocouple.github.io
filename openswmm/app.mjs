@@ -7,7 +7,8 @@ import { layersPanel } from "./layers-panel.mjs";
 import { PanelLayout, panelChrome } from "./panels.mjs";
 import { Timeline, timelineBar, clock } from "./timeline.mjs";
 import { placement, anchorPlacement } from "./crs.mjs";
-import { pack, unpack, save, recentProjects, reopen, forget, newProjectId } from "./project.mjs";
+import { pack, unpack, save, recentProjects, reopen, forget, newProjectId, zipLibrary } from "./project.mjs";
+import { readShapefile, shapefileSets, zipEntries } from "./shapefile.mjs";
 import { recentList } from "./recent-view.mjs";
 import { Editor } from "./editor.mjs";
 import { SelectionModel } from "./selection.mjs";
@@ -534,10 +535,24 @@ function install(p, r = null) {
   loadFeatures();
 }
 /** The layers of a feature file: a GeoJSON file's one, or a GeoPackage's feature tables (named "file · table"). */
-async function readFeatureFile(name, bytes) {
+/**
+ * The layers of a feature file in `inputs` (path under features/): a GeoJSON file, a GeoPackage's tables, or a
+ * shapefile (its .shp with the .dbf, .prj, .shx and .cpg of the same name beside it).
+ */
+async function readFeatureFile(path, inputs) {
+  const name = path.slice("features/".length),
+    bytes = inputs[path];
   if (/\.gpkg$/i.test(name)) return (await readGeoPackage(name, bytes)).map((L) => ({ ...L, name: name + " · " + L.name }));
+  if (/\.shp$/i.test(name)) {
+    const stem = path.slice(0, -4);
+    return [readShapefile(name, Object.fromEntries(shapefileParts.map((e) => [e, inputs[stem + "." + e]]).filter(([, b]) => b)))];
+  }
   return [parseGeoJson(name, decoder.decode(bytes))];
 }
+/** A shapefile's files, as kept under features/ (lowercase extensions). */
+const shapefileParts = ["shp", "shx", "dbf", "prj", "cpg"];
+/** How the status names a layer's coordinate system. */
+const crsText = (L) => (L.assumed ? "no .prj: in the model's coordinates" : L.epsg ? "EPSG:" + L.epsg : "the .prj's " + (/^\s*\w+\[\s*"([^"]+)"/.exec(L.crs || "")?.[1] || "coordinate system"));
 /** F0/F1: the project's feature layers (GeoJSON and GeoPackage files under features/), read again; drawn once the model is placed. */
 async function loadFeatures() {
   const mine = ++featureSeq;
@@ -546,11 +561,11 @@ async function loadFeatures() {
   view.setFeatureLayers([]);
   if (!project) return;
   for (const path of Object.keys(project.inputs)
-    .filter((p) => /^features\/[^/]+\.((geo)?json|gpkg)$/i.test(p))
+    .filter((p) => /^features\/[^/]+\.((geo)?json|gpkg|shp)$/i.test(p))
     .sort()) {
     let list;
     try {
-      list = await readFeatureFile(path.slice("features/".length), project.inputs[path]);
+      list = await readFeatureFile(path, project.inputs);
     } catch (e) {
       status(e.message);
       continue;
@@ -560,45 +575,104 @@ async function loadFeatures() {
   }
   if (mine === featureSeq) await linkFeatures();
 }
-/** The feature layers on the map, placed through the model's placement (a local model shows none, and says so). */
+/**
+ * The feature layers on the map, placed through the model's placement (a local model shows none, and says so).
+ * Returns a note per layer with features the model's coordinate system cannot hold (left out, not drawn):
+ * [{name, text}].
+ */
 async function linkFeatures() {
   const mine = featureSeq,
-    list = [];
+    list = [],
+    notes = [];
   for (const L of featureLayers)
     try {
-      list.push({ id: L.id, name: L.layer.name, slot: layers.featureRow(L.id)?.slot ?? 0, features: await placeLayer(L.layer, placed) });
+      const features = await placeLayer(L.layer, placed);
+      if (features.unplaced) notes.push({ name: L.layer.name, text: features.unplaced + " of " + L.layer.features.length + " features of " + L.layer.name + " lie outside the model's coordinate system and are not drawn" });
+      list.push({ id: L.id, name: L.layer.name, slot: layers.featureRow(L.id)?.slot ?? 0, features });
     } catch (e) {
       if (mine === featureSeq) status(L.layer.name + " is not drawn: " + (e.message || e));
     }
   if (mine === featureSeq) view.setFeatureLayers(list);
+  return notes;
 }
 $("addfeatures").onclick = () => $("featureinput").click();
 $("addfeatures").addEventListener("click", () => closeMenus());
+/**
+ * Add feature layer (F0/F1; B3 shapefiles): the files picked, one layer per GeoJSON file, per GeoPackage table and
+ * per shapefile (its .shp with the .dbf, .prj, .shx and .cpg of the same name, picked together or in a .zip). Each
+ * is kept in the project under features/ (a shapefile as its files); those that cannot be read are named.
+ */
 $("featureinput").onchange = async () => {
-  const file = $("featureinput").files[0];
+  const files = Array.from($("featureinput").files);
   $("featureinput").value = "";
-  if (!file) return;
+  if (!files.length) return;
   if (!project) return status("Open a model first: a feature layer is kept in its project.");
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const base = file.name.replace(/[^\w.-]+/g, "_"),
-    dot = base.lastIndexOf(".");
-  let name = base,
-    k = 1;
-  while (project.inputs["features/" + name]) name = base.slice(0, dot) + "_" + ++k + base.slice(dot);
-  let list;
-  try {
-    list = await readFeatureFile(name, bytes);
-  } catch (e) {
-    return status(e.message);
+  const named = [],
+    refused = [];
+  for (const file of files) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (!/\.zip$/i.test(file.name)) named.push([file.name, bytes]);
+    else
+      try {
+        const entries = await zipEntries(bytes, await zipLibrary());
+        if (entries.length) named.push(...entries);
+        else refused.push(file.name + " holds no shapefile, GeoJSON or GeoPackage file");
+      } catch (e) {
+        refused.push(file.name + ": " + (e.message || e));
+      }
   }
-  const path = "features/" + name;
-  project = { ...project, inputs: { ...project.inputs, [path]: bytes } };
+  const { sets, others } = shapefileSets(named);
+  const inputs = { ...project.inputs },
+    added = [];
+  const safe = (s) => s.replace(/[^\w.-]+/g, "_");
+  const free = (stem, ext) => {
+    let name = stem,
+      k = 1;
+    while (inputs["features/" + name + ext]) name = stem + "_" + ++k;
+    return name;
+  };
+  for (const [file, bytes] of others) {
+    if (!/\.((geo)?json|gpkg)$/i.test(file)) {
+      refused.push(file + " is not a feature file (GeoJSON, GeoPackage or a shapefile's .shp)");
+      continue;
+    }
+    const base = safe(file),
+      dot = base.lastIndexOf("."),
+      path = "features/" + free(base.slice(0, dot), base.slice(dot)) + base.slice(dot);
+    inputs[path] = bytes;
+    try {
+      added.push({ path, list: await readFeatureFile(path, inputs) });
+    } catch (e) {
+      delete inputs[path];
+      refused.push(e.message);
+    }
+  }
+  for (const [stem, set] of Object.entries(sets)) {
+    if (!set.shp) {
+      refused.push(stem + ": no .shp with " + Object.keys(set).map((e) => "." + e).join(", ") + " (pick the .shp with them)");
+      continue;
+    }
+    const base = "features/" + free(safe(stem), ".shp"),
+      kept = shapefileParts.filter((e) => set[e]);
+    for (const e of kept) inputs[base + "." + e] = set[e];
+    try {
+      added.push({ path: base + ".shp", list: await readFeatureFile(base + ".shp", inputs) });
+    } catch (e) {
+      for (const x of kept) delete inputs[base + "." + x];
+      refused.push(e.message);
+    }
+  }
+  const not = refused.length ? " Not added: " + refused.join("; ") + "." : "";
+  if (!added.length) return status((not || "No feature layers in the files picked.").trim());
+  project = { ...project, inputs };
   $("inspinputs").textContent = Object.keys(project.inputs).length;
   persist();
-  for (const layer of list) featureLayers.unshift({ id: layers.addFeatureLayer(layer.name), path, layer });
-  await linkFeatures();
-  const n = list.reduce((s, L) => s + L.features.length, 0);
-  status("Feature layer" + (list.length === 1 ? " " + list[0].name : "s " + list.map((L) => L.name).join(", ")) + " added: " + n + " feature" + (n === 1 ? "" : "s") + (list.length === 1 ? ", " + list[0].fields.length + " field" + (list[0].fields.length === 1 ? "" : "s") + ", EPSG:" + list[0].epsg : "") + ".");
+  const list = added.flatMap((a) => a.list.map((layer) => ({ path: a.path, layer })));
+  for (const { path, layer } of list) featureLayers.unshift({ id: layers.addFeatureLayer(layer.name), path, layer });
+  const outside = (await linkFeatures()).filter((n) => list.some((x) => x.layer.name === n.name)).map((n) => n.text);
+  const n = list.reduce((s, x) => s + x.layer.features.length, 0),
+    one = list.length === 1 ? list[0].layer : null;
+  status("Feature layer" + (one ? " " + one.name : "s " + list.map((x) => x.layer.name).join(", ")) + " added: " + n + " feature" + (n === 1 ? "" : "s") + (one ? ", " + one.fields.length + " field" + (one.fields.length === 1 ? "" : "s") + ", " + crsText(one) : "") + "." + not + (outside.length ? " " + outside.join("; ") + "." : ""));
 };
 /** Remove a feature file from the project: a GeoPackage goes with every table it lists (the project keeps files, not tables). */
 function removeFeatures(id) {
@@ -607,7 +681,10 @@ function removeFeatures(id) {
   const gone = featureLayers.filter((x) => x.path === L.path);
   featureLayers = featureLayers.filter((x) => x.path !== L.path);
   for (const x of gone) layers.removeFeatureLayer(x.id);
-  const { [L.path]: _gone, ...inputs } = project.inputs;
+  // A shapefile goes with its .dbf, .prj, .shx and .cpg.
+  const files = /\.shp$/i.test(L.path) ? shapefileParts.map((e) => L.path.slice(0, -3) + e) : [L.path];
+  const inputs = { ...project.inputs };
+  for (const f of files) delete inputs[f];
   project = { ...project, inputs };
   $("inspinputs").textContent = Object.keys(project.inputs).length;
   persist();

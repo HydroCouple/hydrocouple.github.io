@@ -77,13 +77,26 @@ export function mapLayer(layer, f) {
 
 /**
  * The layer's features in model coordinates, given the model's placement (crs.mjs; null for a local
- * model: refused). One CRS: as they are.
+ * model: refused). One CRS, or a shapefile without a .prj (`assumed`): as they are. A layer names its CRS by
+ * `epsg`, or by `crs` (a shapefile's .prj WKT).
  */
 export async function placeLayer(layer, model) {
   if (!model) throw new Error("This model has no coordinate system or map reference: a feature layer cannot be placed on it.");
-  if (model.kind === "crs" && model.label.split(" · ")[0] === "EPSG:" + layer.epsg) return layer.features;
-  const own = await placement({ crs: "EPSG:" + layer.epsg });
-  return mapLayer(layer, (x, y) => model.fromLonLat(...own.toLonLat(x, y)));
+  if (layer.assumed) return layer.features; // a shapefile without its .prj: taken to be in the model's coordinates
+  if (layer.epsg && model.kind === "crs" && model.label.split(" · ")[0] === "EPSG:" + layer.epsg) return layer.features;
+  // A shapefile's .prj that names no EPSG code is its WKT (proj4 reads it, ESRI's flavor too).
+  const own = await placement({ crs: layer.crs || "EPSG:" + layer.epsg });
+  return placeable(mapLayer(layer, (x, y) => model.fromLonLat(...own.toLonLat(x, y))));
+}
+/**
+ * Placed features without those the model's coordinate system cannot hold: proj4 gives Infinity or NaN far outside
+ * a projection's area (a point in WGS 84 half a world away from a UTM model), which the map cannot draw. A feature
+ * with any such coordinate is left out; the array's `unplaced` says how many.
+ */
+export function placeable(features) {
+  const finite = (p) => Number.isFinite(p[0]) && Number.isFinite(p[1]);
+  const kept = features.filter((f) => f.parts.points.every(finite) && f.parts.lines.every((l) => l.every(finite)) && f.parts.polygons.every((poly) => poly.every((r) => r.every(finite))));
+  return Object.assign(kept, { unplaced: features.length - kept.length });
 }
 
 /** Whether (x, y) is inside a polygon (outer ring, holes): even-odd over every ring. */

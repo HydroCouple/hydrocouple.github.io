@@ -8,7 +8,7 @@ function validPath(name) {
     throw new Error("Invalid archive path");
   return name;
 }
-async function zipLibrary() {
+export async function zipLibrary() {
   const bundle = await import("./vendor/zip/jszip.min.js");
   return bundle.default || globalThis.JSZip;
 }
