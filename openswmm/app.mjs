@@ -7,7 +7,8 @@ import { layersPanel } from "./layers-panel.mjs";
 import { PanelLayout, panelChrome } from "./panels.mjs";
 import { Timeline, timelineBar, clock } from "./timeline.mjs";
 import { placement, anchorPlacement } from "./crs.mjs";
-import { pack, unpack, save, restore } from "./project.mjs";
+import { pack, unpack, save, recentProjects, reopen, forget, newProjectId } from "./project.mjs";
+import { recentList } from "./recent-view.mjs";
 import { Editor } from "./editor.mjs";
 import { SelectionModel } from "./selection.mjs";
 import { PlotModel, maxSeries } from "./plots.mjs";
@@ -421,11 +422,13 @@ function feedback(error) {
   status(error.message || String(error));
 }
 function persist() {
-  save(project, run).catch(() =>
-    status(
-      "Device storage unavailable or full. Export the project to retain this revision.",
-    ),
-  );
+  save(project, run)
+    .then(refreshRecent)
+    .catch(() =>
+      status(
+        "Device storage unavailable or full. Export the project to retain this revision.",
+      ),
+    );
 }
 function dialog(title, node) {
   $("dialogtitle").textContent = title;
@@ -477,6 +480,7 @@ function finishUI() {
 }
 function install(p, r = null) {
   if (!p?.inputs?.[p.entry]) throw new Error("Missing model input");
+  if (!p.id) p = { ...p, id: newProjectId() }; // a newly opened project: its own entry among the recent ones
   if (p.name !== project?.name || p.entry !== project?.entry) {
     plots.clear();
     profiles.clear();
@@ -1334,7 +1338,7 @@ $("open").onclick = () => $("input").click();
 async function newProject() {
   if (job) return status("Stop the run first: it holds the model.");
   ++loadId; // an example or files still loading are dropped
-  const p = blankProject();
+  const p = { ...blankProject(), id: newProjectId() };
   install(p);
   status("New project · WGS 84 / UTM zone 16N, SI units. Add layers, place network objects or generate a 2D mesh.");
   // The basemap draws on the model's place: on once the CRS has placed it, if this project is still open.
@@ -2011,37 +2015,88 @@ $("newproject").addEventListener("click", closeMenus);
 const welcomeKey = "openswmm.welcome";
 function showWelcome() {
   closeMenus();
-  $("wcontinue").hidden = !!project || !saved; // at startup, before anything is open
+  renderRecent();
   if (!$("welcome").open) $("welcome").showModal();
 }
-/** The project kept in this browser (read at startup), or null. */
-let saved = null;
-/** A choice on the welcome screen is loading a project (an example or files). */
+/**
+ * The projects kept in this browser, most recent first (Plan B2: their entries only; a project is read when it is
+ * reopened, so none is held in memory).
+ */
+let recent = [];
+/** A choice on the welcome screen is loading a project (an example, files or a kept project). */
 let choosing = false;
 let opening = null;
-/** Nothing else chosen: the project kept in this browser, else the Bellinge example. */
+/** Nothing else chosen (the welcome closed, Show at startup off): a new project (owner decision). */
 function openDefault() {
   if (project) return Promise.resolve();
-  return (opening ??= (async () => {
-    busy(true);
-    try {
-      if (saved) install(saved.project, saved.run);
-      else await example("bellinge");
-    } catch {
-      try {
-        await example("bellinge");
-      } catch (second) {
-        feedback(second);
-      }
-    }
+  return (opening ??= newProject()
+    .catch(feedback)
+    .finally(() => (opening = null)));
+}
+/** The welcome's Continue card and "This browser" list, and File → Recent projects when it is open. */
+function renderRecent() {
+  const last = recent[0];
+  $("wcontinue").hidden = !!project || !last; // at startup, before anything is open
+  if (last) {
+    $("wlastname").textContent = last.name;
+    $("wlastnote").textContent = last.results
+      ? "Reopen the most recent project kept in this browser, with its last run's results"
+      : "Reopen the most recent project kept in this browser";
+  }
+  const actions = { onOpen: openKept, onRemove: removeKept };
+  $("wrecent").replaceChildren(recentList(recent, actions));
+  const shown = document.querySelector("#dialog .recent-dialog");
+  if (shown && $("dialog").open) shown.replaceChildren(recentList(recent, actions));
+}
+function refreshRecent() {
+  return recentProjects()
+    .then((list) => {
+      recent = list;
+      renderRecent();
+    })
+    .catch(() => {});
+}
+/** Reopen a kept project (from the welcome or File → Recent projects). */
+async function openKept(id) {
+  if (job) return status("Stop the run first: it holds the model.");
+  const mine = ++loadId;
+  choosing = true; // the welcome closing is not "nothing chosen"
+  if ($("welcome").open) $("welcome").close();
+  if ($("dialog").open && document.querySelector("#dialog .recent-dialog")) $("dialog").close();
+  busy(true);
+  try {
+    const kept = await reopen(id);
+    if (mine !== loadId) return;
+    if (!kept?.project) throw new Error("That project is no longer kept in this browser.");
+    install(kept.project, kept.run);
+  } catch (e) {
+    feedback(e);
+    if (!project) await openDefault();
+  } finally {
     busy(false);
-  })().finally(() => (opening = null)));
+    choosing = false;
+    refreshRecent();
+  }
+}
+/** Remove a kept project, after asking (its files and results are deleted from this browser). */
+async function removeKept(entry) {
+  const open = project?.id === entry.id ? " It stays open until another project is opened, and is kept again when it changes." : "";
+  if (!confirm("Remove " + entry.name + " from this browser? Its files and results kept here are deleted; export the project first to keep a copy." + open)) return;
+  await forget(entry.id).catch(feedback);
+  await refreshRecent();
 }
 // Leaving the welcome screen at startup without a choice (Continue, Esc) opens the default project.
 $("welcome").addEventListener("close", () => {
   if (!project && !choosing) openDefault();
 });
-$("wcontinue").onclick = () => $("welcome").close();
+$("wcontinue").onclick = () => recent[0] && openKept(recent[0].id);
+$("recentbtn").onclick = () => {
+  closeMenus();
+  const box = document.createElement("div");
+  box.className = "recent-dialog";
+  box.append(recentList(recent, { onOpen: openKept, onRemove: removeKept }));
+  dialog("Recent projects", box);
+};
 $("welcomebtn").onclick = showWelcome;
 $("wclose").onclick = () => $("welcome").close();
 $("wstartup").onchange = () => {
@@ -2139,11 +2194,8 @@ $("stop").hidden = true;
 // Startup: the welcome screen, and nothing opens until a choice there; Continue (or Esc) reopens the
 // project kept in this browser (on a first visit, the Bellinge example). With "Show at startup" off,
 // that project reopens at once.
-saved = await restore().catch(() => null);
-if (saved) {
-  $("wlastname").textContent = saved.project.name;
-  if (saved.run) $("wlastnote").textContent = "Reopen the project kept in this browser, with its last run's results";
-}
+recent = await recentProjects().catch(() => []);
+renderRecent();
 let welcomePref = null;
 try {
   welcomePref = localStorage.getItem(welcomeKey);

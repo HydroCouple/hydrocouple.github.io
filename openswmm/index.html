@@ -80,6 +80,7 @@
             <option value="split">Independent network &amp; surface</option>
           </select>
           <button class="item" id="open"><svg aria-hidden="true"><use href="#i-folder" /></svg>Open files…<kbd>⌘O</kbd></button>
+          <button class="item" id="recentbtn"><svg aria-hidden="true"><use href="#i-files" /></svg>Recent projects…</button>
           <button class="item" id="welcomebtn"><svg aria-hidden="true"><use href="#i-layers" /></svg>Welcome &amp; examples</button>
           <button class="item" id="addfeatures"><svg aria-hidden="true"><use href="#i-layers" /></svg>Add feature layer…</button>
           <button class="item" id="addraster"><svg aria-hidden="true"><use href="#i-layers" /></svg>Add raster layer…</button>
@@ -298,11 +299,11 @@
           <button class="ex" data-example="split"><svg viewBox="0 0 200 92" aria-hidden="true"><rect width="200" height="92" fill="#eef3f6" /><path d="M20 16 96 16 96 76 20 76z" fill="#9fd0ff" opacity=".35" stroke="#0071bf" /><ellipse cx="58" cy="50" rx="24" ry="12" fill="#0071bf" opacity=".55" /><path d="M114 24 140 40 170 44 186 70" fill="none" stroke="#c4760d" stroke-width="3" stroke-linecap="round" /><g fill="#fff" stroke="#f29f38" stroke-width="2.5"><circle cx="114" cy="24" r="4" /><circle cx="140" cy="40" r="4" /><circle cx="170" cy="44" r="4" /></g><path d="M100 20v52" stroke="#4a6480" stroke-dasharray="3 3" /></svg><b>Independent network &amp; surface</b><span>Separate 1D and 2D solver handles</span></button>
         </div>
         <div class="whead"><h2>This browser</h2><small>Stored locally</small></div>
-        <p class="recent" id="wrecent">No saved workspace yet. The latest successful workspace is kept in this browser.</p>
+        <div class="recent" id="wrecent"></div>
         <div class="wfoot">
           <label class="check"><input type="checkbox" id="wstartup" /> Show at startup</label>
           <span class="spacer"></span>
-          <button class="tb" id="wclose">Continue</button>
+          <button class="tb" id="wclose">Close</button>
         </div>
       </div>
     </dialog>

@@ -1551,6 +1551,71 @@ pre {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/* Recent projects (Plan B2): the welcome's "This browser" list and File → Recent projects. */
+.recent:has(.recent-list) {
+  padding: 4px;
+}
+.recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.recent-list li {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+.recent-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.recent-open b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.recent-open span {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.recent-open:hover,
+.recent-remove:hover {
+  background: var(--accent-soft);
+}
+.recent-open:focus-visible,
+.recent-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.recent-remove {
+  flex: none;
+  width: 32px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.recent-dialog {
+  min-width: min(520px, 80vw);
+}
+.recent-dialog .recent-empty {
+  margin: 0;
+  color: var(--ink-soft);
+}
 .wfoot {
   display: flex;
   align-items: center;
