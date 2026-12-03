@@ -315,6 +315,11 @@ export class ModelView {
       // Adding: Backspace drops the last bend or corner, Enter closes a subcatchment; Escape drops the
       // link or subcatchment being drawn, then the tool.
       if (this.tool === "add") {
+        if (this.adding?.kind === "feature" && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !this.ring) {
+          e.preventDefault();
+          this.onAdd?.({ op: "feature-undo" });
+          return;
+        }
         if (e.key === "Backspace" && (this.tracing || this.ring)) {
           e.preventDefault();
           this.addBack();
@@ -1456,7 +1461,7 @@ export class ModelView {
   addMove(x, y) {
     const a = this.adding;
     if (!a) return;
-    const node = a.kind === "gage" ? null : this.nodeAt(x, y);
+    const node = a.kind === "gage" || a.kind === "feature" ? null : this.nodeAt(x, y);
     this.hover = { at: this.unproject(x, y), node, conduit: a.kind === "node" && !node ? this.conduitAt(x, y) : null };
     this.draw();
   }
@@ -1470,6 +1475,15 @@ export class ModelView {
     if (a.kind === "label") {
       const hit = this.labelAt(x, y);
       return this.onLabel?.(hit ? { index: hit.index } : { x: at[0], y: at[1] });
+    }
+    // A drawn feature layer (B4): a point at once; a line's vertices or a polygon's corners until a double-click
+    // or Enter ends it.
+    if (a.kind === "feature") {
+      if (a.geometry === "point") return this.onAdd?.({ op: "feature", geometry: "point", coordinates: at });
+      this.ring ||= { pts: [] };
+      const last = this.ring.pts.at(-1);
+      if (!last || Math.hypot(...this.project(...last).map((v, i) => v - [x, y][i])) > 3) this.ring.pts.push(at);
+      return this.draw();
     }
     // Subcatchments: clicks place corners; a double-click or Enter closes the outline.
     if (a.kind === "subcatchment") {
@@ -1601,6 +1615,13 @@ export class ModelView {
   finishRing() {
     const pts = this.ring?.pts || [];
     this.ring = null;
+    const a = this.adding;
+    if (a?.kind === "feature") {
+      const need = a.geometry === "line" ? 2 : 3;
+      this.hint(pts.length >= need ? addHint(a) : a.geometry === "line" ? "A line needs two vertices or more." : "A polygon needs three corners or more.");
+      if (pts.length >= need) this.onAdd?.({ op: "feature", geometry: a.geometry, coordinates: pts });
+      return this.draw();
+    }
     this.hint(pts.length >= 3 ? addHint(this.adding) : "A subcatchment needs three corners or more.");
     if (pts.length >= 3) this.onAdd?.({ op: "subcatchment", ring: pts });
     this.draw();
@@ -2358,19 +2379,23 @@ export class ModelView {
         };
       const tint = this.symbolStyle.state[a.leaf],
         color = tint?.fill || tint?.color || flag;
+      if (a.kind === "feature" && a.geometry === "point" && h?.at) ring(h.at, 6, color);
       if (this.ring?.pts.length) {
-        const pts = h?.at ? [...this.ring.pts, h.at] : this.ring.pts;
-        c.beginPath();
-        pts.forEach((p, j) => {
-          const [x, y] = this.project(p[0], p[1]);
-          if (j) c.lineTo(x, y);
-          else c.moveTo(x, y);
-        });
-        c.closePath();
-        c.fillStyle = this.sym("subcatchments").fill;
-        c.fill();
-        polyline([...pts, pts[0]], 5, "rgba(255,255,255,0.85)");
-        polyline([...pts, pts[0]], 2, this.sym("subcatchments").outline, [6, 4]);
+        const pts = h?.at ? [...this.ring.pts, h.at] : this.ring.pts,
+          open = a.kind === "feature" && a.geometry === "line"; // a drawn line: open, no fill
+        if (!open) {
+          c.beginPath();
+          pts.forEach((p, j) => {
+            const [x, y] = this.project(p[0], p[1]);
+            if (j) c.lineTo(x, y);
+            else c.moveTo(x, y);
+          });
+          c.closePath();
+          c.fillStyle = this.sym("subcatchments").fill;
+          c.fill();
+        }
+        polyline(open ? pts : [...pts, pts[0]], 5, "rgba(255,255,255,0.85)");
+        polyline(open ? pts : [...pts, pts[0]], 2, this.sym("subcatchments").outline, [6, 4]);
         for (const p of this.ring.pts) {
           const [x, y] = this.project(p[0], p[1]);
           c.beginPath();

@@ -6,7 +6,8 @@ import { LayerTree, contentOf } from "./layers.mjs";
 import { layersPanel } from "./layers-panel.mjs";
 import { PanelLayout, panelChrome } from "./panels.mjs";
 import { Timeline, timelineBar, clock } from "./timeline.mjs";
-import { placement, anchorPlacement } from "./crs.mjs";
+import { placement, anchorPlacement, parseCrs } from "./crs.mjs";
+import { addDrawnFeature, removeLastDrawn, drawnGeometryOf, drawnFileName } from "./drawn-layer.mjs";
 import { pack, unpack, save, recentProjects, reopen, forget, newProjectId, zipLibrary } from "./project.mjs";
 import { readShapefile, shapefileSets, zipEntries } from "./shapefile.mjs";
 import { recentList } from "./recent-view.mjs";
@@ -81,6 +82,8 @@ layersPanel($("layertree"), layers, {
   onBurnRaster: (id) => (project && editor.summary ? editor.openBurnRaster(id) : status("Open a model first: channels are burned from its conduits.")),
   onRemoveRaster: (id) => removeRaster(id),
   onRemoveFeatures: (id) => removeFeatures(id),
+  onDrawFeatures: (id) => drawMore(id),
+  drawnFeatures: (id) => !!drawnOf(featureLayers.find((x) => x.id === id)),
   onStyle: (leaf) =>
     styledLeaves.includes(leaf)
       ? dialog(
@@ -237,7 +240,7 @@ view.verticesTarget = () => $("objkind").value === "vertex";
 // Delete removes go through the editing session (editor.mjs), which hands the network back.
 addPalette({ root: $("addpalette"), button: $("tool-add"), symbols: symbolStyle, onPick: (spec) => view.setTool("add", spec) });
 view.onAdd = (spec) =>
-  (spec.op === "inlet" ? editor.addInlet(spec) : editor
+  (spec.op === "feature" || spec.op === "feature-undo" ? drawFeature(spec) : spec.op === "inlet" ? editor.addInlet(spec) : editor
     .mapEdit(
       spec.op === "link"
         ? { ...spec, length: tracedLength(spec.line) }
@@ -573,6 +576,7 @@ async function loadFeatures() {
     if (mine !== featureSeq) return;
     for (const layer of list) featureLayers.unshift({ id: layers.addFeatureLayer(layer.name), path, layer });
   }
+  layers.emit("features"); // the rows again, now that every entry exists (drawn layers' pencils)
   if (mine === featureSeq) await linkFeatures();
 }
 /**
@@ -674,6 +678,97 @@ $("featureinput").onchange = async () => {
     one = list.length === 1 ? list[0].layer : null;
   status("Feature layer" + (one ? " " + one.name : "s " + list.map((x) => x.layer.name).join(", ")) + " added: " + n + " feature" + (n === 1 ? "" : "s") + (one ? ", " + one.fields.length + " field" + (one.fields.length === 1 ? "" : "s") + ", " + crsText(one) : "") + "." + not + (outside.length ? " " + outside.join("; ") + "." : ""));
 };
+// ---- B4: feature layers drawn on the map (beyond the desktop, which has no digitizing) --------------------------
+/** The layer being drawn: {path, name, geometry, epsg (the model's EPSG code, or null: WGS 84)}. */
+let drawing = null;
+/** The geometry a feature layer entry was drawn with (its GeoJSON says), or null. */
+function drawnOf(L) {
+  if (!L || !/\.geojson$/i.test(L.path) || !project?.inputs[L.path]) return null;
+  try {
+    return drawnGeometryOf(JSON.parse(decoder.decode(project.inputs[L.path])));
+  } catch {
+    return null;
+  }
+}
+/** Arm the map to draw into a layer (a new one or a drawn one); a drawn layer needs the model's place. */
+function startDrawing(path, geometry) {
+  if (job) return status("Stop the run first: it holds the model.");
+  if (!placed) return status("A drawn layer needs the model's coordinate system or map reference: set one first (Set map reference, or [OPTIONS] CRS).");
+  const name = path.slice("features/".length),
+    code = placed.kind === "crs" ? parseCrs(preview.crs) : null;
+  drawing = { path, name, geometry, epsg: code && "epsg" in code ? code.epsg : null };
+  view.setTool("add", { kind: "feature", geometry, name, label: "Drawing " + name, noun: geometry });
+  status("Drawing " + name + " (" + geometry + "s). Esc ends.");
+}
+/** File → Draw a feature layer…: a name and what it holds, then draw. */
+function newDrawnLayer() {
+  closeMenus();
+  if (!project) return status("Open a model first: a drawn layer is kept in its project.");
+  const form = document.createElement("form");
+  form.className = "draw-form";
+  form.innerHTML =
+    '<label>Name<input name="name" required value="domain" /></label>' +
+    '<fieldset><legend>Holds</legend>' +
+    '<label class="check"><input type="radio" name="geometry" value="polygon" checked /> Polygons <small>a 2D domain for Generate mesh, quad regions</small></label>' +
+    '<label class="check"><input type="radio" name="geometry" value="line" /> Lines <small>break lines, corridors, constraining lines</small></label>' +
+    '<label class="check"><input type="radio" name="geometry" value="point" /> Points <small>constraining points</small></label>' +
+    "</fieldset>" +
+    '<div class="actions"><button type="submit" class="tb primary">Start drawing</button></div>';
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    let file = drawnFileName(form.elements.name.value);
+    for (let k = 2; project.inputs["features/" + file]; k++) file = drawnFileName(form.elements.name.value).replace(/\.geojson$/, "_" + k + ".geojson");
+    $("dialog").close();
+    startDrawing("features/" + file, form.elements.geometry.value);
+  };
+  dialog("Draw a feature layer", form);
+}
+$("drawfeatures").onclick = () => newDrawnLayer();
+/** A drawn layer's row: draw more into it. */
+function drawMore(id) {
+  const L = featureLayers.find((x) => x.id === id),
+    geometry = drawnOf(L);
+  if (geometry) startDrawing(L.path, geometry);
+}
+/** A shape finished on the map (or ⌘Z): the layer's GeoJSON with it (without its last), kept, read and drawn again. */
+async function drawFeature(spec) {
+  const d = drawing;
+  if (!d || !project) return;
+  const bytes = project.inputs[d.path],
+    doc = bytes ? JSON.parse(decoder.decode(bytes)) : null;
+  let text;
+  if (spec.op === "feature-undo") {
+    if (!doc) return view.hint("Nothing drawn in " + d.name + " yet.");
+    text = removeLastDrawn(doc);
+  } else {
+    // In WGS 84 when the model has no EPSG code (its own CRS as WKT, or a map reference).
+    const toFile = ([x, y]) => (d.epsg ? [x, y] : placed.toLonLat(x, y));
+    text = addDrawnFeature(doc, spec.geometry, spec.geometry === "point" ? toFile(spec.coordinates) : spec.coordinates.map(toFile), d.epsg);
+  }
+  const inputs = { ...project.inputs };
+  if (text) inputs[d.path] = new TextEncoder().encode(text);
+  else delete inputs[d.path];
+  project = { ...project, inputs };
+  $("inspinputs").textContent = Object.keys(project.inputs).length;
+  persist();
+  const L = featureLayers.find((x) => x.path === d.path);
+  if (!text) {
+    if (L) {
+      featureLayers = featureLayers.filter((x) => x !== L);
+      layers.removeFeatureLayer(L.id);
+    }
+  } else {
+    const layer = parseGeoJson(d.name, text);
+    if (L) L.layer = layer;
+    else {
+      featureLayers.unshift({ id: layers.addFeatureLayer(d.name), path: d.path, layer });
+      layers.emit("features"); // the rows again, now that the entry exists: a drawn layer's row gets its pencil
+    }
+  }
+  await linkFeatures();
+  const n = text ? JSON.parse(text).features.length : 0;
+  status(d.name + ": " + n + " " + d.geometry + (n === 1 ? "" : "s") + " drawn" + (spec.op === "feature-undo" ? " (the last one removed)" : "") + ".");
+}
 /** Remove a feature file from the project: a GeoPackage goes with every table it lists (the project keeps files, not tables). */
 function removeFeatures(id) {
   const L = featureLayers.find((x) => x.id === id);

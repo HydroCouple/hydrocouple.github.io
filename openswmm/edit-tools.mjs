@@ -41,6 +41,12 @@ export const addKinds = [
 
 /** What a click does with an add tool armed (the desktop's status text). */
 export function addHint(spec) {
+  if (spec.kind === "feature")
+    return spec.geometry === "point"
+      ? "Click to place points in " + spec.name + ". ⌘Z removes the last; Esc ends."
+      : spec.geometry === "line"
+        ? "Click the vertices of a line in " + spec.name + "; a double-click or Enter ends it. Backspace drops a vertex, ⌘Z the last line; Esc ends."
+        : "Click the corners of a polygon in " + spec.name + "; a double-click or Enter closes it. Backspace drops a corner, ⌘Z the last polygon; Esc ends.";
   if (spec.kind === "gage") return "Click to place a rain gage. Esc ends.";
   if (spec.kind === "label") return "Click to place a label, or click a label to change or delete it. Esc ends.";
   if (spec.kind === "subcatchment")
