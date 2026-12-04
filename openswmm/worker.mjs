@@ -1,7 +1,9 @@
 import { readHydrograph, readSeries, readSlices, readSurface } from "./series.mjs";
 import { simulate, runScenarios, ownBuffers } from "./simulation.mjs";
 import { buildSurface } from "./surface.mjs";
-import { getTerrain } from "./terrain.mjs";
+import { getTerrain, terrainRaster } from "./terrain.mjs";
+import { placement } from "./crs.mjs";
+import { writeGeoTiff } from "./geotiff-write.mjs";
 // Run control: the stepping loop yields at every preview sample so these messages get through.
 // `wake` releases a paused run; `resume` is the state a stopped run saved (simulate's input), never a function.
 // `live` and `live1d` are the run's live results (O2): off, its samples read no result.
@@ -94,6 +96,15 @@ self.onmessage = async ({ data }) => {
       postMessage({ type: "status", message: "Burning channels into " + data.name + "…" });
       const out = await burnRasterLayer(data);
       postMessage({ type: "burned", ...out }, out.tif ? [out.tif.buffer, out.csv.buffer] : []);
+      return;
+    }
+    // Fetch terrain… (B5): the DEM raster in the model's EPSG system, as GeoTIFF bytes (handed over, not copied).
+    if (data.type === "terrain-raster") {
+      const place = await placement({ crs: data.crs });
+      const r = await terrainRaster({ ...data.options, toLonLat: (x, y) => place.toLonLat(x, y) }, (message) => postMessage({ type: "status", message }), data.apiKey);
+      postMessage({ type: "status", message: "Writing the GeoTIFF…" });
+      const tif = writeGeoTiff(r.dem, { epsg: data.epsg });
+      postMessage({ type: "terrain-raster", tif, source: r.source, width: r.dem.width, height: r.dem.height, missing: r.missing }, [tif.buffer]);
       return;
     }
     if (data.type === "build") {

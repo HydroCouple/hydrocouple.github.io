@@ -378,3 +378,177 @@ export async function getTerrain(opt, progress, apiKey) {
     assets,
   };
 }
+
+// ---- Fetch terrain… (Plan B5): a DEM raster layer in the model's coordinate system --------------------------------
+
+/** The most cells a fetched raster may have (16 MB of Float32). */
+export const terrainRasterLimit = 4_000_000;
+/** 3DEP's exportImage serves at most this many pixels a side. */
+const usgsMaxSide = 4000;
+/** The no-data value of a fetched raster (cells the source has no elevation for). */
+export const terrainNodata = -9999;
+
+/** A raster's columns and rows over `extent` [x1, y1, x2, y2] at `cell`; throws beyond the cell limit. */
+export function rasterSize(extent, cell) {
+  if (!(Array.isArray(extent) && extent.length === 4 && extent.every(Number.isFinite) && extent[2] > extent[0] && extent[3] > extent[1]))
+    throw new Error("Choose an area for the terrain.");
+  if (!(Number.isFinite(cell) && cell > 0)) throw new Error("Enter a cell size above 0.");
+  const width = Math.ceil((extent[2] - extent[0]) / cell - 1e-9),
+    height = Math.ceil((extent[3] - extent[1]) / cell - 1e-9);
+  if (width * height > terrainRasterLimit)
+    throw new Error(
+      "That is " + width.toLocaleString("en-US") + " × " + height.toLocaleString("en-US") + " cells: choose a larger cell size or a smaller area (at most " + terrainRasterLimit.toLocaleString("en-US") + " cells).",
+    );
+  return { width, height };
+}
+
+/** The longitude/latitude box of a model extent: its edges walked (a projected grid's edges curve in degrees). */
+export function lonLatBox([x1, y1, x2, y2], toLonLat) {
+  const pts = [];
+  for (let k = 0; k <= 16; k++) {
+    const t = k / 16;
+    pts.push(toLonLat(x1 + t * (x2 - x1), y1), toLonLat(x1 + t * (x2 - x1), y2), toLonLat(x1, y1 + t * (y2 - y1)), toLonLat(x2, y1 + t * (y2 - y1)));
+  }
+  const lons = pts.map((p) => p[0]),
+    lats = pts.map((p) => p[1]);
+  if (![...lons, ...lats].every(Number.isFinite)) throw new Error("The area lies outside the model's coordinate system.");
+  const box = { west: Math.min(...lons), south: Math.min(...lats), east: Math.max(...lons), north: Math.max(...lats) };
+  if (box.east - box.west > 180) throw new Error("Choose an area on one side of the antimeridian.");
+  if (box.south < -85 || box.north > 85) throw new Error("Terrain sources cover latitudes up to 85° only.");
+  return box;
+}
+
+/** A 1-arc-second HGT tile's sampler: bilinear, a void (-32768) or outside the tile is NaN. */
+function hgtSampler(raw) {
+  if (raw.byteLength !== hgtBytes) throw new Error("Unexpected 1-arc-second tile dimensions");
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+  return (lon, lat) => {
+    const col = (lon - Math.floor(lon)) * 3600,
+      row = (1 - lat + Math.floor(lat)) * 3600;
+    const x = Math.min(Math.floor(col), 3599),
+      y = Math.min(Math.floor(row), 3599);
+    const at = (dx, dy) => view.getInt16(2 * ((y + dy) * 3601 + x + dx));
+    const z = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)];
+    if (z.includes(-32768)) return NaN;
+    const fx = col - x,
+      fy = row - y;
+    return (1 - fy) * ((1 - fx) * z[0] + fx * z[1]) + fy * ((1 - fx) * z[2] + fx * z[3]);
+  };
+}
+
+/**
+ * A DEM raster for Fetch terrain… (Plan B5; owner decision: the study form's terrain sources, saved as a GeoTIFF
+ * layer in the project's grid that Generate mesh uses like any DEM). `opt`: {source: "usgs" | "skadi" | "opentopo" |
+ * "tiles" | "plane", demtype (OpenTopography), tiles (local SRTM zips by name), slope (plane), extent [x1, y1, x2,
+ * y2] and cell (model units), toLonLat(x, y) (the model's placement)}. Each cell center is sampled from the source
+ * the way the study form samples its nodes (bilinear); a cell the source has no elevation for is `terrainNodata`.
+ * Returns {dem: {width, height, origin: [left, top], resolution: [cell, -cell], values, nodata}, source, assets,
+ * missing}; the source data fetched goes into `assets` (never the API key).
+ */
+export async function terrainRaster(opt, progress = () => {}, apiKey) {
+  const { extent, cell, toLonLat, source } = opt;
+  const { width, height } = rasterSize(extent, cell);
+  const box = source === "plane" ? null : lonLatBox(extent, toLonLat);
+  const assets = {};
+  let sample = null,
+    label;
+  if (source === "usgs") {
+    // Pixels of about one cell (at least 1 m, at most 1/3 arc-second, 3DEP's own), padded for bilinear samples.
+    const deg = 180 / Math.PI / 6371008.8,
+      px = Math.min(1 / 10800, Math.max(deg, cell * deg));
+    const west = box.west - 2 * px,
+      south = box.south - 2 * px,
+      w = Math.ceil((box.east - west) / px) + 3,
+      h = Math.ceil((box.north - south) / px) + 3;
+    if (w > usgsMaxSide || h > usgsMaxSide)
+      throw new Error("3DEP serves at most 4,000 pixels a side; this area needs " + w + " × " + h + ". Choose a larger cell size or a smaller area.");
+    progress("Downloading USGS 3DEP elevation · " + w + " × " + h);
+    const query = new URLSearchParams({
+      bbox: [west, south, west + w * px, south + h * px].join(","),
+      bboxSR: "4326",
+      imageSR: "4326",
+      size: w + "," + h,
+      format: "tiff",
+      pixelType: "F32",
+      compression: "None",
+      interpolation: "RSP_BilinearInterpolation",
+      f: "image",
+    });
+    const bytes = new Uint8Array(await (await checked(tnm + "?" + query)).arrayBuffer());
+    assets["usgs-3dep.tif"] = bytes;
+    const grid = readTiff(bytes);
+    sample = (lon, lat) => bilinear(grid, lon, lat);
+    label = "USGS 3DEP dynamic elevation (bilinear) · meters";
+  } else if (source === "opentopo") {
+    if (!["SRTMGL1", "COP30", "NASADEM"].includes(opt.demtype)) throw new Error("Choose an OpenTopography dataset.");
+    if (!apiKey?.trim()) throw new Error("Enter your OpenTopography API key for this source.");
+    const pad = 3 / 3600;
+    const query = new URLSearchParams({ demtype: opt.demtype, south: box.south - pad, north: box.north + pad, west: box.west - pad, east: box.east + pad, outputFormat: "AAIGrid", API_Key: apiKey.trim() });
+    progress("Downloading " + opt.demtype + " from OpenTopography");
+    let text;
+    try {
+      text = await (await checked(openTopography + "?" + query)).text();
+    } catch (e) {
+      if (/HTTP 401/.test(e.message)) throw new Error("OpenTopography rejected the API key (HTTP 401).");
+      throw e;
+    }
+    assets["opentopography-" + opt.demtype + ".asc"] = new TextEncoder().encode(text); // never the key
+    const grid = readAsciiGrid(text);
+    sample = (lon, lat) => bilinear(grid, lon, lat);
+    label = "OpenTopography " + opt.demtype + " (bilinear) · meters";
+  } else if (source === "skadi" || source === "tiles") {
+    if (source === "tiles" && (box.south < -56 || box.north >= 60)) throw new Error("This area is outside SRTM coverage.");
+    const tiles = new Map();
+    let Zip = null;
+    for (let lat = Math.floor(box.south); lat <= Math.floor(box.north); lat++)
+      for (let lon = Math.floor(box.west); lon <= Math.floor(box.east); lon++) {
+        const tile = tileName(lat + 0.5, lon + 0.5);
+        progress("Elevation tile " + tile);
+        if (source === "skadi") {
+          const name = tile + ".hgt.gz";
+          let bytes;
+          try {
+            bytes = new Uint8Array(await (await checked(skadi + tile.slice(0, 3) + "/" + name)).arrayBuffer());
+          } catch (e) {
+            if (/HTTP 40[34]\b/.test(e.message)) continue; // no tile (open sea; S3 answers 403 or 404): no data there
+            throw e;
+          }
+          assets[name] = bytes;
+          tiles.set(tile, hgtSampler(await gunzip(bytes)));
+        } else {
+          const name = tile + ".SRTMGL1.hgt.zip",
+            bytes = opt.tiles?.[name];
+          if (!bytes) throw new Error("Missing local tile " + name);
+          Zip ||= await import("./vendor/zip/jszip.min.js").then((b) => b.default || globalThis.JSZip);
+          const entry = Object.values((await Zip.loadAsync(bytes)).files).find((f) => f.name.toUpperCase() === tile + ".HGT");
+          if (!entry) throw new Error("No " + tile + ".hgt in " + name);
+          tiles.set(tile, hgtSampler(await entry.async("uint8array")));
+        }
+      }
+    sample = (lon, lat) => tiles.get(tileName(lat, lon))?.(lon, lat) ?? NaN;
+    label = source === "skadi" ? "AWS Terrain Tiles (Skadi, 1 arc-second; SRTM-derived mosaic with USGS 3DEP and national DEMs) · meters" : "Imported SRTMGL1 tiles · EGM96 meters";
+  } else if (source === "plane") label = "Synthetic sloping plane (" + (opt.slope ?? 0.01) + " rising north)";
+  else throw new Error("Unrecognized terrain source");
+  const values = new Float32Array(width * height);
+  let missing = 0;
+  for (let r = 0; r < height; r++) {
+    const y = extent[3] - (r + 0.5) * cell;
+    for (let c = 0; c < width; c++) {
+      const x = extent[0] + (c + 0.5) * cell;
+      let z;
+      if (!sample) z = (y - extent[1]) * (opt.slope ?? 0.01);
+      else {
+        const [lon, lat] = toLonLat(x, y);
+        z = sample(lon, lat);
+      }
+      if (!(Number.isFinite(z) && z > -10000)) {
+        z = terrainNodata;
+        missing++;
+      }
+      values[r * width + c] = z;
+    }
+    if (r && r % 250 === 0) progress("Sampling terrain · row " + r + " of " + height);
+  }
+  if (missing === width * height) throw new Error("The source has no elevation in this area.");
+  return { dem: { width, height, origin: [extent[0], extent[3]], resolution: [cell, -cell], values, nodata: terrainNodata }, source: label, assets, missing };
+}

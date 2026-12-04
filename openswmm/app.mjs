@@ -6,7 +6,7 @@ import { LayerTree, contentOf } from "./layers.mjs";
 import { layersPanel } from "./layers-panel.mjs";
 import { PanelLayout, panelChrome } from "./panels.mjs";
 import { Timeline, timelineBar, clock } from "./timeline.mjs";
-import { placement, anchorPlacement, parseCrs } from "./crs.mjs";
+import { placement, anchorPlacement, parseCrs, resolveCrs } from "./crs.mjs";
 import { addDrawnFeature, removeLastDrawn, drawnGeometryOf, drawnFileName } from "./drawn-layer.mjs";
 import { pack, unpack, save, recentProjects, reopen, forget, newProjectId, zipLibrary } from "./project.mjs";
 import { readShapefile, shapefileSets, zipEntries } from "./shapefile.mjs";
@@ -42,6 +42,7 @@ import { readCollections } from "./observations.mjs";
 import { observationsView } from "./observations-view.mjs";
 import { assignmentView } from "./assignment-view.mjs";
 import { openRaster, defaultStyle, modelToRaster } from "./rasters.mjs";
+import { rasterSize } from "./terrain.mjs";
 import { rasterStyleView } from "./raster-style-view.mjs";
 import { parseGeoJson, placeLayer } from "./features.mjs";
 import { readGeoPackage } from "./geopackage.mjs";
@@ -825,6 +826,120 @@ async function linkRasters() {
   if (mine === rasterSeq) view.setRasters(list);
 }
 $("addraster").onclick = () => $("rasterinput").click();
+// ---- B5: Fetch terrain… — the study form's terrain sources as a DEM raster layer in the model's grid -------------
+/** The terrain sources (the study form's), their default cell size (m) and what they cover. */
+const terrainSources = [
+  ["usgs", "USGS 3DEP (United States, 1/3 arc-second and finer)", 10],
+  ["skadi", "AWS Terrain Tiles (global, 1 arc-second)", 30],
+  ["opentopo", "OpenTopography (SRTMGL1, COP30 or NASADEM; your API key)", 30],
+  ["tiles", "Local SRTM tiles (.SRTMGL1.hgt.zip files)", 30],
+  ["plane", "Synthetic sloping plane", 10],
+];
+/** The areas terrain can be fetched for: the map view, each polygon layer (its features' box), the model's extent. */
+async function terrainAreas() {
+  const w = $("plot").clientWidth,
+    h = $("plot").clientHeight;
+  const corners = [view.unproject(0, 0), view.unproject(w, 0), view.unproject(0, h), view.unproject(w, h)].filter((p) => p?.every(Number.isFinite));
+  const box = (pts) => (pts.length ? [Math.min(...pts.map((p) => p[0])), Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[1]))] : null);
+  const areas = [];
+  const seen = box(corners);
+  if (seen) areas.push({ label: "The map view", extent: seen });
+  for (const L of featureLayers.filter((x) => x.layer.kind === "polygon")) {
+    const placedFeatures = await placeLayer(L.layer, placed).catch(() => []);
+    const pts = placedFeatures.flatMap((f) => f.parts.polygons.flatMap((poly) => poly[0]));
+    if (pts.length) areas.push({ label: L.layer.name + " (its polygons' extent)", extent: box(pts) });
+  }
+  if (view.bounds?.every(Number.isFinite)) areas.push({ label: "The model's extent", extent: [...view.bounds] });
+  return areas;
+}
+/** File → Fetch terrain…: a source, an area, a cell size and a name; the DEM is added as a raster layer. */
+async function fetchTerrain() {
+  closeMenus();
+  if (!project) return status("Open a model first: a raster layer is kept in its project.");
+  const code = placed?.kind === "crs" ? parseCrs(preview.crs) : null;
+  if (!code || !("epsg" in code)) return status("Fetch terrain needs the model in an EPSG coordinate system ([OPTIONS] CRS), as Generate mesh needs its DEM in it.");
+  const areas = await terrainAreas();
+  // The cell size is in the model's units (its CRS's +units); the sources' default sizes are in meters.
+  const definition = (await resolveCrs(preview.crs).catch(() => null))?.definition || "";
+  const unit = /\+units=us-ft\b/.test(definition) ? "US ft" : /\+units=ft\b/.test(definition) ? "ft" : /\+units=m\b/.test(definition) ? "m" : "model units",
+    perMeter = /ft$/.test(unit) ? 1 / 0.3048 : 1;
+  const form = document.createElement("form");
+  form.className = "terrain-form";
+  const opt = (v, t) => '<option value="' + v + '">' + t + "</option>";
+  form.innerHTML =
+    '<label>Source<select name="source">' + terrainSources.map(([v, t]) => opt(v, t)).join("") + "</select></label>" +
+    '<label data-for="opentopo">Dataset<select name="demtype">' + ["COP30", "SRTMGL1", "NASADEM"].map((d) => opt(d, d)).join("") + "</select></label>" +
+    '<label data-for="opentopo">API key<input name="apikey" type="password" autocomplete="off" /></label>' +
+    '<label data-for="tiles">Tiles<input name="tiles" type="file" multiple accept=".zip" /></label>' +
+    '<label data-for="plane">Slope (rising north)<input name="slope" type="number" step="any" value="0.01" /></label>' +
+    '<label>Area<select name="area">' + areas.map((a, k) => opt(k, a.label)).join("") + "</select></label>" +
+    '<label>Cell size (' + unit + ')<input name="cell" type="number" min="0.5" step="any" value="' + Math.round(10 * perMeter) + '" required /></label>' +
+    '<label>Name<input name="name" value="terrain" required /></label>' +
+    '<p class="hint" role="status"></p>' +
+    '<div class="actions"><button type="submit" class="tb primary">Fetch</button></div>';
+  const f = form.elements,
+    hint = form.querySelector(".hint");
+  try {
+    f.apikey.value = localStorage.getItem(topoKey) || "";
+  } catch {}
+  const update = () => {
+    for (const l of form.querySelectorAll("[data-for]")) l.hidden = l.dataset.for !== f.source.value;
+    const area = areas[+f.area.value];
+    try {
+      const { width, height } = rasterSize(area.extent, +f.cell.value);
+      hint.textContent = width.toLocaleString("en-US") + " × " + height.toLocaleString("en-US") + " cells · " + ((width * height * 4) / 1048576).toFixed(1) + " MB, in EPSG:" + code.epsg + ".";
+    } catch (e) {
+      hint.textContent = e.message;
+    }
+  };
+  f.source.onchange = () => {
+    f.cell.value = Math.round(terrainSources.find(([v]) => v === f.source.value)[2] * perMeter);
+    update();
+  };
+  f.area.onchange = f.cell.oninput = update;
+  update();
+  if (!areas.length) return status("Nothing to fetch terrain for: pan the map to the area first.");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const source = f.source.value,
+      area = areas[+f.area.value],
+      cell = +f.cell.value;
+    const tiles = {};
+    for (const file of f.tiles.files) tiles[file.name] = new Uint8Array(await file.arrayBuffer());
+    const apiKey = f.apikey.value.trim();
+    if (source === "opentopo" && apiKey)
+      try {
+        localStorage.setItem(topoKey, apiKey);
+      } catch {}
+    const base = f.name.value.trim().replace(/\.tiff?$/i, "").replace(/[^\w.-]+/g, "_") || "terrain";
+    let name = base,
+      k = 1;
+    while (project.inputs["rasters/" + name + ".tif"]) name = base + "_" + ++k;
+    $("dialog").close();
+    const options = { source, demtype: f.demtype.value, slope: +f.slope.value, tiles, extent: area.extent, cell };
+    const worker = new Worker("./worker.mjs", { type: "module" });
+    busy(true);
+    status("Fetching terrain…");
+    try {
+      const m = await new Promise((resolve, reject) => {
+        worker.onerror = (ev) => reject(new Error(ev.message || "The terrain job failed to start."));
+        worker.onmessage = ({ data }) => (data.type === "status" ? status(data.message) : data.type === "error" ? reject(new Error(data.message)) : data.type === "terrain-raster" && resolve(data));
+        worker.postMessage({ type: "terrain-raster", crs: preview.crs, epsg: code.epsg, options: { ...options, tiles }, apiKey });
+      });
+      // What was asked for and what came back (never the API key).
+      const provenance = { source: m.source, dataset: source === "opentopo" ? options.demtype : undefined, area: area.label, extent: area.extent, cell, epsg: code.epsg, cells: [m.width, m.height], missing: m.missing, fetched: new Date().toISOString() };
+      const added = await addBurnedRaster("rasters/" + name + ".tif", m.tif, { ["rasters/" + name + "_source.json"]: new TextEncoder().encode(JSON.stringify(provenance, null, 2)) }, "terrain from " + m.source.split(" · ")[0] + (m.missing ? ", " + m.missing.toLocaleString("en-US") + " cells without data" : ""));
+      if (!added) status("A raster named " + name + ".tif is already in the project.");
+    } catch (err) {
+      status("Terrain not fetched: " + (err.message || err));
+    } finally {
+      worker.terminate();
+      busy(false);
+    }
+  };
+  dialog("Fetch terrain", form);
+}
+$("fetchterrain").onclick = () => fetchTerrain().catch(feedback);
 $("addraster").addEventListener("click", () => closeMenus());
 $("rasterinput").onchange = async () => {
   const file = $("rasterinput").files[0];
@@ -857,7 +972,7 @@ $("rasterinput").onchange = async () => {
  * other `files` (the burn report), and listed as a raster layer, as an added GeoTIFF is. False when the same burn (the
  * same fingerprinted name) is already there.
  */
-async function addBurnedRaster(path, bytes, files = {}) {
+async function addBurnedRaster(path, bytes, files = {}, note = "channels burned in") {
   if (!project || project.inputs[path]) return false;
   const name = path.slice("rasters/".length),
     raster = await openRaster(name, bytes);
@@ -866,7 +981,7 @@ async function addBurnedRaster(path, bytes, files = {}) {
   persist();
   rasterLayers.unshift({ id: layers.addRaster(name), path, raster: { ...raster, name }, style: defaultStyle(raster) });
   await linkRasters();
-  status("Raster layer " + name + " added: channels burned in, " + raster.width + " × " + raster.height + " cells, EPSG:" + raster.epsg + ".");
+  status("Raster layer " + name + " added: " + note + ", " + raster.width + " × " + raster.height + " cells, EPSG:" + raster.epsg + ".");
   return true;
 }
 function removeRaster(id) {
@@ -874,8 +989,8 @@ function removeRaster(id) {
   if (!L) return;
   rasterLayers = rasterLayers.filter((x) => x !== L);
   layers.removeRaster(id);
-  // A burned copy's report goes with it.
-  const { [L.path]: _gone, [L.path.replace(/\.tiff?$/i, "_report.csv")]: _report, ...inputs } = project.inputs;
+  // A burned copy's report goes with it, and fetched terrain's provenance.
+  const { [L.path]: _gone, [L.path.replace(/\.tiff?$/i, "_report.csv")]: _report, [L.path.replace(/\.tiff?$/i, "_source.json")]: _source, ...inputs } = project.inputs;
   project = { ...project, inputs };
   $("inspinputs").textContent = Object.keys(project.inputs).length;
   persist();
