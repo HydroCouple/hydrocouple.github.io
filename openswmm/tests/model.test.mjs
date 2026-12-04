@@ -2,12 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import create from "../vendor/engine/openswmm_engine.js";
-import createMesh from "../vendor/mesh/meshkit.mjs";
 import { simulate, resumable, runScenarios } from "../simulation.mjs";
-import { buildSurface, rainfall } from "../surface.mjs";
+import { rainfall } from "../surface.mjs";
 import { distributions } from "../distributions.mjs";
-import { gzipSync } from "node:zlib";
-import { getTerrain, tileName } from "../terrain.mjs";
+import { tileName } from "../terrain.mjs";
 import { pack, unpack } from "../project.mjs";
 
 /** Uncompressed little-endian Float32 GeoTIFF (one strip) with pixel-centered values. */
@@ -48,16 +46,6 @@ function geotiff({ width, height, x0, y0, sx, sy }, value) {
   return new Uint8Array(view.buffer);
 }
 /** Answer a 3DEP exportImage request, shifting the extent as the service may. */
-function usgsResponse(url, value) {
-  const q = new URL(url).searchParams;
-  assert.match(url, /ImageServer\/exportImage\?/);
-  const [west, , east, north] = q.get("bbox").split(",").map(Number);
-  const [width, height] = q.get("size").split(",").map(Number);
-  const sx = (east - west) / width;
-  const tif = geotiff({ width, height: height + 2, x0: west, y0: north + 0.7 * sx, sx, sy: sx }, value);
-  return new Response(tif, { headers: { "content-type": "image/tiff" } });
-}
-
 test("standalone, integrated and independent solver cases run with both builds", async () => {
   const config = JSON.parse(
     await readFile(new URL("../config.json", import.meta.url)),
@@ -109,70 +97,6 @@ test("standalone, integrated and independent solver cases run with both builds",
     }
   }
 });
-test("MeshKit geometry and the generated gage route the chosen volume", async () => {
-  const options = {
-    size: 100,
-    cell: 20,
-    lat: 40,
-    lon: -110,
-    source: "plane",
-    slope: 0.01,
-    roughness: 0.03,
-    boundary: "south",
-    storm: "triangular",
-    minutes: 30,
-    depth: 25,
-  };
-  const project = buildSurface(
-    await createMesh(),
-    options,
-    await getTerrain(options, () => {}),
-  );
-  const result = await simulate(await create(), project);
-  assert.ok(result.cells > 2);
-  assert.ok(Math.abs(result.balance.rainfallIn - 250) < 1e-4);
-  assert.ok(result.files["surface.h5"].length > 100);
-});
-test("constraint lines become mesh edges and mesh options reach the report", async () => {
-  const { linesFromGeoJSON, lonLat } = await import("../surface.mjs");
-  const anchor = { lat: 40, lon: -110 };
-  const lines = linesFromGeoJSON({
-    type: "FeatureCollection",
-    features: [
-      { type: "Feature", geometry: { type: "LineString", coordinates: [lonLat(anchor, 10, 50), lonLat(anchor, 90, 50)] } },
-      { type: "Feature", geometry: { type: "MultiLineString", coordinates: [[lonLat(anchor, 50, 10), lonLat(anchor, 50, 40)]] } },
-    ],
-  });
-  assert.equal(lines.length, 2);
-  const options = {
-    size: 100, cell: 20, lat: 40, lon: -110, source: "plane", slope: 0.01, roughness: 0.03,
-    boundary: "south", storm: "triangular", minutes: 30, depth: 25,
-    lines, mesh: { minimumAngleDegrees: 25, smoothingPasses: 1, minimumTarget: 0, strictSizing: true },
-  };
-  const terrain = await getTerrain(options, () => {});
-  const withLines = buildSurface(await createMesh(), options, terrain);
-  const plain = buildSurface(await createMesh(), { ...options, lines: undefined }, terrain);
-  const report = JSON.parse(new TextDecoder().decode(withLines.inputs["mesh-report.json"]));
-  assert.equal(report.constraintLines, 2);
-  assert.ok(report.constraintAuditPassed);
-  assert.equal(report.resolvedOptions.minimumAngleDegrees, 25);
-  assert.equal(report.resolvedOptions.smoothingPasses, 1);
-  assert.ok(report.constraintSegments > JSON.parse(new TextDecoder().decode(plain.inputs["mesh-report.json"])).constraintSegments);
-  // a mesh vertex sits on each line end: (10, 50) is the first constraint point
-  const inp = new TextDecoder().decode(withLines.inputs["surface.inp"]);
-  const vertexRows = inp.split("[2D_VERTICES]")[1].split("[2D_TRIANGLES]")[0].trim().split("\n");
-  assert.ok(
-    vertexRows.some((row) => {
-      const [x, y] = row.split(" ").map(Number);
-      return Math.abs(x - 10) < 1e-6 && Math.abs(y - 50) < 1e-6;
-    }),
-    "no vertex at the constraint line end",
-  );
-  assert.throws(() => linesFromGeoJSON({ type: "Point", coordinates: [0, 0] }), /LineString/);
-  const result = await simulate(await create(), withLines);
-  assert.ok(Math.abs(result.balance.rainfallIn - 250) < 1e-4);
-});
-
 test("the model session edits through the catalog and the engine-written deck runs", async () => {
   const { ModelSession } = await import("../model.mjs");
   const bytes = await readFile(new URL("../examples/coupled.inp", import.meta.url));
@@ -474,154 +398,3 @@ test("attach a metric network, preserve both input decks and read its saved hydr
   assert.ok(plain.files[plain.report].length);
 });
 
-test("polygon holes exclude area and USGS samples retain their spatial order", async (t) => {
-  const { domainFromGeoJSON, lonLat } = await import("../surface.mjs");
-  const anchor = { lat: 40, lon: -110 };
-  const ring = (points) => points.map((p) => lonLat(anchor, ...p));
-  const area = domainFromGeoJSON({
-    type: "Polygon",
-    coordinates: [
-      ring([
-        [0, 0],
-        [100, 0],
-        [100, 100],
-        [0, 100],
-        [0, 0],
-      ]),
-      ring([
-        [40, 40],
-        [60, 40],
-        [60, 60],
-        [40, 60],
-        [40, 40],
-      ]),
-    ],
-  });
-  const options = {
-    ...area,
-    cell: 25,
-    source: "usgs",
-    storm: "uniform",
-    depth: 25,
-    minutes: 30,
-    roughness: 0.03,
-    slope: 0.01,
-    boundary: "walls",
-  };
-  t.mock.method(globalThis, "fetch", async (url) =>
-    usgsResponse(url, (lon, lat) => lat * 10),
-  );
-  const terrain = await getTerrain(options, () => {});
-  assert.ok(terrain.raster.heights.at(-1) > terrain.raster.heights[0]);
-  assert.ok(Object.keys(terrain.assets).length);
-  const result = await simulate(
-    await create(),
-    buildSurface(await createMesh(), options, terrain),
-  );
-  assert.ok(Math.abs(result.balance.rainfallIn - 240) < 1e-5);
-});
-
-test("3DEP acquisition retries dropped connections and server errors, not client errors", async (t) => {
-  const options = { lat: 40, lon: -110, size: 100, cell: 25, source: "usgs" };
-  let calls = 0;
-  t.mock.method(globalThis, "fetch", async (url) => {
-    calls++;
-    if (calls === 1) throw new TypeError("Failed to fetch");
-    if (calls === 2) return new Response("busy", { status: 503 });
-    return usgsResponse(url, () => 5);
-  });
-  const terrain = await getTerrain(options, () => {});
-  assert.equal(calls, 3); // one 3DEP request, retried twice
-  assert.ok(terrain.raster.heights.every((z) => z === 5));
-  calls = 0;
-  t.mock.method(globalThis, "fetch", async () => {
-    calls++;
-    return new Response("missing", { status: 404 });
-  });
-  await assert.rejects(getTerrain(options, () => {}), /HTTP 404/);
-  assert.equal(calls, 1);
-});
-
-test("a sparse 3DEP block is missing data, not elevation", async (t) => {
-  t.mock.method(globalThis, "fetch", async (url) => {
-    const tif = new Uint8Array(await usgsResponse(url, () => 7).arrayBuffer());
-    new DataView(tif.buffer).setUint32(8 + 2 + 12 * 8 + 8, 0, true); // strip byte count 0
-    return new Response(tif);
-  });
-  const options = { lat: 40, lon: -110, size: 100, cell: 25, source: "usgs" };
-  await assert.rejects(getTerrain(options, () => {}), /coverage is incomplete/);
-});
-
-test("Terrain Tiles decode gzipped 1-arc-second HGT rows from north to south", async (t) => {
-  const raw = Buffer.alloc(3601 * 3601 * 2);
-  for (let row = 0; row < 3601; row++)
-    for (let col = 0; col < 3601; col++)
-      raw.writeInt16BE(3600 - row, 2 * (row * 3601 + col));
-  const gz = gzipSync(raw);
-  const seen = [];
-  t.mock.method(globalThis, "fetch", async (url) => {
-    seen.push(url);
-    return new Response(gz);
-  });
-  const { lonLat } = await import("../surface.mjs");
-  const options = { lat: 40.2, lon: -109.8, size: 300, cell: 30, source: "skadi" };
-  const terrain = await getTerrain(options, () => {});
-  assert.deepEqual(seen, [
-    "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N40/N40W110.hgt.gz",
-  ]);
-  const n = terrain.raster.columns;
-  terrain.raster.heights.forEach((z, i) => {
-    const [, lat] = lonLat(options, (i % n) * terrain.raster.dx, Math.floor(i / n) * terrain.raster.dy);
-    assert.ok(Math.abs(z - (lat - 40) * 3600) < 1e-6);
-  });
-  assert.equal(terrain.assets["terrain/N40W110.hgt.gz"].length, gz.length);
-  assert.match(terrain.source, /Terrain Tiles/);
-});
-
-test("OpenTopography grids are sampled and the API key never enters the project", async (t) => {
-  const key = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
-  t.mock.method(globalThis, "fetch", async (url) => {
-    const q = new URL(url).searchParams;
-    if (q.get("API_Key") !== key) return new Response("Unauthorized", { status: 401 });
-    assert.equal(q.get("demtype"), "COP30");
-    assert.equal(q.get("outputFormat"), "AAIGrid");
-    const cell = 1 / 3600,
-      west = +q.get("west"),
-      south = +q.get("south");
-    const ncols = Math.ceil((+q.get("east") - west) / cell),
-      nrows = Math.ceil((+q.get("north") - south) / cell);
-    const rows = Array.from({ length: nrows }, (_, r) =>
-      Array.from({ length: ncols }, () => (10 * (south + (nrows - r - 0.5) * cell)).toFixed(6)).join(" "),
-    );
-    return new Response(
-      [`ncols ${ncols}`, `nrows ${nrows}`, `xllcorner ${west}`, `yllcorner ${south}`, `cellsize ${cell}`, "NODATA_value -9999", ...rows].join("\n"),
-    );
-  });
-  const options = {
-    lat: 40, lon: -110, size: 200, cell: 25, source: "opentopo", demtype: "COP30",
-    storm: "uniform", depth: 10, minutes: 30, roughness: 0.03, slope: 0.01, boundary: "walls",
-  };
-  await assert.rejects(getTerrain(options, () => {}, "wrong"), /rejected the API key/);
-  const terrain = await getTerrain(options, () => {}, key);
-  assert.ok(terrain.raster.heights.at(-1) > terrain.raster.heights[0]);
-  assert.ok(Math.abs(terrain.raster.heights[0] - 400) < 1e-3);
-  const project = buildSurface(await createMesh(), options, terrain);
-  const text = new TextDecoder();
-  for (const [name, bytes] of Object.entries(project.inputs))
-    assert.ok(!text.decode(bytes).includes(key), name + " contains the key");
-  assert.ok(project.inputs["terrain/opentopography-COP30.asc"]);
-});
-
-test("3DEP heights use the returned GeoTIFF georeference, not the requested extent", async (t) => {
-  t.mock.method(globalThis, "fetch", async (url) =>
-    usgsResponse(url, (lon, lat) => (lat - 40) * 1e6),
-  );
-  const { lonLat } = await import("../surface.mjs");
-  const options = { lat: 40, lon: -110, size: 100, cell: 25, source: "usgs" };
-  const terrain = await getTerrain(options, () => {});
-  const n = terrain.raster.columns;
-  terrain.raster.heights.forEach((z, i) => {
-    const [, lat] = lonLat(options, (i % n) * terrain.raster.dx, Math.floor(i / n) * terrain.raster.dy);
-    assert.ok(Math.abs(z - (lat - 40) * 1e6) < 0.01, `node ${i}: ${z}`);
-  });
-});

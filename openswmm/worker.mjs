@@ -1,7 +1,6 @@
 import { readHydrograph, readSeries, readSlices, readSurface } from "./series.mjs";
 import { simulate, runScenarios, ownBuffers } from "./simulation.mjs";
-import { buildSurface } from "./surface.mjs";
-import { getTerrain, terrainRaster } from "./terrain.mjs";
+import { terrainRaster } from "./terrain.mjs";
 import { placement } from "./crs.mjs";
 import { writeGeoTiff } from "./geotiff-write.mjs";
 // Run control: the stepping loop yields at every preview sample so these messages get through.
@@ -105,21 +104,6 @@ self.onmessage = async ({ data }) => {
       postMessage({ type: "status", message: "Writing the GeoTIFF…" });
       const tif = writeGeoTiff(r.dem, { epsg: data.epsg });
       postMessage({ type: "terrain-raster", tif, source: r.source, width: r.dem.width, height: r.dem.height, missing: r.missing }, [tif.buffer]);
-      return;
-    }
-    if (data.type === "build") {
-      const { default: create } = await import("./vendor/mesh/meshkit.mjs");
-      const terrain = await getTerrain(
-        data.options,
-        (message) => postMessage({ type: "status", message }),
-        data.apiKey,
-      );
-      postMessage({
-        type: "status",
-        message: "Triangulating terrain with MeshKit…",
-      });
-      const project = buildSurface(await create(), data.options, terrain);
-      postMessage({ type: "built", project });
       return;
     }
     // Live results, set before the engine loads so a change sent meanwhile is kept. A sweep draws nothing while it

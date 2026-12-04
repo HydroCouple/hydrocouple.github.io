@@ -1,5 +1,5 @@
 import { attachNetwork, networkInfo } from "./coupling.mjs";
-import { lonLat, domainFromGeoJSON, linesFromGeoJSON } from "./surface.mjs";
+import { lonLat } from "./surface.mjs";
 import { sketch, deckNetwork, ModelView } from "./view.mjs";
 import { addPalette } from "./edit-tools.mjs";
 import { LayerTree, contentOf } from "./layers.mjs";
@@ -1144,7 +1144,7 @@ function busy(on) {
   for (const id of [
     "example",
     "open",
-    "study",
+    "newprojecttb",
     "edit",
     "run",
     "archive",
@@ -1327,28 +1327,6 @@ function launch(data) {
             (warned ? " · " + warned + (warned > 1 ? " warnings" : " warning") : ""),
         );
         break;
-      case "built": {
-        end();
-        install(m.project);
-        persist();
-        let summary = "";
-        try {
-          const r = JSON.parse(decoder.decode(m.project.inputs["mesh-report.json"]));
-          summary =
-            " · " +
-            r.cells.toLocaleString() +
-            " cells · " +
-            r.vertices.toLocaleString() +
-            " vertices" +
-            (r.constraintLines ? " · " + r.constraintLines + " constraint lines" : "") +
-            (r.constraintAuditPassed ? " · constraints verified" : " · constraint audit failed") +
-            (r.sizeConflicts + r.transitionConflicts + r.edgeConflicts
-              ? " · " + (r.sizeConflicts + r.transitionConflicts + r.edgeConflicts) + " size exceptions"
-              : "");
-        } catch {}
-        status("Mesh generated" + summary + ". Review the domain and run the model.");
-        break;
-      }
       case "done":
         end();
         run = {
@@ -1919,153 +1897,6 @@ $("report").onclick = () => {
   pre.textContent = decoder.decode(run.files[run.report]);
   dialog("Run report", pre);
 };
-$("study").onclick = () => {
-  const form = $("studyform").content.cloneNode(true).querySelector("form"),
-    fields = form.elements;
-  const note = form.querySelector("#study-note");
-  fields.storm.onchange = () => {
-    const fixed = /^(scs|nrcs)-/.test(fields.storm.value);
-    if (fixed) fields.minutes.value = 1440;
-    fields.minutes.readOnly = fixed;
-  };
-  fields.source.onchange = () => {
-    const source = fields.source.value;
-    form.querySelector("#gridlabel").hidden = source !== "local";
-    form.querySelector("#tileslabel").hidden = source !== "tiles";
-    form.querySelector("#skadinote").hidden = source !== "skadi";
-    form.querySelector("#opentopolabel").hidden = source !== "opentopo";
-    fields.apikey.required = source === "opentopo";
-  };
-  // The OpenTopography key stays in this browser; it is never part of a project or its exports.
-  try {
-    fields.apikey.value = localStorage.getItem(topoKey) || "";
-  } catch {}
-  let domain = null;
-  fields.polygon.onchange = async () => {
-    try {
-      const file = fields.polygon.files[0];
-      domain = file ? domainFromGeoJSON(JSON.parse(await file.text())) : null;
-      if (domain) {
-        for (const k of ["lon", "lat", "size"]) fields[k].value = domain[k];
-        fields.boundary.value = "walls";
-      }
-      for (const k of ["lon", "lat", "size"]) fields[k].readOnly = !!domain;
-      pick.disabled = !!domain || !view.token;
-    } catch (e) {
-      fields.polygon.value = "";
-      domain = null;
-      for (const k of ["lon", "lat", "size"]) fields[k].readOnly = false;
-      note.textContent = e.message;
-    }
-  };
-  let lines = null;
-  fields.lines.onchange = async () => {
-    try {
-      const file = fields.lines.files[0];
-      lines = file ? linesFromGeoJSON(JSON.parse(await file.text())) : null;
-      note.textContent = lines ? lines.length + " constraint line(s) loaded." : "";
-    } catch (e) {
-      fields.lines.value = "";
-      lines = null;
-      note.textContent = e.message;
-    }
-  };
-  const pick = form.querySelector("#pick");
-  pick.disabled = !view.token;
-  pick.onclick = async () => {
-    try {
-      // Use a provisional geographic reference for picking without drawing existing local geometry.
-      $("dialog").close();
-      showGeometry(
-        { x: [], y: [], cells: [] },
-        anchorPlacement({ lat: +fields.lat.value, lon: +fields.lon.value }),
-      );
-      layers.setVisible("basemap", true);
-      await basemapJob;
-      if (!layers.visible("basemap")) throw new Error(layers.note("basemap"));
-      const restoreView = () => {
-        view.onPick = null;
-        document.removeEventListener("keydown", cancel);
-        basemapsOff();
-        showGeometry(run?.geometry ? withBed(run.geometry) : preview, placed);
-        busy(false);
-        dialog("New surface study", form);
-      };
-      const cancel = (e) => {
-        if (e.key === "Escape") restoreView();
-      };
-      document.addEventListener("keydown", cancel);
-      view.onPick = (coordinates) => {
-        fields.lat.value = coordinates.lat.toFixed(6);
-        fields.lon.value = coordinates.lng.toFixed(6);
-        restoreView();
-      };
-      busy(true);
-      $("stop").hidden = true;
-      status("Select the southwest corner. Escape cancels.");
-    } catch (e) {
-      basemapsOff();
-      await basemapJob;
-      showGeometry(run?.geometry ? withBed(run.geometry) : preview, placed);
-      dialog("New surface study", form);
-      feedback(e);
-    }
-  };
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    try {
-      const options = Object.fromEntries(new FormData(form));
-      for (const key of [
-        "lat",
-        "lon",
-        "size",
-        "cell",
-        "minutes",
-        "depth",
-        "roughness",
-        "slope",
-      ])
-        options[key] = Number(options[key]);
-      delete options.grid;
-      delete options.polygon;
-      delete options.tiles;
-      delete options.apikey;
-      delete options.lines;
-      options.mesh = {
-        minimumAngleDegrees: Number(options.angle),
-        smoothingPasses: Number(options.smoothing),
-        minimumTarget: Number(options.mincell),
-        strictSizing: options.strict === "on",
-      };
-      for (const key of ["angle", "smoothing", "mincell", "strict"]) delete options[key];
-      if (lines) options.lines = lines;
-      if (options.source !== "opentopo") delete options.demtype;
-      if (domain) Object.assign(options, domain);
-      if (options.source === "tiles") {
-        options.tiles = {};
-        for (const file of fields.tiles.files)
-          options.tiles[file.name] = new Uint8Array(await file.arrayBuffer());
-      }
-      let apiKey;
-      if (options.source === "opentopo") {
-        apiKey = fields.apikey.value.trim();
-        try {
-          localStorage.setItem(topoKey, apiKey);
-        } catch {}
-      }
-      if (options.source === "local") {
-        const file = fields.grid.files[0];
-        if (!file) throw new Error("Select a local elevation grid.");
-        options.grid = JSON.parse(await file.text());
-      }
-      $("dialog").close();
-      launch({ type: "build", options, apiKey });
-    } catch (error) {
-      feedback(error);
-    }
-  };
-  dialog("New surface study", form);
-};
 
 // Panels: open/closed and the side panels' widths are remembered in this browser (panels.mjs);
 // the map redraws through its canvas ResizeObserver when they change.
@@ -2456,15 +2287,21 @@ $("input").addEventListener("cancel", () => {
   if (!project) openDefault();
 });
 // A surface study and a coupling start from a model in the workbench.
-for (const [id, target] of [
-  ["wstudy", "study"],
-  ["wattach", "attach"],
-])
-  $(id).onclick = async () => {
-    $("welcome").close();
-    await openDefault();
-    $(target).click();
-  };
+// A coupling starts from a model in the workbench.
+$("wattach").onclick = async () => {
+  $("welcome").close();
+  await openDefault();
+  $("attach").click();
+};
+// New project (B8: in place of New surface study, the welcome's and the toolbar's).
+$("wnew").onclick = () => {
+  choosing = true; // the welcome closing is a choice
+  $("welcome").close();
+  newProject()
+    .catch(feedback)
+    .finally(() => (choosing = false));
+};
+$("newprojecttb").onclick = () => newProject().catch(feedback);
 for (const card of document.querySelectorAll("#welcome .ex"))
   card.onclick = () => {
     if (job) return;
