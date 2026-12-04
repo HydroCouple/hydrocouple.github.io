@@ -1551,6 +1551,27 @@ pre {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/* Design storm (Plan B6). */
+.storm-form {
+  display: grid;
+  gap: 10px;
+  min-width: min(440px, 82vw);
+}
+.storm-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+.storm-form .hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.storm-form .actions {
+  display: flex;
+  justify-content: flex-end;
+}
 /* Fetch terrain (Plan B5): source, area, cell size, name and the estimate. */
 .terrain-form {
   display: grid;

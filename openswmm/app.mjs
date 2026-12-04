@@ -940,6 +940,58 @@ async function fetchTerrain() {
   dialog("Fetch terrain", form);
 }
 $("fetchterrain").onclick = () => fetchTerrain().catch(feedback);
+// ---- B6: Design storm… — the study form's hyetographs as a rain gage and its time series in the model ------------
+const stormShapes = [
+  ["triangular", "Triangular · central peak"],
+  ["uniform", "Uniform intensity"],
+  ["scs-i", "SCS Type I · 24 h"],
+  ["scs-ia", "SCS Type IA · 24 h"],
+  ["scs-ii", "SCS Type II · 24 h"],
+  ["scs-iii", "SCS Type III · 24 h"],
+  ["nrcs-mse3", "NRCS MSE3 · 24 h"],
+  ["huff-1", "Huff quartile 1 · Midwest"],
+  ["huff-2", "Huff quartile 2 · Midwest"],
+  ["huff-3", "Huff quartile 3 · Midwest"],
+  ["huff-4", "Huff quartile 4 · Midwest"],
+];
+/** Forcing → Design storm…: shape, depth, duration and step; read by a rain gage (a new one at the map's center). */
+function designStorm() {
+  $("forcepop").hidePopover?.();
+  if (!project || !editor.summary) return status("Open a model first: a design storm is a rain gage and its time series in the model.");
+  const si = ["CMS", "LPS", "MLD"].includes(plotFlowUnits),
+    gages = preview.gages || [];
+  const form = document.createElement("form");
+  form.className = "storm-form";
+  const opt = (v, t) => '<option value="' + v + '">' + t + "</option>";
+  form.innerHTML =
+    '<label>Storm shape<select name="shape">' + stormShapes.map(([v, t]) => opt(v, t)).join("") + "</select></label>" +
+    '<label>Total rainfall (' + (si ? "mm" : "in") + ')<input name="depth" type="number" min="0.01" step="any" value="' + (si ? 25 : 1) + '" required /></label>' +
+    '<label>Duration (minutes)<input name="minutes" type="number" min="5" step="5" value="60" required /></label>' +
+    '<label>Time step (minutes)<input name="interval" type="number" min="1" step="1" value="5" required /></label>' +
+    '<label>Read by<select name="gage">' + opt("", "A new rain gage at the map's center") + gages.map((g) => opt(g, g)).join("") + "</select></label>" +
+    '<label>Time series name<input name="name" value="STORM" required /></label>' +
+    '<p class="hint">Look the depth up at the <a href="https://hdsc.nws.noaa.gov/pfds/" target="_blank" rel="noopener">NOAA Atlas 14 PFDS</a> for the site. 24-hour shapes need 1,440 minutes. The run ends an hour after the storm when it would end sooner.</p>' +
+    '<div class="actions"><button type="submit" class="tb primary">Add the storm</button></div>';
+  const f = form.elements;
+  f.shape.onchange = () => {
+    if (/^(scs|nrcs)/.test(f.shape.value)) f.minutes.value = 1440;
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const w = $("plot").clientWidth,
+      h = $("plot").clientHeight,
+      [x, y] = view.unproject(w / 2, h / 2) || [0, 0];
+    try {
+      const r = await editor.designStorm({ shape: f.shape.value, depth: +f.depth.value, minutes: +f.minutes.value, interval: +f.interval.value, gage: f.gage.value || null, x, y, name: f.name.value.trim() });
+      $("dialog").close();
+      status("Design storm " + r.series + " read by " + r.gage + "; the run ends " + r.end.slice(0, 16).replace("T", " ") + ". Apply to model, or Run (which applies it).");
+    } catch (err) {
+      form.querySelector(".hint").textContent = err.message || String(err);
+    }
+  };
+  dialog("Design storm", form);
+}
+$("designstorm").onclick = () => designStorm();
 $("addraster").addEventListener("click", () => closeMenus());
 $("rasterinput").onchange = async () => {
   const file = $("rasterinput").files[0];

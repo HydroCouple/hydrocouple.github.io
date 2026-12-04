@@ -2,6 +2,7 @@
 // (catalog field paths) and the INP deck becomes a derived artifact written by the engine.
 import { Solver, FIELDS, catalog, NodeType, LinkType, TableType, PatternType, XSectShape, FlowUnits, ConcentrationUnits, LidType, LidExtraField, InletType, GrateType, ThroatType, OutfallType, DividerType, OrificeType, WeirType, OutletRatingType, GageRainType, WeirView, InfilModel, InletPlacement, UserFlagType, StorageShape, EngineState } from "./vendor/engine/index.js";
 import { localPath } from "./simulation.mjs";
+import { rainfall } from "./surface.mjs";
 import { parseLabels, labelsText } from "./labels.mjs";
 import { propertyGroups, applyGroup, replacedRows } from "./properties.mjs";
 import { sectionKinds, sectionGroups, applySection, reportOptions } from "./sections.mjs";
@@ -2804,6 +2805,40 @@ export class ModelSession {
       throw new Error("The model refused the selected binding; no changes were retained. " + (e.message || e));
     }
     return { before: { token } };
+  }
+  /**
+   * Design storm (Plan B6; the New surface study form's storm as a model edit): one of the 11 hyetograph shapes
+   * (surface.mjs rainfall: `depth` over `minutes` in `interval`-minute blocks, in the model's rainfall unit: mm for SI
+   * flow units, in for US) as a new INTENSITY time series from the simulation's start, read by the rain gage `gage`
+   * or a new one at (x, y); the run's end moves to an hour after the storm when it ends sooner. One edit, undone
+   * from the deck as it was (as Use in model). Returns {before: {token}, gage, series, end}.
+   */
+  designStorm(p) {
+    const s = this.solver,
+      interval = Number(p.interval) || 5,
+      rows = rainfall(p.shape, Number(p.depth), Number(p.minutes), interval),
+      name = validName(p.name || "STORM");
+    if (range(s.tables.length).some((i) => s.tables.getType(i) === TableType.TIMESERIES && same(s.tables.getId(i), name))) throw new Error("A time series named " + name + " already exists: choose another name.");
+    if (p.gage && !this.observationTargets().gages.includes(p.gage)) throw new Error("No rain gage " + p.gage + ".");
+    const token = this.entry.replace(/[^/]*$/, "") + ".undo-" + (this.undoSeq = (this.undoSeq || 0) + 1) + ".inp";
+    this.solver.write(token);
+    try {
+      const start = s.editor.startDatetime.getTime();
+      s.tables.addTimeseries(name);
+      s.tables.asTimeseries(name).replacePoints(rows.map((r) => [oadate(new Date(start + r.minutes * 60000)), r.intensity]));
+      const gage = p.gage || this.addGage(p.x, p.y).id;
+      const g = s.gages.get(gage);
+      g.dataSource = 0; // TIMESERIES
+      g.timeseries = name;
+      g.rainType = GageRainType.INTENSITY;
+      g.rainInterval = interval * 60;
+      const wanted = start + (Number(p.minutes) + 60) * 60000;
+      if (s.editor.endDatetime.getTime() < wanted) s.editor.endDatetime = new Date(wanted);
+      return { before: { token }, gage, series: name, end: s.editor.endDatetime.toISOString() };
+    } catch (e) {
+      this.restore(token);
+      throw new Error("The model refused the design storm; no changes were kept. " + (e.message || e));
+    }
   }
   /** Generated gages no longer used, with their series (after the objects moved, so nothing points at them). */
   removeStaleGages(plan) {

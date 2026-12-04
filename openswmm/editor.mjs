@@ -181,7 +181,7 @@ export class Editor {
     for (const p of this.pending.values()) p.reject(new Error(reason));
     this.pending.clear();
     this.token = {};
-    const mapped = this.edits.some((e) => e.op === "map"),
+    const mapped = this.edits.some((e) => e.op === "map" || e.op === "storm"),
       meshed = this.edits.some((e) => e.op === "meshadopt"); // the map shows the session's mesh: the project's again
     this.edits = [];
     if (mapped || meshed) this.onDiscard?.(meshed);
@@ -735,6 +735,16 @@ export class Editor {
     const r = await this.call("useObservations", prepared);
     this.edits.push({ op: "useseries", kind: $("objkind").value, key: null, before: r.before });
     await this.refresh($("objkind").value, null);
+  }
+  /**
+   * Design storm (B6): the hyetograph as a new time series read by a rain gage (a new one at the given point); one
+   * edit, undone from the deck as it was (as Use in model), the lists and the map drawn again either way.
+   */
+  async designStorm(spec) {
+    const r = await this.call("designStorm", spec);
+    this.edits.push({ op: "storm", kind: "gage", key: r.gage, before: r.before });
+    await this.afterMapEdit({ kind: "gage", id: r.gage, type: "rain gage" }); // the lists and the map (a new gage)
+    return r;
   }
   async openGageAssign() {
     const selection = () => {
@@ -1642,6 +1652,10 @@ export class Editor {
       else if (edit.op === "autocouple") await this.call("restoreVertexCouplings", edit.before);
       else if (edit.op === "gageassign") await this.call("restoreGageAssignment", edit.before);
       else if (edit.op === "useseries") await this.call("restore", edit.before.token); // A3: the deck as it was
+      else if (edit.op === "storm") {
+        await this.call("restore", edit.before.token); // B6: the deck as it was, the map with it
+        return this.afterMapEdit(null);
+      }
       else if (edit.op === "meshassign") await this.call("restoreMeshData", edit.before); // R2: every field put back
       else if (edit.op === "aquiferassign") await this.call("restoreAquifer", edit.before); // R3a: the appended rows and the tags
       else if (edit.op === "rowassign") await this.call("restoreRows", edit.before); // R3b: the section's rows and the tags
