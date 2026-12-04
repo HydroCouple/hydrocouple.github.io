@@ -19,7 +19,7 @@ import { meshAssignPlan, assignMeshData, restoreMeshData, infilLookupPlan, assig
 import { aquiferTargets, surfaceTargets, gwQualityTarget, unitText, groundwaterLock, qualityLock, aquiferAssignPlan, assignAquifer, restoreAquifer, rowAssignPlan, assignRows, restoreRows } from "./spatial-assign.mjs";
 import { sourceTarget, sourceUnits, seriesNames, sourceAssignPlan, assignSources, restoreSources } from "./source-assign.mjs";
 import { reviewTargets, processChoices, processPlan, assignProcess, restoreProcess, ownershipPlan, assignOwnership, restoreOwnership } from "./gw-reviews.mjs";
-import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups } from "./edge-groups.mjs";
+import { edgeGroups, applyEdgeGroup, copyEdgeGroup, restoreEdgeGroups, outletEdges } from "./edge-groups.mjs";
 import { vertexGroups, applyVertexGroup, autoCouple, restoreVertexCouplings } from "./vertex-groups.mjs";
 import { replaceOwn } from "./table-groups.mjs";
 import { meshNetwork, topologyReplacementError, adoptedDeck } from "./mesh-adopt.mjs";
@@ -2839,6 +2839,28 @@ export class ModelSession {
       this.restore(token);
       throw new Error("The model refused the design storm; no changes were kept. " + (e.message || e));
     }
+  }
+  /**
+   * Outlets after Generate mesh (B7): NORMAL_FLOW with friction slope `slope` on the outer edges `where` says (south-
+   * facing or the whole perimeter). Returns {group, targets, before}: what restoreEdgeGroups takes to put them back
+   * (an "edgecopy" edit's undo); a refusal part way puts back those already set.
+   */
+  setOutlets(where, slope) {
+    const targets = outletEdges(this, where);
+    if (!targets.length) throw new Error(where === "south" ? "No outer edge of the mesh faces south: choose the whole perimeter." : "The mesh has no outer edge.");
+    const values = (key) => Object.fromEntries(edgeGroups(this, key).find((g) => g.key === "boundary").fields.map((f) => [f.name, f.value]));
+    const before = targets.map(values),
+      done = [];
+    try {
+      for (const key of targets) {
+        applyEdgeGroup(this, key, "boundary", { type: "NORMAL_FLOW", slope, group: "" });
+        done.push(key);
+      }
+    } catch (e) {
+      restoreEdgeGroups(this, "boundary", done, before.slice(0, done.length));
+      throw e;
+    }
+    return { group: "boundary", targets, before };
   }
   /** Generated gages no longer used, with their series (after the objects moved, so nothing points at them). */
   removeStaleGages(plan) {

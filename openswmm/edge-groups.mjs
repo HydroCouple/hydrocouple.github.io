@@ -328,6 +328,30 @@ export function copyEdgeGroup(session, key, group, targets) {
   }
   return { group, targets: done, before };
 }
+/**
+ * Outlets after Generate mesh (Plan B7; the New surface study form's outlets): the mesh's outer edges facing south
+ * (`where` "south": the outward normal, away from the edge's own cell, within 45° of south) or all of them
+ * ("perimeter"), as edge names.
+ */
+export function outletEdges(session, where) {
+  const c = session.cells,
+    outer = edgesOf(session).filter((e) => e.exterior);
+  if (where === "perimeter") return outer.map(edgeKey);
+  if (where !== "south") throw new Error("Choose where the outlets are.");
+  return outer
+    .filter((e) => {
+      const verts = c.verts[e.cell],
+        cx = verts.reduce((s, v) => s + c.vx[v], 0) / verts.length,
+        cy = verts.reduce((s, v) => s + c.vy[v], 0) / verts.length;
+      let nx = c.vy[e.b] - c.vy[e.a],
+        ny = -(c.vx[e.b] - c.vx[e.a]);
+      // Outward: away from the cell's center.
+      if (nx * ((c.vx[e.a] + c.vx[e.b]) / 2 - cx) + ny * ((c.vy[e.a] + c.vy[e.b]) / 2 - cy) < 0) [nx, ny] = [-nx, -ny];
+      const length = Math.hypot(nx, ny);
+      return length > 0 && -ny / length >= Math.SQRT1_2;
+    })
+    .map(edgeKey);
+}
 /** Put edges' groups back (the `before` of `copyEdgeGroup`). */
 export function restoreEdgeGroups(session, group, targets, before) {
   targets.forEach((t, k) => applyEdgeGroup(session, t, group, before[k]));

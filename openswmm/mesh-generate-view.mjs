@@ -207,6 +207,12 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     ),
   );
   // ---- Hydraulics
+  // B7: the study form's outlets, set after the mesh is adopted.
+  const outletWhere = select([["none", "None (closed walls)"], ["south", "Outer edges facing south"], ["perimeter", "The whole outer perimeter"]], o.outlets?.where ?? "none", "Outlets"),
+    outletSlope = num(o.outlets?.slope ?? 0.01, { min: "0", ariaLabel: "Outlet friction slope" });
+  const outletSync = () => (outletSlope.disabled = outletWhere.value === "none");
+  outletWhere.addEventListener("change", outletSync);
+  outletSync();
   const mannings = num(o.mannings, { min: "0.001", max: "1", ariaLabel: "Manning's n" }),
     initialMode = select([["depth", "Depth"], ["hgl", "Water surface elevation (HGL)"]], o.initial.mode, "Initial condition"),
     initialValue = num(o.initial.value, { ariaLabel: "Initial value", placeholder: "0" });
@@ -234,6 +240,12 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     "div",
     { className: "mesh-panel" },
     group("Initial cell values", row("Roughness (Manning's n)", mannings), row("Initial condition", initialMode), row("Value", initialValue, unit)),
+    group(
+      "Outlets",
+      el("p", { className: "hint", textContent: "Normal-flow outlets on the new mesh's outer edges, set after it is adopted (Undo takes them off first). Edges facing south: their outward direction within 45° of south." }),
+      row("Outlets", outletWhere),
+      row("Friction slope", outletSlope),
+    ),
     group(
       "Region defaults",
       el("p", { className: "hint", textContent: "A blank column inherits the * row. Infiltration is a [2D_INFILTRATION_DEFAULTS] row tail, for example HORTON 3 0.5 4 7 0 LOST; blank writes none." }),
@@ -350,6 +362,7 @@ export function meshGenerateView({ options, unit, zMetersPerUnit, unitNote, bloc
     trimTurn: value(trimTurn),
     trimDeviation: value(trimDeviation),
     mannings: value(mannings),
+    outlets: { where: outletWhere.value, slope: value(outletSlope) },
     initial: { mode: initialMode.value, value: value(initialValue) },
     regions: [...regionRows].map(([tag, r]) => ({ tag, n: r.n.value, value: r.value.value, infiltration: r.infiltration.value })),
     quads: {

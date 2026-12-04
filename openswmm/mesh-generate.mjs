@@ -208,6 +208,7 @@ export function meshDefaults(unitSystem, entry = "model.inp") {
     mannings: 0.035,
     initial: { mode: "depth", value: 0 },
     regions: [], // [{tag, n, value, infiltration}]; "*" carries an infiltration row only
+    outlets: { where: "none", slope: 0.01 }, // B7: NORMAL_FLOW on south-facing outer edges or the whole perimeter
     // M2c: the desktop's default quad mode (corridors, strips and open blocks), regions, corridors.
     quads: { mode: "blocks", requireMapped: false, regionLayer: "", regionSubcatchments: "", corridors: [], conduitStripWidth: us ? 10 : 3.048, streetQuads: true, planning: "legacy" },
     output: "file",

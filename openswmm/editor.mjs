@@ -986,8 +986,19 @@ export class Editor {
           return { error: e.message || String(e), lines: reportLines(out.report) };
         }
         this.edits.push({ op: "meshadopt", kind: "cell", key: null, before: adopted.before });
+        // B7: outlets on the adopted mesh's outer edges, one more edit (undone before the mesh).
+        let outlets = "";
+        if (o.outlets?.where && o.outlets.where !== "none") {
+          try {
+            const r = await this.call("setOutlets", o.outlets.where, o.outlets.slope);
+            this.edits.push({ op: "edgecopy", group: r.group, targets: r.targets, before: r.before });
+            outlets = " Outlets: normal flow on " + r.targets.length.toLocaleString("en-US") + " outer edge" + (r.targets.length === 1 ? "" : "s") + " (slope " + o.outlets.slope + ").";
+          } catch (e) {
+            outlets = " No outlets were set: " + (e.message || e);
+          }
+        }
         await this.meshChanged();
-        return { summary: "Generated " + out.report.cells.toLocaleString("en-US") + " cells; the model uses the new mesh (Undo puts the old one back).", lines: reportLines(out.report, { adopted, meshFile: a.meshFile }) };
+        return { summary: "Generated " + out.report.cells.toLocaleString("en-US") + " cells; the model uses the new mesh (Undo puts the old one back)." + outlets, lines: reportLines(out.report, { adopted, meshFile: a.meshFile }) };
       },
       onCancel: () => this.cancelMesh?.(),
       onClose: () => {
@@ -1642,7 +1653,11 @@ export class Editor {
     try {
       if (edit.op === "cells") await this.call("restoreAll", edit.path, edit.before);
       else if (edit.op === "cellset") await this.call("restoreCells", edit.path, edit.cells, edit.before);
-      else if (edit.op === "edgecopy") await this.call("restoreEdgeGroups", edit.group, edit.targets, edit.before);
+      else if (edit.op === "edgecopy") {
+        await this.call("restoreEdgeGroups", edit.group, edit.targets, edit.before);
+        // While a generated mesh is pending the map shows the session's mesh (B7's outlets): draw it again.
+        if (this.edits.some((e) => e.op === "meshadopt")) await this.meshChanged();
+      }
       else if (edit.op === "record") await this.call("setRecord", edit.kind, edit.key, edit.before);
       else if (edit.op === "rules") await this.call("setRules", edit.before);
       else if (edit.op === "events") await this.call("setEvents", edit.before);
