@@ -38,6 +38,8 @@ import { hotStartView } from "./hotstart-view.mjs";
 import { vertexValues } from "./depth-style.mjs";
 import { scenarioPanel } from "./scenarios.mjs";
 import { dataPanel } from "./data-panel.mjs";
+import { storageSummary, storageLine } from "./storage.mjs";
+import { storagePanel } from "./storage-view.mjs";
 import { readCollections } from "./observations.mjs";
 import { observationsView } from "./observations-view.mjs";
 import { assignmentView } from "./assignment-view.mjs";
@@ -428,6 +430,7 @@ function feedback(error) {
   status(error.message || String(error));
 }
 function persist() {
+  showStorageLine();
   save(project, run)
     .then(refreshRecent)
     .catch(() =>
@@ -507,6 +510,7 @@ function install(p, r = null) {
   preview = sketch(decoder.decode(p.inputs[p.entry]), p.inputs, p.entry.slice(0, p.entry.lastIndexOf("/") + 1));
   $("inspentry").textContent = p.entry;
   $("inspinputs").textContent = Object.keys(p.inputs).length;
+  showStorageLine();
   $("inspcells").textContent = preview.cells.length || "—";
   $("insplinks").textContent = preview.links.length || "—";
   $("inspsplit").textContent = p.split
@@ -1759,38 +1763,34 @@ $("archive").onclick = async () => {
     feedback(e);
   }
 };
-$("files").onclick = () => {
-  const list = document.createElement("div");
-  // O4: the desktop's Inspect Hot-Start File…, for a local file or (Inspect, below) a hot-start file of the project or the run.
-  const pick = Object.assign(document.createElement("button"), { type: "button", textContent: "Inspect a hot-start file…" });
-  pick.onclick = chooseHotStart;
-  list.append(pick);
-  for (const [title, files] of [
-    ["Inputs", project.inputs],
-    ["Outputs", run?.files || {}],
-  ]) {
-    const heading = document.createElement("h3");
-    heading.textContent = title;
-    list.append(heading);
-    const ul = document.createElement("ul");
-    list.append(ul);
-    for (const [path, bytes] of Object.entries(files)) {
-      const li = document.createElement("li"),
-        a = document.createElement("button");
-      a.textContent = path + " · " + bytes.byteLength.toLocaleString() + " B";
-      a.onclick = () => download(new Blob([bytes]), path.split("/").pop());
-      li.append(a);
-      if (hotStartKind(bytes)) {
-        const inspect = Object.assign(document.createElement("button"), { type: "button", textContent: "Inspect" });
-        inspect.setAttribute("aria-label", "Inspect " + path);
-        inspect.onclick = () => inspectHotStart(path, bytes);
-        li.append(" ", inspect);
-      }
-      ul.append(li);
-    }
-  }
-  dialog("Local files", list);
-};
+// D2: "Where your files are" (the rail's Files and the status bar's storage line): where the inputs and outputs are
+// kept, the files (each downloads; Inspect for a hot-start file, O4), and what leaves this device.
+async function showStorage() {
+  const ask = (f) => (f ? f.call(navigator.storage).catch(() => null) : Promise.resolve(null));
+  const [estimate, persisted] = await Promise.all([ask(navigator.storage?.estimate), ask(navigator.storage?.persisted)]);
+  dialog(
+    "Where your files are",
+    storagePanel({
+      summary: project ? storageSummary(project, run) : null,
+      estimate,
+      persisted,
+      site: location.host,
+      on: {
+        download: (path, bytes) => download(new Blob([bytes]), path.split("/").pop()),
+        inspect: inspectHotStart,
+        isHotStart: (bytes) => !!hotStartKind(bytes),
+        pickHotStart: chooseHotStart,
+        exportProject: () => $("archive").click(),
+      },
+    }),
+  );
+}
+$("files").onclick = showStorage;
+$("storagebtn").onclick = showStorage;
+/** The status bar's storage line (D2), after the project or its run changes. */
+function showStorageLine() {
+  $("storagetext").textContent = storageLine(project ? storageSummary(project, run) : null);
+}
 /** Choose a local file to inspect as a hot-start file (O4). */
 function chooseHotStart() {
   const input = Object.assign(document.createElement("input"), { type: "file" });

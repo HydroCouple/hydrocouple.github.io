@@ -1234,6 +1234,63 @@ dialog:has(.observations) {
   color: var(--flag);
   font-weight: 600;
 }
+/* D2: where the files are (opens the panel). */
+.status .storage {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 9px;
+  border: 1px solid rgba(201, 220, 238, 0.35);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--bar-ink);
+  font: inherit;
+  cursor: pointer;
+}
+.status .storage:hover,
+.status .storage:focus-visible {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+.status .storage svg {
+  width: 12px;
+  height: 12px;
+}
+.storage-where {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.storage-where b {
+  display: block;
+  margin-bottom: 2px;
+}
+.storage-where p {
+  margin: 4px 0 0;
+}
+.storage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+#content .storage-network li {
+  margin: 6px 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+.storage-network li b {
+  color: var(--ink);
+}
+.storage-network .hosts {
+  font: 11px var(--mono);
+  color: var(--ink-mute);
+}
 
 /* Dialogs */
 dialog {
@@ -1772,7 +1829,7 @@ pre {
   .actions {
     margin-left: 0;
   }
-  .status > :not(.demo) {
+  .status > :not(.demo, .storage) {
     display: none;
   }
   .welcome {
