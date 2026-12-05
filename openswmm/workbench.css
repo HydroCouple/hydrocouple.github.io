@@ -1230,6 +1230,10 @@ dialog:has(.observations) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.status .demo {
+  color: var(--flag);
+  font-weight: 600;
+}
 
 /* Dialogs */
 dialog {
@@ -1487,6 +1491,19 @@ pre {
   display: block;
   color: var(--ink);
   margin-bottom: 4px;
+}
+/* D1: the demo disclaimer (shown on narrow screens too, unlike .wnote). */
+.wdemo {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--flag-soft);
+  color: var(--flag-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.wdemo b {
+  margin-right: 4px;
 }
 .whead {
   display: flex;
@@ -1755,7 +1772,7 @@ pre {
   .actions {
     margin-left: 0;
   }
-  .status {
+  .status > :not(.demo) {
     display: none;
   }
   .welcome {

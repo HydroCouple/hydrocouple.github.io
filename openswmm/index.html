@@ -6,6 +6,7 @@
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <meta name="theme-color" content="#0a1c2e" />
     <title>OpenSWMM workbench · HydroCouple</title>
+    <link rel="icon" href="./vendor/brand/hydrocouple.png" />
     <link rel="stylesheet" href="./workbench.css" />
   </head>
   <body>
@@ -263,6 +264,7 @@
 
       <footer class="status">
         <span id="engine"></span>
+        <span class="demo">Demo: not for production work</span>
         <span>Models, results and exports stay on this device</span>
         <span class="spacer"></span>
         <span id="viewstatus"></span>
@@ -283,6 +285,7 @@
           <img src="./vendor/brand/hydrocouple.png" alt="" />
           <div><h2 id="welcometitle">OpenSWMM</h2><small>Browser workbench · HydroCouple</small></div>
         </div>
+        <p class="wdemo" role="note"><b>Demo</b> This browser workbench is a demonstration and is not for production work.</p>
         <button class="act" id="wcontinue" hidden><span class="ic"><svg aria-hidden="true"><use href="#i-play" /></svg></span><div><b>Continue <span id="wlastname"></span></b><span id="wlastnote">Reopen the project kept in this browser</span></div></button>
         <button class="act" id="wopen"><span class="ic"><svg aria-hidden="true"><use href="#i-folder" /></svg></span><div><b>Open model files</b><span>An INP with its rainfall, time series, mesh and hot-start files, or a project ZIP exported earlier</span></div></button>
         <button class="act" id="wnew"><span class="ic"><svg aria-hidden="true"><use href="#i-plus" /></svg></span><div><b>New project</b><span>A blank model on the map: add layers, draw a domain, fetch terrain and a design storm, generate a mesh</span></div></button>

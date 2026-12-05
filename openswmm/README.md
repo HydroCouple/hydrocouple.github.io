@@ -1,6 +1,6 @@
 # OpenSWMM browser workbench
 
-This folder serves the website’s `/openswmm/` page. JavaScript module workers run the pinned OpenSWMM engine and the Qt-free MeshKit mesher on the local device. Asset URLs are relative to this folder. The site navigation and the return link to HydroCouple are the integration points.
+This folder serves the website’s `/openswmm/` page. JavaScript module workers run the pinned OpenSWMM engine and the Qt-free MeshKit mesher on the local device. Asset URLs are relative to this folder. The site navigation and the return link to HydroCouple are the integration points. The workbench is a demo, not for production work: the welcome and the status bar say so, and the browser tab shows the HydroCouple icon.
 
 ## Use the workbench
 
