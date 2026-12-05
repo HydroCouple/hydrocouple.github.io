@@ -2286,12 +2286,25 @@ $("input").addEventListener("cancel", () => {
   choosing = false;
   if (!project) openDefault();
 });
-// A surface study and a coupling start from a model in the workbench.
-// A coupling starts from a model in the workbench.
+// Couple a 1D network (C1, owner decision): the open model when it is an uncoupled surface, else the sloping-plane
+// example first; then the Couple dialog on it.
 $("wattach").onclick = async () => {
+  if (job) return;
+  choosing = true; // the welcome closing is a choice
   $("welcome").close();
-  await openDefault();
-  $("attach").click();
+  try {
+    if (!preview.cells?.length || preview.links?.length) {
+      $("example").value = "surface";
+      await example("surface");
+      persist();
+    }
+    $("attach").click();
+  } catch (e) {
+    feedback(e);
+    if (!project) openDefault();
+  } finally {
+    choosing = false;
+  }
 };
 // New project (B8: in place of New surface study, the welcome's and the toolbar's).
 $("wnew").onclick = () => {
