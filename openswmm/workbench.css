@@ -1230,9 +1230,19 @@ dialog:has(.observations) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.status .demo {
-  color: var(--flag);
-  font-weight: 600;
+/* D3: the demo badge in the top bar, red on the blue band (owner); "Demo" alone on phone-width screens. */
+.top .chip.demo {
+  display: block; /* one run of text, as .chip.project: the flex chip split "Demo" from the rest */
+  line-height: 24px;
+  background: #c62828;
+  border: 1px solid #ff8a80;
+  color: #fff;
+  font-weight: 700;
+}
+@media (max-width: 560px) {
+  .chip.demo .more {
+    display: none;
+  }
 }
 /* D2: where the files are (opens the panel). */
 .status .storage {
@@ -1549,13 +1559,14 @@ pre {
   color: var(--ink);
   margin-bottom: 4px;
 }
-/* D1: the demo disclaimer (shown on narrow screens too, unlike .wnote). */
+/* D1: the demo disclaimer (shown on narrow screens too, unlike .wnote); red (D3). */
 .wdemo {
   margin: 0;
   padding: 10px 12px;
+  border: 1px solid var(--danger-line);
   border-radius: 10px;
-  background: var(--flag-soft);
-  color: var(--flag-ink);
+  background: var(--danger-soft);
+  color: var(--danger-ink);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -1829,7 +1840,7 @@ pre {
   .actions {
     margin-left: 0;
   }
-  .status > :not(.demo, .storage) {
+  .status > :not(.storage) {
     display: none;
   }
   .welcome {
