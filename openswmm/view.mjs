@@ -3,7 +3,7 @@ import { pickAt, pickInRect, pickInPolygon, modeFor, describeSelection, segmentD
 import { classBreaks, contourLevels, triangles, vertexValues, contourBands, isolines, rampColor } from "./depth-style.mjs";
 import { Scene3D } from "./scene3d.mjs";
 import { rgbOf, isLight } from "./streak-style.mjs";
-import { addHint, moveHint, vertexHint } from "./edit-tools.mjs";
+import { addHint, moveHint, vertexHint, shapeHint } from "./edit-tools.mjs";
 import { deckLabels } from "./labels.mjs";
 import { SymbolStyle, elevationColor, markerPoints } from "./symbol-style.mjs";
 import { meshEdges, edgeKey, boundaryPath, boundaryRows, boundaryStyles } from "./mesh-edges.mjs";
@@ -232,6 +232,10 @@ export class ModelView {
     // drag under way: {kind, id, from, at} for a move, {link, index, from, at} for a vertex.
     this.editing = null;
     this.vertexLink = null;
+    // C2: Edit vertices also edits a drawn layer's shapes: `vertexShape` {layer, feature} is the one edited,
+    // `shapeLayer` the drawn layer its row's Edit shapes armed the tool on (null: links and any drawn layer).
+    this.vertexShape = null;
+    this.shapeLayer = null;
     for (const tool of ["select", "box", "lasso", "line", "move", "vertex"]) el("tool-" + tool).onclick = () => this.setTool(tool);
     this.canvas.oncontextmenu = (e) => {
       if (this.tool !== "add" && this.tool !== "vertex") return;
@@ -333,12 +337,17 @@ export class ModelView {
         }
         return;
       }
-      // Move and Edit vertices: Escape drops a drag, then the link being edited, then the tool.
+      // Edit vertices on drawn shapes (C2): ⌘Z undoes the last shape edit (a link's edits are undone in the panel).
+      if (this.tool === "vertex" && !this.vertexLink && (e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        return this.onEdit?.({ op: "shape-undo" });
+      }
+      // Move and Edit vertices: Escape drops a drag, then the link or shape being edited, then the tool.
       if ((this.tool === "move" || this.tool === "vertex") && e.key === "Escape") {
         if (this.editing) this.editing = null;
-        else if (this.vertexLink) {
-          this.vertexLink = null;
-          this.hint(vertexHint(null));
+        else if (this.vertexLink || this.vertexShape) {
+          this.vertexLink = this.vertexShape = null;
+          this.hint(this.vertexToolHint());
         } else return this.setTool("select");
         return this.draw();
       }
@@ -814,6 +823,7 @@ export class ModelView {
    */
   setFeatureLayers(list) {
     this.featureLayers = list;
+    if (this.vertexShape && !this.shapePoints(this.vertexShape)) this.vertexShape = null; // its layer or shape is gone
     this.draw();
   }
   drawFeatures(c) {
@@ -1312,7 +1322,7 @@ export class ModelView {
     this.band = null;
     if (tool !== "line") this.trace = null;
     this.adding = tool === "add" ? adding : null;
-    this.hover = this.tracing = this.ring = this.editing = this.vertexLink = null;
+    this.hover = this.tracing = this.ring = this.editing = this.vertexLink = this.vertexShape = this.shapeLayer = null;
     // Box and lasso take the pointer from the basemap while they are active; the editing tools leave
     // it to the basemap (its clicks and moves come from the map) so a drag still pans.
     const editTool = ["add", "move", "vertex"].includes(tool);
@@ -1321,8 +1331,21 @@ export class ModelView {
     for (const t of ["select", "box", "lasso", "line", "add", "move", "vertex"]) el("tool-" + t).setAttribute("aria-pressed", String(t === tool));
     el("tool-add").title = tool === "add" ? "Adding: " + adding.label.toLowerCase() + " (Esc ends)" : "Add objects to the model";
     if (this.map) this.map.doubleClickZoom[tool === "add" ? "disable" : "enable"]();
-    this.hint(tool === "add" ? addHint(adding) : tool === "move" ? moveHint : tool === "vertex" ? vertexHint(null) : "");
+    this.hint(tool === "add" ? addHint(adding) : tool === "move" ? moveHint : tool === "vertex" ? this.vertexToolHint() : "");
     this.draw();
+  }
+  /** A drawn layer's Edit shapes (C2): Edit vertices on that layer's shapes only. */
+  editShapes(id) {
+    this.setTool("vertex");
+    this.shapeLayer = id;
+    this.hint(this.vertexToolHint());
+  }
+  /** Edit vertices' line for what is being edited: a link, a drawn shape (C2), or nothing yet. */
+  vertexToolHint() {
+    const layer = (id) => this.featureLayers?.find((L) => L.id === id);
+    if (this.vertexShape) return shapeHint(layer(this.vertexShape.layer)?.name, layer(this.vertexShape.layer)?.drawn);
+    if (this.shapeLayer) return shapeHint(layer(this.shapeLayer)?.name, null);
+    return vertexHint(this.vertexLink, !!this.featureLayers?.some((L) => L.drawn));
   }
   /** The add tools' line on the map (what a click does, or why it was refused); empty hides it. */
   hint(text) {
@@ -1383,11 +1406,11 @@ export class ModelView {
     }
     return null;
   }
-  /** The interior vertex of `line` within 7 px of screen (x, y): its index in the polyline, or -1. */
-  handleAt(line, x, y) {
+  /** The interior vertex of `line` (any vertex with `ends`: a drawn shape's) within 7 px of screen (x, y): its index, or -1. */
+  handleAt(line, x, y, ends = false) {
     let best = -1,
       bestD = 7;
-    for (let i = 1; i < line.length - 1; i++) {
+    for (let i = ends ? 0 : 1; i < line.length - (ends ? 0 : 1); i++) {
       const [px, py] = this.project(line[i][0], line[i][1]),
         d = Math.hypot(px - x, py - y);
       if (d <= bestD) [best, bestD] = [i, d];
@@ -1531,7 +1554,8 @@ export class ModelView {
     const h =
       this.tool === "move"
         ? this.nodeAt(x, y) || this.gageAt(x, y) || this.labelAt(x, y)
-        : this.vertexLink && this.handleAt(this.linkLine(this.vertexLink) || [], x, y) > 0
+        : (this.vertexLink && this.handleAt(this.linkLine(this.vertexLink) || [], x, y) > 0) ||
+            (this.vertexShape && this.handleAt(this.shapePoints(this.vertexShape) || [], x, y, true) >= 0)
           ? { handle: true }
           : null;
     const was = !!this.hover?.target;
@@ -1545,6 +1569,13 @@ export class ModelView {
       const t = this.nodeAt(x, y) || this.gageAt(x, y) || this.labelAt(x, y);
       if (!t) return false;
       this.editing = { kind: t.kind, id: t.id, index: t.index, from: t.point, at: t.point };
+      return true;
+    }
+    if (this.vertexShape) {
+      const pts = this.shapePoints(this.vertexShape),
+        i = pts ? this.handleAt(pts, x, y, true) : -1;
+      if (i < 0) return false;
+      this.editing = { shape: this.vertexShape, index: i, from: pts[i], at: pts[i] };
       return true;
     }
     const line = this.vertexLink && this.linkLine(this.vertexLink);
@@ -1566,23 +1597,57 @@ export class ModelView {
       [x1, y1] = this.project(...ed.at);
     if (Math.hypot(x1 - x0, y1 - y0) < 2) return this.draw();
     if (ed.kind) this.onEdit?.({ op: "move", kind: ed.kind, id: ed.id, index: ed.index, x: ed.at[0], y: ed.at[1] });
-    else {
+    else if (ed.shape) {
+      const pts = this.shapePoints(ed.shape);
+      if (pts) this.onEdit?.({ op: "shape", ...ed.shape, coordinates: pts.map((p, j) => (j === ed.index ? ed.at : p)) });
+    } else {
       const vertices = this.linkLine(ed.link).slice(1, -1);
       vertices[ed.index - 1] = ed.at;
       this.onEdit?.({ op: "vertices", link: ed.link, vertices });
     }
     this.draw();
   }
-  /** A click with Edit vertices: the link under it becomes the one edited (and the selection). */
+  /**
+   * A click with Edit vertices: the link under it becomes the one edited (and the selection); else a shape of a
+   * visible drawn layer (C2; after a layer's Edit shapes, only that layer's, and no link).
+   */
   vertexClick(x, y) {
-    const hit = pickAt(this.scene("click"), x, y);
+    // A press on the shape's handle that did not move it (the basemap still sends a click): it stays chosen.
+    if (this.vertexShape && this.handleAt(this.shapePoints(this.vertexShape) || [], x, y, true) >= 0) return;
+    const hit = this.shapeLayer ? null : pickAt(this.scene("click"), x, y);
     this.vertexLink = hit?.kind === "link" ? hit.id : null;
+    this.vertexShape = this.vertexLink ? null : this.shapeAt(x, y);
     if (hit?.kind === "link") this.selection?.apply([hit], "replace", "map");
-    this.hint(vertexHint(this.vertexLink));
+    this.hint(this.vertexToolHint());
     this.draw();
   }
-  /** A right-click with Edit vertices: on a vertex it goes; on the link's line one is added there. */
+  /** The shape of a visible drawn layer under screen (x, y), top layer first: {layer, feature}, or null. */
+  shapeAt(x, y) {
+    const at = this.unproject(x, y);
+    if (!at) return null;
+    const tol = Math.abs(this.unproject(x + 7, y)[0] - at[0]);
+    for (const L of this.featureLayers || []) {
+      if (!L.drawn || !this.layers.visible(L.id) || (this.shapeLayer && L.id !== this.shapeLayer)) continue;
+      const f = featureAt(L.features, at[0], at[1], tol);
+      if (f) return { layer: L.id, feature: f.id };
+    }
+    return null;
+  }
+  /** A drawn shape's vertices in model coordinates (a polygon's ring without its closing point), or null when gone. */
+  shapePoints(s) {
+    const L = this.featureLayers?.find((x) => x.id === s.layer),
+      f = L?.features.find((x) => x.id === s.feature);
+    if (!f) return null;
+    if (L.drawn === "point") return f.parts.points.slice(0, 1);
+    if (L.drawn === "line") return f.parts.lines[0] ?? null;
+    const ring = f.parts.polygons[0]?.[0];
+    if (!ring) return null;
+    const [a, b] = [ring[0], ring.at(-1)];
+    return a[0] === b[0] && a[1] === b[1] ? ring.slice(0, -1) : ring;
+  }
+  /** A right-click with Edit vertices: on a vertex it goes; on the link's line (a drawn shape's outline, C2) one is added there. */
   vertexContext(x, y) {
+    if (this.vertexShape) return this.shapeContext(x, y);
     const line = this.vertexLink && this.linkLine(this.vertexLink);
     if (!line) return;
     const vertices = line.slice(1, -1),
@@ -1591,6 +1656,27 @@ export class ModelView {
       vertices.splice(i - 1, 1);
       return this.onEdit?.({ op: "vertices", link: this.vertexLink, vertices });
     }
+    const s = this.segmentAt(line, x, y);
+    if (!s) return;
+    vertices.splice(s.j, 0, s.at);
+    this.onEdit?.({ op: "vertices", link: this.vertexLink, vertices });
+  }
+  /**
+   * A right-click on the drawn shape being edited (C2, the desktop's Edit vertices): a vertex goes, the outline (a
+   * polygon's closing side too) gains one there; a point is only dragged. The app refuses too few vertices.
+   */
+  shapeContext(x, y) {
+    const s = this.vertexShape,
+      drawn = this.featureLayers?.find((L) => L.id === s.layer)?.drawn,
+      pts = this.shapePoints(s);
+    if (!pts || drawn === "point") return;
+    const i = this.handleAt(pts, x, y, true);
+    if (i >= 0) return this.onEdit?.({ op: "shape", ...s, coordinates: pts.filter((_, j) => j !== i) });
+    const hit = this.segmentAt(drawn === "polygon" ? [...pts, pts[0]] : pts, x, y);
+    if (hit) this.onEdit?.({ op: "shape", ...s, coordinates: pts.toSpliced(hit.j + 1, 0, hit.at) });
+  }
+  /** The side of `line` nearest screen (x, y) within SNAP_LINK px: {j (its first vertex), at (model coordinates)}, or null. */
+  segmentAt(line, x, y) {
     let best = null,
       bestD = SNAP_LINK;
     for (let j = 0; j + 1 < line.length; j++) {
@@ -1602,11 +1688,10 @@ export class ModelView {
         d = Math.hypot(ax + f * dx - x, ay + f * dy - y);
       if (d <= bestD) [best, bestD] = [{ j, f }, d];
     }
-    if (!best) return;
+    if (!best) return null;
     const a = line[best.j],
       b = line[best.j + 1];
-    vertices.splice(best.j, 0, [a[0] + best.f * (b[0] - a[0]), a[1] + best.f * (b[1] - a[1])]);
-    this.onEdit?.({ op: "vertices", link: this.vertexLink, vertices });
+    return { j: best.j, at: [a[0] + best.f * (b[0] - a[0]), a[1] + best.f * (b[1] - a[1])] };
   }
   traceHint() {
     return "From " + this.tracing.from + ": click to add bends, click another node to end. Backspace drops a bend; Esc stops.";
@@ -2478,6 +2563,18 @@ export class ModelView {
           polyline(shown, 6, "rgba(255,255,255,0.85)");
           polyline(shown, 2.5, flag);
           shown.slice(1, -1).forEach((p, j) => handle(p, ed?.index === j + 1));
+        }
+      } else if (this.vertexShape) {
+        // C2: the drawn shape being edited, every vertex a handle (a polygon's outline closed).
+        const pts = this.shapePoints(this.vertexShape);
+        if (pts) {
+          const shown = ed ? pts.map((p, j) => (j === ed.index ? ed.at : p)) : pts,
+            outline = this.featureLayers.find((L) => L.id === this.vertexShape.layer)?.drawn === "polygon" ? [...shown, shown[0]] : shown;
+          if (outline.length > 1) {
+            polyline(outline, 6, "rgba(255,255,255,0.85)");
+            polyline(outline, 2.5, flag);
+          }
+          shown.forEach((p, j) => handle(p, ed?.index === j));
         }
       }
     }

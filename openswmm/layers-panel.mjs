@@ -58,7 +58,7 @@ export function swatch(leaf, s = symbolDefaults[leaf]) {
  * `onStyle` opens a layer's style (water depth, flow streaks, a SWMM kind's or the mesh's symbol);
  * `onAddBasemap` opens the basemap picker; the swatches follow `symbols`
  */
-export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, onRasterStyle, onBurnRaster, onRemoveRaster, onRemoveFeatures, onDrawFeatures, drawnFeatures, symbols } = {}) {
+export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservations, onRasterStyle, onBurnRaster, onRemoveRaster, onRemoveFeatures, onDrawFeatures, onEditShapes, drawnFeatures, symbols } = {}) {
   const checks = new Map(), // id → checkbox (leaves, groups, categories)
     rows = new Map(), // leaf → row element
     groupBoxes = new Map(), // group id → element
@@ -150,12 +150,15 @@ export function layersPanel(root, layers, { onStyle, onAddBasemap, onObservation
       host.append(legendRow);
     }
     if (leaf.startsWith("fl-")) {
-      // A feature layer (F0): remove; one drawn on the map (B4): draw more into it.
+      // A feature layer (F0): remove; one drawn on the map (B4): draw more into it, and edit its shapes (C2).
       if (drawnFeatures?.(leaf)) {
         const d = el("button", { type: "button", className: "tb icon ghost layer-style", ariaLabel: "Draw in " + layers.label(leaf), title: "Draw in " + layers.label(leaf) });
         d.innerHTML = '<svg aria-hidden="true"><use href="#i-edit" /></svg>';
         d.onclick = () => onDrawFeatures?.(leaf);
-        row.append(d);
+        const v = el("button", { type: "button", className: "tb icon ghost layer-style", ariaLabel: "Edit shapes in " + layers.label(leaf), title: "Edit shapes in " + layers.label(leaf) });
+        v.innerHTML = '<svg aria-hidden="true"><use href="#i-vertex" /></svg>';
+        v.onclick = () => onEditShapes?.(leaf);
+        row.append(d, v);
       }
       const t = el("button", { type: "button", className: "tb icon ghost layer-style", ariaLabel: "Remove " + layers.label(leaf), title: "Remove " + layers.label(leaf) });
       t.innerHTML = '<svg aria-hidden="true"><use href="#i-close" /></svg>';

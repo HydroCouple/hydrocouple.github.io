@@ -7,7 +7,7 @@ import { layersPanel } from "./layers-panel.mjs";
 import { PanelLayout, panelChrome } from "./panels.mjs";
 import { Timeline, timelineBar, clock } from "./timeline.mjs";
 import { placement, anchorPlacement, parseCrs, resolveCrs } from "./crs.mjs";
-import { addDrawnFeature, removeLastDrawn, drawnGeometryOf, drawnFileName } from "./drawn-layer.mjs";
+import { addDrawnFeature, removeLastDrawn, drawnGeometryOf, drawnFileName, editDrawnFeature, restoreDrawnFeature } from "./drawn-layer.mjs";
 import { pack, unpack, save, recentProjects, reopen, forget, newProjectId, zipLibrary } from "./project.mjs";
 import { readShapefile, shapefileSets, zipEntries } from "./shapefile.mjs";
 import { recentList } from "./recent-view.mjs";
@@ -84,6 +84,7 @@ layersPanel($("layertree"), layers, {
   onRemoveRaster: (id) => removeRaster(id),
   onRemoveFeatures: (id) => removeFeatures(id),
   onDrawFeatures: (id) => drawMore(id),
+  onEditShapes: (id) => editShapes(id),
   drawnFeatures: (id) => !!drawnOf(featureLayers.find((x) => x.id === id)),
   onStyle: (leaf) =>
     styledLeaves.includes(leaf)
@@ -252,7 +253,7 @@ view.onAdd = (spec) =>
             : spec,
     ))
     .catch((e) => view.hint(e.message));
-view.onEdit = (spec) => editor.mapEdit(spec).catch((e) => view.hint(e.message));
+view.onEdit = (spec) => (spec.op === "shape" || spec.op === "shape-undo" ? editShape(spec) : editor.mapEdit(spec)).catch((e) => view.hint(e.message));
 view.onLabel = (at) => editor.editLabel(at).catch((e) => view.hint(e.message));
 view.onDelete = (items) => editor.deleteObjects(items);
 /**
@@ -593,7 +594,7 @@ async function linkFeatures() {
     try {
       const features = await placeLayer(L.layer, placed);
       if (features.unplaced) notes.push({ name: L.layer.name, text: features.unplaced + " of " + L.layer.features.length + " features of " + L.layer.name + " lie outside the model's coordinate system and are not drawn" });
-      list.push({ id: L.id, name: L.layer.name, slot: layers.featureRow(L.id)?.slot ?? 0, features });
+      list.push({ id: L.id, name: L.layer.name, slot: layers.featureRow(L.id)?.slot ?? 0, features, drawn: drawnOf(L) });
     } catch (e) {
       if (mine === featureSeq) status(L.layer.name + " is not drawn: " + (e.message || e));
     }
@@ -746,29 +747,68 @@ async function drawFeature(spec) {
     const toFile = ([x, y]) => (d.epsg ? [x, y] : placed.toLonLat(x, y));
     text = addDrawnFeature(doc, spec.geometry, spec.geometry === "point" ? toFile(spec.coordinates) : spec.coordinates.map(toFile), d.epsg);
   }
+  await writeDrawn(d.path, text);
+  const n = text ? JSON.parse(text).features.length : 0;
+  status(d.name + ": " + n + " " + d.geometry + (n === 1 ? "" : "s") + " drawn" + (spec.op === "feature-undo" ? " (the last one removed)" : "") + ".");
+}
+/** A drawn layer's GeoJSON written into the project (null: the file goes), kept, read and drawn again. */
+async function writeDrawn(path, text) {
   const inputs = { ...project.inputs };
-  if (text) inputs[d.path] = new TextEncoder().encode(text);
-  else delete inputs[d.path];
+  if (text) inputs[path] = new TextEncoder().encode(text);
+  else delete inputs[path];
   project = { ...project, inputs };
   $("inspinputs").textContent = Object.keys(project.inputs).length;
   persist();
-  const L = featureLayers.find((x) => x.path === d.path);
+  const L = featureLayers.find((x) => x.path === path);
   if (!text) {
     if (L) {
       featureLayers = featureLayers.filter((x) => x !== L);
       layers.removeFeatureLayer(L.id);
     }
   } else {
-    const layer = parseGeoJson(d.name, text);
+    const name = path.slice("features/".length),
+      layer = parseGeoJson(name, text);
     if (L) L.layer = layer;
     else {
-      featureLayers.unshift({ id: layers.addFeatureLayer(d.name), path: d.path, layer });
+      featureLayers.unshift({ id: layers.addFeatureLayer(name), path, layer });
       layers.emit("features"); // the rows again, now that the entry exists: a drawn layer's row gets its pencil
     }
   }
   await linkFeatures();
-  const n = text ? JSON.parse(text).features.length : 0;
-  status(d.name + ": " + n + " " + d.geometry + (n === 1 ? "" : "s") + " drawn" + (spec.op === "feature-undo" ? " (the last one removed)" : "") + ".");
+}
+// ---- C2: the shapes of a drawn layer edited on the map (the desktop's Edit vertices) -------------------------------
+/** Shape edits, newest last: {project (its id), path, feature, before (the feature's GeoJSON geometry)}; ⌘Z puts one back. */
+let shapeEdits = [];
+/** A drawn layer's row: Edit vertices on its shapes. */
+function editShapes(id) {
+  if (job) return status("Stop the run first: it holds the model.");
+  if (!layers.visible(id)) return status("Show " + layers.label(id) + " to edit its shapes.");
+  view.editShapes(id);
+}
+/**
+ * A drawn shape's new vertices from Edit vertices (a vertex dragged, removed or inserted; model coordinates, written
+ * back in the file's own system), or ⌘Z: the last shape edit put back.
+ */
+async function editShape(spec) {
+  if (job) return view.hint("Stop the run first: it holds the model.");
+  shapeEdits = shapeEdits.filter((e) => e.project === project?.id);
+  if (spec.op === "shape-undo") {
+    const last = shapeEdits.pop();
+    if (!last) return view.hint("No shape edit to undo.");
+    if (!project.inputs[last.path]) return view.hint("That shape is no longer in the layer.");
+    await writeDrawn(last.path, restoreDrawnFeature(JSON.parse(decoder.decode(project.inputs[last.path])), last.feature, last.before));
+    return status(last.path.slice("features/".length) + ": the last shape edit undone.");
+  }
+  const L = featureLayers.find((x) => x.id === spec.layer);
+  if (!L || !project?.inputs[L.path] || !placed) return;
+  const doc = JSON.parse(decoder.decode(project.inputs[L.path])),
+    same = placed.kind === "crs" && placed.label.split(" · ")[0] === "EPSG:" + L.layer.epsg,
+    own = same ? null : await placement({ crs: "EPSG:" + L.layer.epsg }),
+    pts = spec.coordinates.map(([x, y]) => (same ? [x, y] : own.fromLonLat(...placed.toLonLat(x, y)))),
+    text = editDrawnFeature(doc, spec.feature, doc.drawn === "point" ? pts[0] : pts);
+  shapeEdits.push({ project: project.id, path: L.path, feature: spec.feature, before: doc.features.find((f, k) => (f.id ?? k + 1) === spec.feature).geometry });
+  await writeDrawn(L.path, text);
+  status(L.layer.name + ": shape edited (⌘Z undoes).");
 }
 /** Remove a feature file from the project: a GeoPackage goes with every table it lists (the project keeps files, not tables). */
 function removeFeatures(id) {
@@ -776,6 +816,7 @@ function removeFeatures(id) {
   if (!L) return;
   const gone = featureLayers.filter((x) => x.path === L.path);
   featureLayers = featureLayers.filter((x) => x.path !== L.path);
+  shapeEdits = shapeEdits.filter((e) => e.path !== L.path);
   for (const x of gone) layers.removeFeatureLayer(x.id);
   // A shapefile goes with its .dbf, .prj, .shx and .cpg.
   const files = /\.shp$/i.test(L.path) ? shapefileParts.map((e) => L.path.slice(0, -3) + e) : [L.path];

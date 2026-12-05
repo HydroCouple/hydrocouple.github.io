@@ -61,11 +61,19 @@ export function addHint(spec) {
 
 /** The Move tool's line (the desktop's Move Node tool: nodes and rain gages). */
 export const moveHint = "Drag a node, rain gage or label to move it; a conduit that ends at a moved node takes its new length. Esc ends.";
-/** The Edit vertices tool's line, before and after a link is chosen. */
-export function vertexHint(link) {
+/** The Edit vertices tool's line, before and after a link is chosen (`shapes`: drawn shapes can be chosen too, C2). */
+export function vertexHint(link, shapes = false) {
   return link
     ? "Editing " + link + ": drag a vertex; right-click the line to add one, right-click a vertex to remove it. Esc ends."
-    : "Click a link to edit its vertices. Esc ends.";
+    : shapes
+      ? "Click a link or a drawn shape to edit its vertices. Esc ends."
+      : "Click a link to edit its vertices. Esc ends.";
+}
+/** Edit vertices on a drawn layer's shape (C2): before one is chosen (`geometry` null) and while it is edited. */
+export function shapeHint(name, geometry) {
+  if (!geometry) return "Click a shape in " + name + " to edit its vertices. Esc ends.";
+  if (geometry === "point") return "Editing a point of " + name + ": drag it to move it. ⌘Z undoes; Esc ends.";
+  return "Editing a " + geometry + " of " + name + ": drag a vertex; right-click the outline to add one, right-click a vertex to remove it. ⌘Z undoes; Esc ends.";
 }
 
 /** The inlet junction's swatch: the desktop's filled diamond in the junction color. */
