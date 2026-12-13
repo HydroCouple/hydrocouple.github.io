@@ -77,6 +77,31 @@ test("report: summary sections, objects to report (names checked), signed heads;
   await reopened(s);
 });
 
+test("report: entries in each accuracy list (STATS_COUNT), all or at most n; a deck's value kept; undo", async () => {
+  const s = await open(await fixture("example1.inp"));
+  const before = values(s, "report");
+  assert.equal(before.statsCount, "ALL");
+  const refuse = (v, re) => assert.throws(() => s.setGroup("report", null, "report", { ...before, ...v }), re);
+  refuse({ statsCount: "SOME", statsCountN: 0 }, /at least 1 entry/);
+  refuse({ statsCount: "SOME", statsCountN: 2.5 }, /whole number/);
+  refuse({ statsCount: "FEW" }, /Choose All or At most/);
+  assert.equal(values(s, "report").statsCount, "ALL");
+  s.setGroup("report", null, "report", { ...before, statsCount: "SOME", statsCountN: 3 });
+  let deck = await reopened(s);
+  assert.ok(lines(deck, "[REPORT]").includes("STATS_COUNT 3"), lines(deck, "[REPORT]").join(" | "));
+  assert.deepEqual([values(s, "report").statsCount, values(s, "report").statsCountN], ["SOME", 3]);
+  s.setGroup("report", null, "report", before); // undo
+  assert.deepEqual(values(s, "report"), before);
+  deck = await reopened(s);
+  assert.ok(!lines(deck, "[REPORT]").some((l) => /^STATS_COUNT/.test(l)), "ALL writes no STATS_COUNT line");
+  // A deck's own value reads as "at most n" and survives a change to another row.
+  const t = await open((await fixture("example1.inp")).replace(/\[REPORT\][^[]*/, (r) => r + "STATS_COUNT 5\n\n"));
+  const mine = values(t, "report");
+  assert.deepEqual([mine.statsCount, mine.statsCountN], ["SOME", 5]);
+  t.setGroup("report", null, "report", { ...mine, input: "YES" });
+  assert.ok(lines(await reopened(t), "[REPORT]").includes("STATS_COUNT 5"));
+});
+
 test("files: use (a project file only) and save rows, inflows, outflows, hot start; undo clears them", async () => {
   const s = await open(await fixture("example1.inp"), { "rain.dat": "RG1 2026 1 1 0 0 0.1\n", "start.hsf": "" });
   const before = values(s, "files");

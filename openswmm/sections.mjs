@@ -50,11 +50,7 @@ const uebFields = [
   ["BC_C", "Bristow–Campbell exponent", "Albedo and radiation", 0.000001, 100],
 ];
 const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/**
- * Simulation options rows the Report card shows instead. RPT_STATS_COUNT ([REPORT] STATS_COUNT n | ALL)
- * is left off the options list too, where it would get a YES/NO editor: the card does not edit it yet,
- * and the engine keeps a deck's value.
- */
+/** Simulation options rows the Report card shows instead. */
 export const reportOptions = ["RPT_DISABLED", "RPT_INPUT", "RPT_CONTINUITY", "RPT_FLOWSTATS", "RPT_CONTROLS", "RPT_AVERAGES", "RPT_LINK_STEPS", "REPORT_SIGNED_HEADS", "RPT_SUBCATCHMENTS", "RPT_NODES", "RPT_LINKS", "RPT_STATS_COUNT"];
 
 const flags = [
@@ -146,6 +142,12 @@ export function sectionGroups(session, kind) {
   if (kind === "report") {
     const opt = (key) => x.options.get(key);
     const fields = flags.map(([name, key, label]) => ({ name, label, type: "check", value: yesNo(opt(key)), ...(name === "disabled" ? {} : { when: { name: "disabled", in: ["NO"] } }) }));
+    const stats = String(opt("RPT_STATS_COUNT") ?? "ALL").trim(),
+      statsAll = !stats || /^all$/i.test(stats);
+    fields.push(
+      { name: "statsCount", label: "Entries in each accuracy list (STATS_COUNT)", type: "choice", value: statsAll ? "ALL" : "SOME", choices: [["ALL", "All"], ["SOME", "At most"]] },
+      { name: "statsCountN", label: "Entries listed", type: "number", value: statsAll ? 5 : Number(stats), when: { name: "statsCount", in: ["SOME"] } },
+    );
     fields.push({ name: "signedHeads", label: "Signed piezometric heads in the binary output (REPORT_SIGNED_HEADS)", type: "check", value: yesNo(opt("REPORT_SIGNED_HEADS")) });
     for (const [name, key, label] of lists) {
       const v = String(opt(key) ?? "ALL").trim(),
@@ -155,7 +157,14 @@ export function sectionGroups(session, kind) {
         { name: name + "List", label: label + " to report", type: "text", value: mode === "SOME" ? v.split(/[\s,]+/).filter(Boolean).join(" ") : "", when: { name, in: ["SOME"] } },
       );
     }
-    return [{ key: "report", title: "Report", fields, note: "What the report (.rpt) and the binary output (.out) hold. Selected names are separated by spaces." }];
+    return [
+      {
+        key: "report",
+        title: "Report",
+        fields,
+        note: "What the report (.rpt) and the binary output (.out) hold. Selected names are separated by spaces. The accuracy lists are Highest Continuity Errors, Time-Step Critical Elements, Highest Flow Instability Indexes and Most Frequent Nonconverging Nodes; SWMM 5 lists five.",
+      },
+    ];
   }
   if (kind === "files") {
     const fields = [];
@@ -290,6 +299,12 @@ export function applySection(session, kind, key, values) {
       const unknown = names.filter((n) => !ids.some((id) => same(id, n)));
       need(!unknown.length, "No " + what + (unknown.length > 1 ? "s " : " ") + unknown.join(", ") + " in this model.");
       writes.push([optKey, names.map((n) => ids.find((id) => same(id, n))).join(" ")]);
+    }
+    if ("statsCount" in values) {
+      need(["ALL", "SOME"].includes(values.statsCount), "Choose All or At most for the accuracy lists.");
+      const n = Number(values.statsCountN);
+      if (values.statsCount === "SOME") need(Number.isInteger(n) && n >= 1, "List a whole number of at least 1 entry in each accuracy list, or choose All.");
+      writes.push(["RPT_STATS_COUNT", values.statsCount === "ALL" ? "ALL" : String(n)]);
     }
     for (const [name, optKey] of flags) if (name in values) writes.push([optKey, yesNo(values[name])]);
     if ("signedHeads" in values) writes.push(["REPORT_SIGNED_HEADS", yesNo(values.signedHeads)]);
