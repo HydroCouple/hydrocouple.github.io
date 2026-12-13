@@ -87,6 +87,18 @@ export class Pollutant extends SolverView {
     set dwfConc(value) {
         raiseForCode(this._raw.swmm_pollutant_set_dwf_conc(this._h, this.index, value));
     }
+    /**
+     * Default concentration of direct `[INFLOWS]` FLOW inflows (the `[POLLUTANTS]` Cinflow
+     * column): every FLOW inflow carries it unless the node has its own CONCEN or MASS row for this
+     * pollutant, which displaces it, as a DWF pollutant row displaces {@link dwfConc}. Settable
+     * while the simulation is running; a negative value is refused.
+     */
+    get inflowConc() {
+        return this._getD(this._raw.swmm_pollutant_get_inflow_conc);
+    }
+    set inflowConc(value) {
+        raiseForCode(this._raw.swmm_pollutant_set_inflow_conc(this._h, this.index, value));
+    }
     /** Whether buildup happens only during snowfall. */
     get snowOnly() {
         const c = this._c();

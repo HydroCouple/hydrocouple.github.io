@@ -71,8 +71,8 @@ await stage(
   "brand",
 );
 const { version } = JSON.parse(await readFile(join(engine, "package.json"), "utf8"));
-if (version !== "6.0.0-alpha.4")
-  fail("Expected OpenSWMM WASM 6.0.0-alpha.4");
+if (version !== "6.0.0-alpha.4.dev.5")
+  fail("Expected OpenSWMM WASM 6.0.0-alpha.4.dev.5");
 const engineScripts = (await readdir(join(engine, "dist")))
   .filter((name) => name.endsWith(".js"))
   .sort()

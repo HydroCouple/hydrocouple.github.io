@@ -50,8 +50,12 @@ const uebFields = [
   ["BC_C", "Bristow–Campbell exponent", "Albedo and radiation", 0.000001, 100],
 ];
 const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-/** Simulation options rows the Report card shows instead. */
-export const reportOptions = ["RPT_DISABLED", "RPT_INPUT", "RPT_CONTINUITY", "RPT_FLOWSTATS", "RPT_CONTROLS", "RPT_AVERAGES", "RPT_LINK_STEPS", "REPORT_SIGNED_HEADS", "RPT_SUBCATCHMENTS", "RPT_NODES", "RPT_LINKS"];
+/**
+ * Simulation options rows the Report card shows instead. RPT_STATS_COUNT ([REPORT] STATS_COUNT n | ALL)
+ * is left off the options list too, where it would get a YES/NO editor: the card does not edit it yet,
+ * and the engine keeps a deck's value.
+ */
+export const reportOptions = ["RPT_DISABLED", "RPT_INPUT", "RPT_CONTINUITY", "RPT_FLOWSTATS", "RPT_CONTROLS", "RPT_AVERAGES", "RPT_LINK_STEPS", "REPORT_SIGNED_HEADS", "RPT_SUBCATCHMENTS", "RPT_NODES", "RPT_LINKS", "RPT_STATS_COUNT"];
 
 const flags = [
   ["disabled", "RPT_DISABLED", "Disable all reporting (DISABLED)"],

@@ -54,6 +54,7 @@ export class Checkpoints extends SolverView {
      * OPENED; a later failure closes the engine.
      */
     startSession(output = 0, { sourceHistory, detailedSourceIntervals = false, ownershipToken, } = {}) {
+        this._solver._refuseBorrowed("checkpoints.startSession()");
         withStruct(this._mod, "SWMM_CheckpointSessionOptions", (p) => check(this._raw, this._raw.swmm_checkpoint_start_session(this._h, p)), {
             struct_size: STRUCTS.SWMM_CheckpointSessionOptions.size,
             schema_version: 1,
@@ -99,6 +100,7 @@ export class Checkpoints extends SolverView {
     }
     /** Restore a matching checkpoint into a fresh session. */
     restore(path) {
+        this._solver._refuseBorrowed("checkpoints.restore()");
         check(this._raw, this._raw.swmm_checkpoint_restore(this._h, text(path)));
     }
     /** Copy a file-backed checkpoint to a new folder (model inputs stay external). */

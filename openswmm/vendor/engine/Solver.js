@@ -107,8 +107,11 @@ export class Solver {
         return this._handle;
     }
     _assertAlive() {
-        if (!this._handle)
-            throw new BadHandleError("Solver has been destroyed");
+        if (!this._handle) {
+            throw new BadHandleError(this._borrowed
+                ? "This solver let go of its borrowed engine; wrap the engine again"
+                : "Solver has been destroyed");
+        }
     }
     _invalidateViews() {
         this._generation++;
@@ -134,6 +137,8 @@ export class Solver {
     constructor(mod, existingHandle) {
         /** @internal */
         this._generation = 0;
+        /** @internal The host's engine, wrapped by {@link Solver.fromHandle} without `owns`. */
+        this._borrowed = false;
         /** @internal First error a JavaScript callback raised during the current native call. */
         this._callbackError = undefined;
         /** @internal Function-table slots of the registered callbacks, by kind. */
@@ -180,6 +185,42 @@ export class Solver {
         this.userflags = new UserFlags(host);
         this.events = new EventsView(host);
     }
+    /**
+     * Wrap an engine that a host created (Python `Solver.from_handle`).
+     *
+     * With `owns: false` (the default) the solver borrows the engine: it reads and edits the
+     * host's model, but the host keeps its lifecycle and its callbacks, so `create`,
+     * `setLenientOpen`, the `open` calls, `initialize`, `start`, `advanceTo` (also through
+     * `coupling` and `until`), `step`, `stride`, `end`, `report`, `run`, `destroy`,
+     * `split.evaluate`, `checkpoints.startSession` and `checkpoints.restore`, the runoff interface
+     * calls and every callback setter throw {@link LifecycleError}. {@link close} only lets go of
+     * the engine and bumps {@link generation}, so views taken from the solver go stale; a `using`
+     * declaration lets go of it the same way. With `owns: true` the solver runs and destroys the
+     * engine like one it created.
+     *
+     * Unlike Python, there is no registry of the objects holding an engine (one JavaScript thread
+     * drives the module): wrap each engine in one solver at a time.
+     *
+     * @param mod      The Emscripten module that holds the engine.
+     * @param address  The host's `SWMM_Engine` pointer in that module.
+     * @throws {@link BadHandleError} if `address` is 0.
+     */
+    static fromHandle(mod, address, { owns = false } = {}) {
+        if (!Number.isInteger(address))
+            throw new TypeError("address must be an integer");
+        if (address <= 0)
+            throw new BadHandleError("Engine address is null");
+        const solver = new Solver(mod, address);
+        solver._borrowed = !owns;
+        return solver;
+    }
+    /** @internal Throw LifecycleError when the host owns this engine's lifecycle and callbacks. */
+    _refuseBorrowed(what) {
+        if (this._borrowed) {
+            throw new LifecycleError(`${what} is refused on a borrowed engine: its host owns the lifecycle and the ` +
+                "callbacks; close() lets go of it");
+        }
+    }
     // -------------------------------------------------------------------------
     // Virtual filesystem helpers
     // -------------------------------------------------------------------------
@@ -222,6 +263,7 @@ export class Solver {
      * @param on  `true` to enable lenient mode.
      */
     setLenientOpen(on) {
+        this._refuseBorrowed("setLenientOpen()");
         this._raw.swmm_engine_set_lenient_open(this.handle, on ? 1 : 0);
     }
     // -------------------------------------------------------------------------
@@ -241,6 +283,7 @@ export class Solver {
      * @throws {@link LifecycleError} if the engine is not in `CREATED` state.
      */
     open(inp, rpt, out, pluginLib = "") {
+        this._refuseBorrowed("open()");
         this._requireIdle();
         this._invalidateViews();
         this._inp = inp;
@@ -258,6 +301,7 @@ export class Solver {
      * @throws {@link LifecycleError} if not in `OPENED` state.
      */
     initialize() {
+        this._refuseBorrowed("initialize()");
         this._requireIdle();
         const rc = this._operation(() => this._raw.swmm_engine_initialize(this.handle));
         this._rethrowCallbackError();
@@ -272,6 +316,7 @@ export class Solver {
      * @throws {@link LifecycleError} if not in `INITIALIZED` state.
      */
     start(saveResults = true) {
+        this._refuseBorrowed("start()");
         this._requireIdle();
         const rc = this._operation(() => this._raw.swmm_engine_start(this.handle, saveResults ? 1 : 0));
         this._rethrowCallbackError();
@@ -289,6 +334,7 @@ export class Solver {
      * @throws {@link LifecycleError}  if not in `STARTED` or `RUNNING` state.
      */
     step() {
+        this._refuseBorrowed("step()");
         this._requireIdle();
         const ptr = checkedAlloc(this._mod, 8);
         try {
@@ -312,6 +358,7 @@ export class Solver {
      *          Returns `0` when the end time has been reached.
      */
     stride(nSteps) {
+        this._refuseBorrowed("stride()");
         this._requireIdle();
         const ptr = checkedAlloc(this._mod, 8);
         try {
@@ -332,6 +379,7 @@ export class Solver {
      * @throws {@link LifecycleError} if not in `RUNNING` or `STARTED` state.
      */
     end() {
+        this._refuseBorrowed("end()");
         this._requireIdle();
         const rc = this._operation(() => this._raw.swmm_engine_end(this.handle));
         this._rethrowCallbackError();
@@ -345,6 +393,7 @@ export class Solver {
      * @throws {@link LifecycleError} if not in `ENDED` state.
      */
     report() {
+        this._refuseBorrowed("report()");
         this._requireIdle();
         const rc = this._operation(() => this._raw.swmm_engine_report(this.handle));
         this._rethrowCallbackError();
@@ -355,10 +404,20 @@ export class Solver {
     /**
      * Release simulation memory (but keep the handle valid for re-open).
      *
+     * On an engine borrowed with {@link Solver.fromHandle} this only lets go of it: the host's
+     * engine stays as it is, and views taken from this solver go stale. Idempotent then.
+     *
      * @throws {@link LifecycleError} if not in `ENDED` state.
      */
     close() {
         this._requireIdle();
+        if (this._borrowed) {
+            if (!this._handle)
+                return;
+            this._handle = 0;
+            this._invalidateViews();
+            return;
+        }
         this._invalidateViews();
         const rc = this._operation(() => this._raw.swmm_engine_close(this.handle));
         this._rethrowCallbackError();
@@ -371,6 +430,7 @@ export class Solver {
      * must not be used.
      */
     destroy() {
+        this._refuseBorrowed("destroy()");
         if (!this._handle)
             return;
         this._requireIdle();
@@ -398,6 +458,7 @@ export class Solver {
      * @param pluginLib   Optional plugin library path.
      */
     run(inp, rpt, out, saveResults = true, pluginLib = "") {
+        this._refuseBorrowed("run()");
         let opened = false;
         try {
             this.open(inp, rpt, out, pluginLib);
@@ -767,6 +828,7 @@ export class Solver {
      * only checks it is alive; a destroyed solver cannot be recreated (make a new one).
      */
     create() {
+        this._refuseBorrowed("create()");
         this._assertAlive();
         this._requireIdle();
     }
@@ -775,6 +837,7 @@ export class Solver {
      * editing a model without running it.
      */
     openMetadata(inp) {
+        this._refuseBorrowed("openMetadata()");
         this._requireIdle();
         this._invalidateViews();
         this._inp = inp;
@@ -788,6 +851,7 @@ export class Solver {
      * rows that address its cells are skipped, so a large 2D model opens fast.
      */
     openSimulationPeriod(inp) {
+        this._refuseBorrowed("openSimulationPeriod()");
         this._requireIdle();
         this._invalidateViews();
         this._inp = inp;
@@ -801,6 +865,7 @@ export class Solver {
      * @returns Elapsed seconds actually reached.
      */
     advanceTo(seconds) {
+        this._refuseBorrowed("advanceTo()");
         this._requireIdle();
         const ptr = checkedAlloc(this._mod, 8);
         try {
@@ -988,22 +1053,27 @@ export class Solver {
     }
     /** Open a runoff interface file to save runoff results into. */
     openRunoffInterfaceWrite(path) {
+        this._refuseBorrowed("openRunoffInterfaceWrite()");
         raiseForCode(this._raw.swmm_runoff_iface_open_write(this.handle, path));
     }
     /** Open a runoff interface file to route previously saved runoff. */
     openRunoffInterfaceRead(path) {
+        this._refuseBorrowed("openRunoffInterfaceRead()");
         raiseForCode(this._raw.swmm_runoff_iface_open_read(this.handle, path));
     }
     /** Save the current runoff step (`dt` in seconds) to the interface file. */
     saveRunoffStep(dt) {
+        this._refuseBorrowed("saveRunoffStep()");
         raiseForCode(this._raw.swmm_runoff_iface_save_step(this.handle, dt));
     }
     /** Read the next runoff step; false when the file has no more data. */
     readRunoffStep() {
+        this._refuseBorrowed("readRunoffStep()");
         return withInt(this._mod, (p) => this._raw.swmm_runoff_iface_read_step(this.handle, p)) !== 0;
     }
     /** Close the runoff interface file. */
     closeRunoffInterface() {
+        this._refuseBorrowed("closeRunoffInterface()");
         raiseForCode(this._raw.swmm_runoff_iface_close(this.handle));
     }
     // ---- callbacks ------------------------------------------------------------
@@ -1029,6 +1099,7 @@ export class Solver {
      * `check` raises for a nonzero setter code (default: the engine's last error).
      */
     _setCallback(kind, setter, signature, fn, { failed, release, check, } = {}) {
+        this._refuseBorrowed(`The ${kind} callback setter`);
         this._requireIdle();
         const h = this.handle;
         const previous = this._callbackSlots.get(kind);
@@ -1091,13 +1162,17 @@ export class Solver {
     // Explicit resource management (TC39 proposal Stage 3)
     // -------------------------------------------------------------------------
     /**
-     * Dispose of the engine context (alias for {@link Solver.destroy}).
+     * Dispose of the engine context (alias for {@link Solver.destroy}; on an engine borrowed with
+     * {@link Solver.fromHandle}, {@link Solver.close}, which lets go of it).
      *
      * Enables use of `await using solver = new Solver(mod)` in TypeScript 5.2+
      * environments that support the TC39 Explicit Resource Management proposal.
      */
     [Symbol.dispose]() {
-        this.destroy();
+        if (this._borrowed)
+            this.close();
+        else
+            this.destroy();
     }
 }
 /**

@@ -221,6 +221,7 @@ export class SplitParticipant extends SolverView {
     }
     /** Evaluate or advance the surface for a native request; returns a newly owned reply. */
     evaluate(phase, request) {
+        this._solver._refuseBorrowed("split.evaluate()");
         requireFrame(request);
         const h = this._h;
         let rc = 0;
@@ -333,6 +334,8 @@ export class MaterialSplitParticipant extends SplitParticipant {
         if (!Number.isInteger(capacity) || capacity < 0) {
             throw new RangeError("capacity must be a non-negative integer");
         }
+        this._solver._refuseBorrowed("materialSplit.bind()");
+        surface._refuseBorrowed("materialSplit.bind()");
         this._solver._requireIdle();
         surface._requireIdle();
         const h = this._h;

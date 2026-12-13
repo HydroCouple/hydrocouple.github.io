@@ -199,6 +199,8 @@ export function bindRaw(mod) {
     bind("swmm_node_reset_2d_coupling", "number", ["number", "number"]);
     bind("swmm_node_get_2d_coupling_param", "number", ["number", "number", "string", "number", "number"]);
     bind("swmm_node_set_2d_coupling_param", "number", ["number", "number", "string", "string"]);
+    bind("swmm_node_get_2d_lid_state", "number", ["number", "number", "number", "number", "number"]);
+    bind("swmm_node_get_2d_lid_states_bulk", "number", ["number", "number", "number"]);
     bind("swmm_checkpoint_start_session", "number", ["number", "number"]);
     bind("swmm_checkpoint_capabilities", "number", ["number", "number"]);
     bind("swmm_checkpoint_session_status", "number", ["number", "number"]);
@@ -386,6 +388,11 @@ export function bindRaw(mod) {
     bind("swmm_get_thread_info", "number", ["number"]);
     bind("swmm_get_effective_threads", "number", ["number", "number", "number", "number", "number"]);
     bind("swmm_backend_info", "number", ["number", "string", "number"]);
+    bind("swmm_gpu_set_device", "number", ["number"]);
+    bind("swmm_gpu_get_device", "number", ["number"]);
+    bind("swmm_gpu_device_count", "number", ["string", "number"]);
+    bind("swmm_gpu_device_info", "number", ["string", "number", "number"]);
+    bind("swmm_gpu_active_device", "number", ["string", "number"]);
     bind("swmm_fv_device_supported", "number", ["number", "number", "number", "number"]);
     bind("swmm_get_transport_matrix", "number", ["number", "number"]);
     bind("swmm_preview_transport_matrix", "number", ["number", "number", "number"]);
@@ -1173,6 +1180,8 @@ export function bindRaw(mod) {
     bind("swmm_pollutant_get_rdii_conc", "number", ["number", "number", "number"]);
     bind("swmm_pollutant_set_dwf_conc", "number", ["number", "number", "number"]);
     bind("swmm_pollutant_get_dwf_conc", "number", ["number", "number", "number"]);
+    bind("swmm_pollutant_set_inflow_conc", "number", ["number", "number", "number"]);
+    bind("swmm_pollutant_get_inflow_conc", "number", ["number", "number", "number"]);
     bind("swmm_pollutant_set_mwt", "number", ["number", "number", "number"]);
     bind("swmm_pollutant_get_mwt", "number", ["number", "number", "number"]);
     bind("swmm_pollutant_set_co_pollutant", "number", ["number", "number", "number", "number"]);
@@ -4336,5 +4345,5 @@ export const CALLBACK_SIGNATURES = {
     SWMM_TraceProgress: "idii",
 };
 /** Number of C functions in this layer. */
-export const RAW_FUNCTION_COUNT = 1546;
+export const RAW_FUNCTION_COUNT = 1555;
 //# sourceMappingURL=raw.js.map
