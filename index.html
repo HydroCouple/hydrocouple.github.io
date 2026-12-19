@@ -21,8 +21,8 @@
       <li><a href="standards.html">Standards</a></li>
       <li><a href="ecosystem.html">Ecosystem</a></li>
       <li><a href="articles.html">Articles</a></li>
-      <li><a href="publications.html">Publications</a></li>
-      <li><a href="docs.html">Docs</a></li>
+      <li><a href="benchmarks.html">Benchmarks</a></li>
+      <li><a href="docs.html">Docs &amp; Publications</a></li>
       <li><a href="openswmm/">SWMM2D</a></li>
       <li><a class="cta" href="https://github.com/hydrocouple">GitHub</a></li>
     </ul>
@@ -38,10 +38,10 @@
     <div class="hero-row">
     <figure class="hero-media">
       <video class="hero-video" autoplay loop muted playsinline preload="metadata"
-             poster="img/screenshots/openswmm_gui_hero_poster.jpg"
-             aria-label="Open-Source SWMM 6.0 GUI animating a coupled 1D and 2D flood simulation of the Bellinge catchment over aerial imagery: flow streaks and flood depths on the map, a pipe section view, and a sewer profile filling as the storm passes">
-        <source src="img/screenshots/openswmm_gui_hero.mp4" type="video/mp4">
-        <img src="img/screenshots/openswmm_gui_hero_poster.jpg" alt="Open-Source SWMM 6.0 GUI animating a coupled 1D and 2D flood simulation of the Bellinge catchment over aerial imagery: flow streaks and flood depths on the map, a pipe section view, and a sewer profile filling as the storm passes">
+             poster="img/screenshots/bellinge_3d_poster.jpg"
+             aria-label="Open-Source SWMM 6.0 GUI flying through a 3D view of the Bellinge model as flood water spreads: the sewer network at its true depths under the terrain, flow streaks on the water, and the sewer and ground profiles filling in step">
+        <source src="img/screenshots/bellinge_3d.mp4" type="video/mp4">
+        <img src="img/screenshots/bellinge_3d_poster.jpg" alt="Open-Source SWMM 6.0 GUI flying through a 3D view of the Bellinge model as flood water spreads: the sewer network at its true depths under the terrain, flow streaks on the water, and the sewer and ground profiles filling in step">
       </video>
       <script>
         // Respect a reduced-motion preference: show the still poster instead of playing.
@@ -52,7 +52,8 @@
           }
         })();
       </script>
-      <figcaption class="hero-tagline">Enabling architectures that spur innovation in water modeling</figcaption>
+      <figcaption class="hero-tagline">Enabling architectures that spur innovation in water modeling
+        <small>Bellinge, Denmark, in the SWMM2D desktop app: 29 June 2012 storm scaled to ten times the rain, heights drawn four times</small></figcaption>
     </figure>
     <ul class="hero-points">
       <li><strong>Open standards</strong>Interface definitions and data standards that let water models connect.</li>
@@ -286,16 +287,36 @@
   </div>
 </section>
 
-<!-- Stats -->
-<section class="alt">
+<!-- Outfall plume -->
+<section class="alt" id="outfall">
   <div class="container">
-    <div class="stats">
-      <div class="stat"><span class="num">50+</span><span class="lbl">years of public SWMM science</span></div>
-      <div class="stat"><span class="num">C++20</span><span class="lbl">modern, reentrant engine core</span></div>
-      <div class="stat"><span class="num">1D + 2D</span><span class="lbl">coupled hydraulics with GPU backends</span></div>
-      <div class="stat"><span class="num">1,396</span><span class="lbl">models in the open benchmark corpus</span></div>
-      <div class="stat"><span class="num">Open</span><span class="lbl">Apache-2.0 engine · open standards</span></div>
-    </div>
+    <div class="section-kicker">From the pipe to the river</div>
+    <h2>Follow a pollutant out of the sewer</h2>
+    <p class="section-intro">
+      The sewer and the river run in one model, so a spill upstream can be followed through the
+      pipe, out of the outfall, and along the river bank as it spreads.
+    </p>
+    <figure class="media-block">
+      <video autoplay loop muted playsinline preload="metadata"
+             poster="img/screenshots/outfall_plume_poster.jpg"
+             aria-label="3D view of a storm sewer discharging into a river: a red tracer plume leaves the outfall, hugs the near bank and stretches downstream, then drains away once the release stops">
+        <source src="img/screenshots/outfall_plume.mp4" type="video/mp4">
+        <img src="img/screenshots/outfall_plume_poster.jpg" alt="3D view of a storm sewer discharging into a river: a red tracer plume leaves the outfall and stretches downstream along the near bank">
+      </video>
+      <script>
+        // Respect a reduced-motion preference: show the still poster instead of playing.
+        (function () {
+          var v = document.currentScript.previousElementSibling;
+          if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            v.removeAttribute("autoplay"); v.pause(); v.controls = true;
+          }
+        })();
+      </script>
+      <figcaption>
+        Example on a made-up river reach: a tracer enters the sewer at 100&nbsp;mg/L for 20 minutes.
+        Simulated with the full 2D shallow-water solver; heights drawn two and a half times.
+      </figcaption>
+    </figure>
   </div>
 </section>
 
@@ -330,8 +351,9 @@
           <li><a href="standards.html">Standards</a></li>
           <li><a href="ecosystem.html">Ecosystem</a></li>
           <li><a href="articles.html">Articles</a></li>
-          <li><a href="publications.html">Publications</a></li>
+          <li><a href="benchmarks.html">Benchmarks</a></li>
           <li><a href="docs.html">Documentation</a></li>
+          <li><a href="docs.html#publications">Publications</a></li>
         </ul>
       </div>
       <div>

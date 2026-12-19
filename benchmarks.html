@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Nightly benchmark status for Open-Source SWMM 6.0: which checks pass, which fail, and how its speed compares with EPA SWMM 5.3.0, from the public benchmark runs.">
+  <meta name="author" content="Caleb Buahin">
+  <title>Benchmarks | HydroCouple</title>
+  <link href="img/hydrocouple.png" rel="icon">
+  <link href="css/fonts.css" rel="stylesheet">
+  <link href="css/site.css" rel="stylesheet">
+  <style>
+    .bm-state {
+      display: flex; gap: 16px; align-items: center; padding: 18px 22px; margin-bottom: 18px;
+      background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--line);
+      border-radius: var(--radius); box-shadow: var(--shadow);
+    }
+    .bm-state.ok { border-left-color: var(--ok); }
+    .bm-state.bad { border-left-color: #c2410c; }
+    .bm-state strong { display: block; font-family: var(--font-head); font-size: 1.16rem; line-height: 1.3; }
+    .bm-state span { color: var(--ink-soft); font-size: 0.94rem; }
+    .bm-state .bm-icon {
+      flex: 0 0 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
+      font-family: var(--font-head); font-weight: 800; font-size: 1.15rem; color: #fff; background: var(--ok);
+    }
+    .bm-state.bad .bm-icon { background: #c2410c; }
+    .stats .stat .lbl strong { color: var(--ink); }
+    .bm-fresh { margin-top: 14px; font-size: 0.88rem; color: var(--ink-soft); }
+    .bm-card {
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 22px 24px; box-shadow: var(--shadow); min-width: 0;
+    }
+    .bm-card h3 { font-size: 1.08rem; margin-bottom: 4px; }
+    .bm-card > p { color: var(--ink-soft); font-size: 0.92rem; margin-bottom: 14px; }
+    .bm-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+    @media (max-width: 900px) { .bm-charts { grid-template-columns: minmax(0, 1fr); } }
+    .bm-plot { position: relative; min-height: 270px; border-radius: 6px; touch-action: pan-y; }
+    .bm-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .bm-plot svg { display: block; }
+    .bm-plot text { font-family: var(--font-body); font-size: 12px; fill: var(--ink-soft); }
+    .bm-plot text.value { font-size: 13px; font-weight: 700; fill: var(--ink); }
+    .bm-plot .grid { stroke: #e3ecf3; stroke-width: 1; }
+    .bm-plot .ref { stroke: var(--ink-soft); stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .bm-plot .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .bm-plot .dot { stroke: var(--surface); stroke-width: 2; }
+    .bm-plot .cross { stroke: var(--ink-soft); stroke-width: 1; opacity: 0.5; }
+    .bm-tip {
+      position: absolute; pointer-events: none; width: max-content; max-width: 270px; padding: 9px 12px;
+      background: var(--ink); color: #dbe8f3; border-radius: 8px; font-size: 0.82rem; line-height: 1.5;
+      box-shadow: var(--shadow-lift);
+    }
+    .bm-tip strong, .bm-tip span { display: block; }
+    .bm-tip strong { color: #fff; }
+    .bm-tip i, .bm-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+    .bm-legend { display: flex; gap: 18px; font-size: 0.86rem; color: var(--ink-soft); margin-bottom: 4px; }
+    .bm-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .bm-table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+    .bm-table th, .bm-table td { padding: 11px 16px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+    .bm-table tbody tr:last-child th, .bm-table tbody tr:last-child td { border-bottom: 0; }
+    .bm-table thead th {
+      font-size: 0.76rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft);
+      background: var(--mist); white-space: nowrap;
+    }
+    .bm-table tbody th { font-weight: 600; }
+    .bm-table small { display: block; font-weight: 400; font-size: 0.85rem; color: var(--ink-soft); }
+    .bm-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .bm-table code { font-family: var(--font-mono); font-size: 0.86em; }
+    .bm-chip { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: 0.84rem; font-weight: 600; white-space: nowrap; }
+    .bm-chip.ok { background: #dff2e7; color: #1c6b40; }
+    .bm-chip.bad { background: #fde7dc; color: #9a3412; }
+    .bm-more { margin-top: 22px; }
+    .bm-more summary { cursor: pointer; font-weight: 600; color: var(--primary); margin-bottom: 14px; }
+  </style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="nav-brand" href="index.html"><img src="img/hydrocouple.png" alt="HydroCouple logo">HydroCouple</a>
+    <button class="nav-toggle" aria-label="Menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
+    <ul class="nav-links" id="navlinks">
+      <li><a href="index.html">Home</a></li>
+      <li><a href="standards.html">Standards</a></li>
+      <li><a href="ecosystem.html">Ecosystem</a></li>
+      <li><a href="articles.html">Articles</a></li>
+      <li><a href="benchmarks.html" class="active">Benchmarks</a></li>
+      <li><a href="docs.html">Docs &amp; Publications</a></li>
+      <li><a href="openswmm/">SWMM2D</a></li>
+      <li><a class="cta" href="https://github.com/hydrocouple">GitHub</a></li>
+    </ul>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="container">
+    <span class="hero-kicker">Nightly · Public · Reproducible</span>
+    <h1>Benchmarks</h1>
+    <p class="lede">
+      Every night the current Open-Source SWMM 6.0 (SWMM2D) engine runs against exact solutions,
+      published flood-model tests and a large corpus of SWMM models, on Linux and Windows. This
+      page shows the result as it came out, including what fails.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn-solid" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Open the Full Dashboard</a>
+      <a class="btn btn-ghost" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/docs/">How the Tests Work</a>
+    </div>
+  </div>
+  <svg class="hero-wave" viewBox="0 0 1440 70" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0,40 C240,70 480,8 720,30 C960,52 1200,20 1440,44 L1440,70 L0,70 Z" fill="#fafcfd"/>
+  </svg>
+</header>
+
+<!-- Latest nightly; filled by js/benchmarks.js -->
+<section id="status">
+  <div class="container">
+    <div class="section-kicker">Latest nightly</div>
+    <h2>Where the engine stands today</h2>
+    <div class="bm-state" id="bm-state" aria-live="polite"><div><strong>Loading the nightly results…</strong><span>Without JavaScript, see the <a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">dashboard</a>.</span></div></div>
+    <div class="stats" id="bm-tiles"></div>
+    <p class="bm-fresh" id="bm-fresh"></p>
+  </div>
+</section>
+
+<section class="alt" id="suites">
+  <div class="container">
+    <div class="section-kicker">By test suite</div>
+    <h2>What was checked</h2>
+    <div class="bm-scroll">
+      <table class="bm-table">
+        <thead><tr><th scope="col">Suite</th><th scope="col">Status</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Known differences</th><th scope="col" class="num">Not run</th><th scope="col" class="num">Engine time</th></tr></thead>
+        <tbody id="bm-suites"></tbody>
+      </table>
+    </div>
+    <p class="bm-fresh">
+      Linux and Windows together. A known difference is a result that does not match its reference
+      but is already listed as expected, so it does not fail the nightly.
+    </p>
+  </div>
+</section>
+
+<section id="trends">
+  <div class="container">
+    <div class="section-kicker">Over time</div>
+    <h2>Status and speed, night by night</h2>
+    <div class="bm-charts">
+      <div class="bm-card">
+        <h3>Results that fail the gate</h3>
+        <p>Per nightly run; a green dot is a run with none.</p>
+        <div class="bm-plot" id="bm-gate" tabindex="0"></div>
+        <p class="bm-fresh">Much of the fall on December 2 is results that moved onto the known-differences list that night.</p>
+      </div>
+      <div class="bm-card">
+        <h3>Run time against SWMM 5.3.0</h3>
+        <p>Total time of OpenSWMM 6.0 divided by SWMM 5.3.0 on the same models and machine. Lower is faster.</p>
+        <div class="bm-legend"><span><i style="background:#0071bf"></i>Linux</span><span><i style="background:#c77b16"></i>Windows</span></div>
+        <div class="bm-plot" id="bm-speed" tabindex="0"></div>
+      </div>
+    </div>
+
+    <h3 class="mt-3 mb-2">Latest run time, parity corpus</h3>
+    <div class="bm-scroll">
+      <table class="bm-table">
+        <thead><tr><th scope="col">Platform</th><th scope="col" class="num">Models run</th><th scope="col" class="num">SWMM 5.3.0</th><th scope="col" class="num">OpenSWMM 6.0</th><th scope="col" class="num">Ratio</th></tr></thead>
+        <tbody id="bm-times"></tbody>
+      </table>
+    </div>
+    <p class="bm-fresh">
+      Times come from shared GitHub runners, so the totals move from night to night. The ratio is
+      the steadier number because both engines run on the same machine.
+    </p>
+
+    <details class="bm-more">
+      <summary>Every nightly as a table</summary>
+      <div class="bm-scroll">
+        <table class="bm-table">
+          <thead><tr><th scope="col">Run</th><th scope="col">Engine</th><th scope="col" class="num">Checks</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Failing</th><th scope="col" class="num">Linux ratio</th><th scope="col" class="num">Windows ratio</th></tr></thead>
+          <tbody id="bm-nights"></tbody>
+        </table>
+      </div>
+    </details>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="container">
+    <div class="section-kicker">Go deeper</div>
+    <h2>Check any number yourself</h2>
+    <div class="grid cols-3">
+      <div class="card">
+        <h3>Results dashboard</h3>
+        <p>Every model, engine and platform, with mass balance, stability and parity for each run.</p>
+        <p class="mt-2"><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Open the dashboard →</a></p>
+      </div>
+      <div class="card">
+        <h3>Benchmarks manual</h3>
+        <p>What each suite tests, how a result is judged, and how to run the suites locally.</p>
+        <p class="mt-2"><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/docs/">Read the manual →</a></p>
+      </div>
+      <div class="card">
+        <h3>Source and raw records</h3>
+        <p>The models, the runner, and one JSON record per nightly run.</p>
+        <p class="mt-2"><a href="https://github.com/HydroCouple/openswmm.engine.benchmarks">openswmm.engine.benchmarks →</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <h4>HydroCouple</h4>
+        <p style="font-size:0.92rem; max-width:44ch">
+          The enabling architectures for innovation in water modeling: open interface definitions, data standards, and computational engines. The integration layer for digital public water infrastructure and home of the Open-Source SWMM initiative.
+        </p>
+      </div>
+      <div>
+        <h4>Project</h4>
+        <ul>
+          <li><a href="standards.html">Standards</a></li>
+          <li><a href="ecosystem.html">Ecosystem</a></li>
+          <li><a href="articles.html">Articles</a></li>
+          <li><a href="benchmarks.html">Benchmarks</a></li>
+          <li><a href="docs.html">Documentation</a></li>
+          <li><a href="docs.html#publications">Publications</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Connect</h4>
+        <ul>
+          <li><a href="https://github.com/hydrocouple">GitHub</a></li>
+          <li><a href="mailto:caleb.buahin@gmail.com">Email</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-note">
+      © 2014–2026 HydroCouple.
+    </div>
+  </div>
+</footer>
+
+<script src="js/benchmarks.js"></script>
+<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "60a78abaad354098af5f3b97027e1cf4"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>
