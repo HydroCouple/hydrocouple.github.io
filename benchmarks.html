@@ -10,21 +10,27 @@
   <link href="css/fonts.css" rel="stylesheet">
   <link href="css/site.css" rel="stylesheet">
   <style>
+    :root { --bm-pass: #2f9e68; --bm-known: #a9b8c8; --bm-fail: #b3261e; }
     .bm-state {
-      display: flex; gap: 16px; align-items: center; padding: 18px 22px; margin-bottom: 18px;
-      background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--line);
+      padding: 24px 26px; background: var(--surface); border: 1px solid var(--line);
       border-radius: var(--radius); box-shadow: var(--shadow);
     }
-    .bm-state.ok { border-left-color: var(--ok); }
-    .bm-state.bad { border-left-color: #c2410c; }
-    .bm-state strong { display: block; font-family: var(--font-head); font-size: 1.16rem; line-height: 1.3; }
-    .bm-state span { color: var(--ink-soft); font-size: 0.94rem; }
-    .bm-state .bm-icon {
-      flex: 0 0 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
-      font-family: var(--font-head); font-weight: 800; font-size: 1.15rem; color: #fff; background: var(--ok);
-    }
-    .bm-state.bad .bm-icon { background: #c2410c; }
-    .stats .stat .lbl strong { color: var(--ink); }
+    .bm-state strong { font-family: var(--font-head); font-size: 1.5rem; line-height: 1.25; }
+    .bm-state .bm-sub { display: block; margin-top: 3px; color: var(--ink-soft); font-size: 0.94rem; }
+    .bm-bar { display: flex; gap: 2px; height: 12px; min-width: 150px; }
+    .bm-bar i { flex: 1 1 0; min-width: 4px; }
+    .bm-bar i:first-child { border-radius: 4px 0 0 4px; }
+    .bm-bar i:last-child { border-radius: 0 4px 4px 0; }
+    .bm-bar i:only-child { border-radius: 4px; }
+    .bm-state .bm-bar { height: 34px; margin: 20px 0 16px; }
+    .bm-state .bm-bar i:first-child { border-radius: 8px 0 0 8px; }
+    .bm-state .bm-bar i:last-child { border-radius: 0 8px 8px 0; }
+    .passed { background: var(--bm-pass); } .known { background: var(--bm-known); } .failing { background: var(--bm-fail); }
+    .bm-key { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 26px; }
+    .bm-key div { padding-left: 24px; position: relative; font-size: 0.9rem; color: var(--ink-soft); }
+    .bm-key i { position: absolute; left: 0; top: 5px; width: 14px; height: 14px; border-radius: 4px; }
+    .bm-key b { display: block; color: var(--ink); font-size: 1.02rem; }
+    @media (max-width: 700px) { .bm-key { grid-template-columns: minmax(0, 1fr); } }
     .bm-fresh { margin-top: 14px; font-size: 0.88rem; color: var(--ink-soft); }
     .bm-card {
       background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
@@ -53,6 +59,8 @@
     .bm-tip strong { color: #fff; }
     .bm-tip i, .bm-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
     .bm-legend { display: flex; gap: 18px; font-size: 0.86rem; color: var(--ink-soft); margin-bottom: 4px; }
+    .bm-squares i, .bm-tip i.sq { width: 11px; height: 11px; border-radius: 3px; }
+    .bm-squares { flex-wrap: wrap; gap: 4px 18px; }
     .bm-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
     .bm-table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
     .bm-table th, .bm-table td { padding: 11px 16px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
@@ -65,9 +73,6 @@
     .bm-table small { display: block; font-weight: 400; font-size: 0.85rem; color: var(--ink-soft); }
     .bm-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .bm-table code { font-family: var(--font-mono); font-size: 0.86em; }
-    .bm-chip { display: inline-block; padding: 3px 11px; border-radius: 999px; font-size: 0.84rem; font-weight: 600; white-space: nowrap; }
-    .bm-chip.ok { background: #dff2e7; color: #1c6b40; }
-    .bm-chip.bad { background: #fde7dc; color: #9a3412; }
     .bm-more { margin-top: 22px; }
     .bm-more summary { cursor: pointer; font-weight: 600; color: var(--primary); margin-bottom: 14px; }
   </style>
@@ -98,7 +103,7 @@
     <p class="lede">
       Every night the current Open-Source SWMM 6.0 (SWMM2D) engine runs against exact solutions,
       published flood-model tests and a large corpus of SWMM models, on Linux and Windows. This
-      page shows the result as it came out, including what fails.
+      page shows the result as it came out, passing and failing.
     </p>
     <div class="hero-actions">
       <a class="btn btn-solid" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Open the Full Dashboard</a>
@@ -116,7 +121,6 @@
     <div class="section-kicker">Latest nightly</div>
     <h2>Where the engine stands today</h2>
     <div class="bm-state" id="bm-state" aria-live="polite"><div><strong>Loading the nightly results…</strong><span>Without JavaScript, see the <a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">dashboard</a>.</span></div></div>
-    <div class="stats" id="bm-tiles"></div>
     <p class="bm-fresh" id="bm-fresh"></p>
   </div>
 </section>
@@ -127,13 +131,14 @@
     <h2>What was checked</h2>
     <div class="bm-scroll">
       <table class="bm-table">
-        <thead><tr><th scope="col">Suite</th><th scope="col">Status</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Known differences</th><th scope="col" class="num">Not run</th><th scope="col" class="num">Engine time</th></tr></thead>
+        <thead><tr><th scope="col">Suite</th><th scope="col">Share of checks run</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Known differences</th><th scope="col" class="num">Failing</th><th scope="col" class="num">Not run</th><th scope="col" class="num">Engine time</th></tr></thead>
         <tbody id="bm-suites"></tbody>
       </table>
     </div>
     <p class="bm-fresh">
-      Linux and Windows together. A known difference is a result that does not match its reference
-      but is already listed as expected, so it does not fail the nightly.
+      Linux and Windows together. A known difference is already explained: a documented mismatch, or
+      a model that both engines reject as invalid. It is not counted as a pass, and it does not fail
+      the nightly.
     </p>
   </div>
 </section>
@@ -144,10 +149,11 @@
     <h2>Status and speed, night by night</h2>
     <div class="bm-charts">
       <div class="bm-card">
-        <h3>Results that fail the gate</h3>
-        <p>Per nightly run; a green dot is a run with none.</p>
+        <h3>Passing and failing</h3>
+        <p>Every check that ran in each nightly, stacked.</p>
+        <div class="bm-legend bm-squares"><span><i class="passed"></i>Passed</span><span><i class="known"></i>Known differences</span><span><i class="failing"></i>Failing</span></div>
         <div class="bm-plot" id="bm-gate" tabindex="0"></div>
-        <p class="bm-fresh">Much of the fall on December 2 is results that moved onto the known-differences list that night.</p>
+        <p class="bm-fresh">Much of the fall in failing results on December 2 is results that moved onto the known-differences list that night.</p>
       </div>
       <div class="bm-card">
         <h3>Run time against SWMM 5.3.0</h3>
@@ -173,7 +179,7 @@
       <summary>Every nightly as a table</summary>
       <div class="bm-scroll">
         <table class="bm-table">
-          <thead><tr><th scope="col">Run</th><th scope="col">Engine</th><th scope="col" class="num">Checks</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Failing</th><th scope="col" class="num">Linux ratio</th><th scope="col" class="num">Windows ratio</th></tr></thead>
+          <thead><tr><th scope="col">Run</th><th scope="col">Engine</th><th scope="col" class="num">Checks</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Known differences</th><th scope="col" class="num">Failing</th><th scope="col" class="num">Not run</th><th scope="col" class="num">Linux ratio</th><th scope="col" class="num">Windows ratio</th></tr></thead>
           <tbody id="bm-nights"></tbody>
         </table>
       </div>

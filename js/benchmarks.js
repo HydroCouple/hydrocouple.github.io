@@ -14,7 +14,7 @@
 
   // What each suite checks, in the order the table lists them.
   var SUITES = {
-    "parity": ["Legacy parity", "Every corpus model in SWMM 5.3.0 and OpenSWMM 6.0, results compared"],
+    "parity": ["Legacy parity", "Every corpus model in SWMM 5.3.0 and OpenSWMM 6.0; each run is a check, and so is each comparison"],
     "swashes": ["SWASHES", "Published exact solutions of the shallow-water equations"],
     "analytical/hydraulic_jumps": ["Hydraulic jumps", "Exact jump positions and depths, 2D full shallow-water solver"],
     "analytical/momentum2d": ["2D momentum", "Exact solutions for 2D momentum transport"],
@@ -49,7 +49,7 @@
       groups: run.groups.map(function (g) {
         var e = {};
         Object.keys(g.engines).forEach(function (k) {
-          e[k] = { runs: g.engines[k].runs, wall_total: g.engines[k].wall_total, wall_median: g.engines[k].wall_median };
+          e[k] = { runs: g.engines[k].runs, passed: g.engines[k].passed, wall_total: g.engines[k].wall_total, wall_median: g.engines[k].wall_median };
         });
         return { suite: g.suite, platform: g.platform, cells: g.cells, verdicts: g.verdicts, gating: g.gating, engines: e };
       })
@@ -74,6 +74,49 @@
     return t;
   }
 
+  // The three outcomes of a check that ran, in the order every bar stacks them.
+  var PARTS = [["passed", "passed", "Ran cleanly, or matched its reference or stored baseline"],
+    ["known", "known differences", "Documented mismatches, and models both engines reject"],
+    ["failing", "failing", ""]];
+  var COLOR = { passed: "var(--bm-pass)", known: "var(--bm-known)", failing: "var(--bm-fail)" };
+
+  /* A share that never rounds a few failures away, nor a near miss up to 100%. */
+  function share(part, whole) {
+    if (!whole || !part) return "0%";
+    if (part === whole) return "100%";
+    var p = 100 * part / whole;
+    return p < 0.1 ? "<0.1%" : p > 99.9 ? ">99.9%" : p.toFixed(1) + "%";
+  }
+
+  function bar(t) {
+    var ran = t.passed + t.known + t.failing;
+    if (!ran) return "Not run";
+    return '<div class="bm-bar" role="img" aria-label="' + PARTS.map(function (p) { return fmt(t[p[0]]) + " " + p[1]; }).join(", ") + '">' +
+      PARTS.map(function (p) { return t[p[0]] ? '<i class="' + p[0] + '" style="flex-grow:' + t[p[0]] + '"></i>' : ""; }).join("") + "</div>";
+  }
+
+  /* Parity records one check per engine run and one per comparison, so the comparisons that
+     matched are its passes less the clean runs. */
+  function matched(groups) {
+    var n = 0;
+    groups.forEach(function (g) {
+      if (g.suite !== "parity") return;
+      n += g.verdicts.PASS || 0;
+      Object.keys(g.engines).forEach(function (k) { n -= g.engines[k].passed; });
+    });
+    return n > 0 ? ". OpenSWMM 6.0 matched SWMM 5.3.0 in " + fmt(n) + " model comparisons." : "";
+  }
+
+  function failingDetail(groups, failing) {
+    if (!failing) return "The nightly passed";
+    var v = {};
+    groups.forEach(function (g) { Object.keys(g.verdicts).forEach(function (k) { v[k] = (v[k] || 0) + g.verdicts[k]; }); });
+    return [["BASELINE-FAIL", "moved from a stored baseline"], ["FAIL", "outside tolerance"], ["ERROR", "stopped with an error"],
+      ["XPASS", "listed as a known difference but now passing"]]
+      .filter(function (x) { return v[x[0]]; }).map(function (x) { return fmt(v[x[0]]) + " " + x[1]; }).join(", ") +
+      ". Any failing check marks the whole nightly as failed.";
+  }
+
   function parity(run, platform) {
     var g = run.groups.filter(function (x) { return x.suite === "parity" && x.platform === platform; })[0];
     if (!g || !g.engines[NEW_ENGINE] || !g.engines[OLD_ENGINE]) return null;
@@ -84,23 +127,17 @@
 
   // ---------------------------------------------------------------- tiles and table
   function drawLatest(runs, live) {
-    var run = runs[runs.length - 1], t = tally(run.groups), ok = t.failing === 0;
-    var state = $("bm-state");
-    state.className = "bm-state " + (ok ? "ok" : "bad");
-    state.innerHTML = '<span class="bm-icon" aria-hidden="true">' + (ok ? "✓" : "!") + "</span><div><strong>" +
-      (ok ? "Last nightly passed its gate" : "Last nightly: " + fmt(t.failing) + (t.failing === 1 ? " result fails" : " results fail") + " the gate") +
-      "</strong><span>" + day(run.started, { year: "numeric" }) + " · engine " +
+    var run = runs[runs.length - 1], t = tally(run.groups), ran = t.passed + t.known + t.failing;
+    $("bm-state").innerHTML = "<strong>" + fmt(t.passed) + " of " + fmt(ran) + " checks passed</strong>" +
+      '<span class="bm-sub">Nightly of ' + day(run.started, { year: "numeric" }) + " · engine " +
       '<a href="https://github.com/HydroCouple/openswmm.engine/commit/' + esc((run.sha_full || run.sha).replace(/-dirty$/, "")) + '">' + esc(run.ref + "@" + run.sha) + "</a> · " +
-      '<a href="' + esc(run.url) + '">build log</a></span></div>';
-    $("bm-tiles").innerHTML = [
-      [fmt(t.passed), "checks passed", "of " + fmt(t.total) + " in the run"],
-      [fmt(t.failing), "fail the gate", "new differences or errors"],
-      [fmt(t.known), "known differences", "listed as expected, do not fail it"],
-      [fmt(t.notRun), "not run", "skipped, or reference data not available"],
-      [duration(t.wall), "of simulation", "engine time, Linux and Windows"]
-    ].map(function (x) {
-      return '<div class="stat"><span class="num">' + x[0] + '</span><span class="lbl"><strong>' + x[1] + "</strong><br>" + x[2] + "</span></div>";
-    }).join("");
+      '<a href="' + esc(run.url) + '">build log</a></span>' + bar(t) +
+      '<div class="bm-key">' + PARTS.map(function (p) {
+        return '<div><i class="' + p[0] + '"></i><b>' + fmt(t[p[0]]) + " " + p[1] + " · " + share(t[p[0]], ran) + "</b>" +
+          (p[0] === "failing" ? failingDetail(run.groups, t.failing) : p[2] + (p[0] === "passed" ? matched(run.groups) : "")) + "</div>";
+      }).join("") + "</div>" +
+      '<span class="bm-sub" style="margin-top:16px">' + fmt(t.notRun) + " more were not run: skipped, or no engine or reference data for them. " +
+      "The run took " + duration(t.wall) + " of engine time on Linux and Windows.</span>";
 
     var names = Object.keys(SUITES);
     run.groups.forEach(function (g) { if (names.indexOf(g.suite) < 0) names.push(g.suite); });
@@ -109,8 +146,9 @@
       if (!gs.length) return "";
       var x = tally(gs), info = SUITES[s] || [s, ""];
       return "<tr><th scope=\"row\">" + esc(info[0]) + "<small>" + esc(info[1]) + "</small></th>" +
-        '<td><span class="bm-chip ' + (x.failing ? "bad" : "ok") + '">' + (x.failing ? "! " + fmt(x.failing) + " failing" : "✓ Passing") + "</span></td>" +
-        '<td class="num">' + fmt(x.passed) + '</td><td class="num">' + fmt(x.known) + '</td><td class="num">' + fmt(x.notRun) +
+        "<td>" + bar(x) + "</td>" +
+        '<td class="num">' + fmt(x.passed) + '</td><td class="num">' + fmt(x.known) + '</td><td class="num">' +
+        (x.failing ? "<strong>" + fmt(x.failing) + "</strong>" : "0") + '</td><td class="num">' + fmt(x.notRun) +
         '</td><td class="num">' + duration(x.wall) + "</td></tr>";
     }).join("");
     $("bm-fresh").textContent = live
@@ -127,9 +165,9 @@
   }
 
   /* One chart frame: columns or lines over the nightlies, with a hover readout per night.
-     opt: {el, label, runs, series:[{name,color,values}], yTicks, yFmt, bars, reference:{value,label}, tip(i)} */
+     opt: {el, label, runs, series:[{name,color,values}] (bars stack them, first at the bottom), yTicks, yFmt, bars, reference:{value,label}, tip(i)} */
   function chart(opt) {
-    var box = $(opt.el), W = Math.max(300, box.clientWidth), H = 270, m = { l: 46, r: opt.bars ? 44 : 74, t: 26, b: 30 };
+    var box = $(opt.el), W = Math.max(300, box.clientWidth), H = 270, m = { l: 46, r: opt.bars ? 58 : 74, t: 26, b: 30 };
     var n = opt.runs.length, iw = W - m.l - m.r, ih = H - m.t - m.b;
     var y0 = opt.yTicks[0], y1 = opt.yTicks[opt.yTicks.length - 1];
     var y = function (v) { return m.t + ih * (1 - (v - y0) / (y1 - y0)); };
@@ -148,15 +186,18 @@
         '<text class="tick" x="' + (m.l + 4) + '" y="' + (y(opt.reference.value) - 6) + '">' + esc(opt.reference.label) + "</text>");
     }
     if (opt.bars) {
-      var bw = Math.min(24, Math.max(3, slot - 2)), vals = opt.series[0].values;
-      vals.forEach(function (v, i) {
-        if (v === 0) { s.push('<circle cx="' + x(i) + '" cy="' + (y(0) - 4) + '" r="4" fill="var(--ok)"/>'); return; }
-        var h = Math.max(2, y(0) - y(v)), r = Math.min(4, bw / 2, h);
-        s.push('<path fill="' + opt.series[0].color + '" d="M' + (x(i) - bw / 2) + "," + y(0) + "v" + (-(h - r)) + "q0," + (-r) + " " + r + "," + (-r) +
-          "h" + (bw - 2 * r) + "q" + r + ",0 " + r + "," + r + "v" + (h - r) + 'z"/>');
+      var bw = Math.min(24, Math.max(3, slot - 2));
+      opt.runs.forEach(function (r, i) {
+        var base = y(0);
+        opt.series.forEach(function (q) {
+          if (!q.values[i]) return;
+          var h = Math.max(2, y(0) - y(q.values[i]));   // one failing check still shows
+          s.push('<rect x="' + (x(i) - bw / 2) + '" y="' + (base - h) + '" width="' + bw + '" height="' + h + '" style="fill:' + q.color + '"/>');
+          base -= h + 1;
+        });
       });
-      var last = vals[n - 1];
-      s.push('<text class="value" x="' + (x(n - 1) + bw / 2 + 6) + '" y="' + Math.min(y(last) + 10, y(0)) + '">' + fmt(last) + "</text>");
+      var lx = x(n - 1) + bw / 2 + 7, ly = y(opt.series[0].values[n - 1]) + 12;
+      s.push('<text class="value" x="' + lx + '" y="' + ly + '">' + opt.endLabel + '</text><text class="tick" x="' + lx + '" y="' + (ly + 15) + '">passed</text>');
     } else {
       var ends = [];
       opt.series.forEach(function (q) {
@@ -200,13 +241,16 @@
   function tipHead(r) { return "<strong>" + day(r.started, { year: "numeric" }) + "</strong><span>" + esc(r.ref + "@" + r.sha) + "</span>"; }
 
   function drawCharts(runs) {
-    var fails = runs.map(function (r) { return tally(r.groups).failing; });
+    var T = runs.map(function (r) { return tally(r.groups); });
+    var ran = T.map(function (t) { return t.passed + t.known + t.failing; });
     chart({
-      el: "bm-gate", label: "Results that fail the gate in each nightly run", runs: runs, bars: true,
-      series: [{ color: "#c2410c", values: fails }], yTicks: ticks(Math.max.apply(null, fails.concat(10)), 4), yFmt: fmt,
+      el: "bm-gate", label: "Checks passed, known differences and failing checks in each nightly run", runs: runs, bars: true,
+      series: PARTS.map(function (p) { return { color: COLOR[p[0]], values: T.map(function (t) { return t[p[0]]; }) }; }),
+      yTicks: ticks(Math.max.apply(null, ran), 4), yFmt: fmt, endLabel: share(T[T.length - 1].passed, ran[ran.length - 1]),
       tip: function (i) {
-        var t = tally(runs[i].groups);
-        return tipHead(runs[i]) + "<span>" + fmt(t.failing) + " fail the gate</span><span>" + fmt(t.passed) + " of " + fmt(t.total) + " passed</span>";
+        return tipHead(runs[i]) + PARTS.map(function (p) {
+          return '<span><i class="sq ' + p[0] + '"></i>' + fmt(T[i][p[0]]) + " " + p[1] + " (" + share(T[i][p[0]], ran[i]) + ")</span>";
+        }).join("");
       }
     });
     var P = [["Linux-x64", "Linux", "#0071bf"], ["Windows-x64", "Windows", "#c77b16"]].map(function (p) {
@@ -238,7 +282,7 @@
     $("bm-nights").innerHTML = runs.slice().reverse().map(function (r) {
       var t = tally(r.groups), a = parity(r, "Linux-x64"), b = parity(r, "Windows-x64");
       return '<tr><th scope="row"><a href="' + esc(r.url) + '">' + day(r.started, { year: "numeric" }) + "</a></th><td><code>" + esc(r.sha) + '</code></td><td class="num">' +
-        fmt(t.total) + '</td><td class="num">' + fmt(t.passed) + '</td><td class="num">' + fmt(t.failing) + '</td><td class="num">' +
+        fmt(t.total) + '</td><td class="num">' + fmt(t.passed) + '</td><td class="num">' + fmt(t.known) + '</td><td class="num">' + fmt(t.failing) + '</td><td class="num">' + fmt(t.notRun) + '</td><td class="num">' +
         (a ? a.ratio.toFixed(2) + "×" : "–") + '</td><td class="num">' + (b ? b.ratio.toFixed(2) + "×" : "–") + "</td></tr>";
     }).join("");
   }

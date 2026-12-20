@@ -20,7 +20,7 @@ def compact(run):
     """The fields the page uses. Keep in step with compact() in js/benchmarks.js."""
     groups = [{"suite": g["suite"], "platform": g["platform"], "cells": g["cells"],
                "verdicts": g["verdicts"], "gating": g["gating"],
-               "engines": {k: {"runs": e["runs"], "wall_total": e["wall_total"],
+               "engines": {k: {"runs": e["runs"], "passed": e["passed"], "wall_total": e["wall_total"],
                                "wall_median": e["wall_median"]} for k, e in g["engines"].items()}}
               for g in run["groups"]]
     return {"id": run["id"], "url": run["url"], "started": run["started"],
