@@ -75,6 +75,15 @@
     .bm-table code { font-family: var(--font-mono); font-size: 0.86em; }
     .bm-more { margin-top: 22px; }
     .bm-more summary { cursor: pointer; font-weight: 600; color: var(--primary); margin-bottom: 14px; }
+    .bm-tag { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+    .bm-tag.gate { background: #fbe3e0; color: #9c2b1f; }
+    .bm-tag.gap { background: var(--flag-soft); color: #7a4a05; }
+    .bm-tag.limit { background: var(--planned-soft); color: var(--planned); }
+    .bm-tag.metric { background: var(--accent-soft); color: var(--primary-deep); }
+    .bm-evidence .bm-result { font-family: var(--font-head); font-weight: 700; color: var(--ink); font-size: 1.02rem; margin: 12px 0; }
+    .bm-evidence p + p { margin-top: 10px; }
+    .bm-open th, .bm-open td { vertical-align: top; }
+    .bm-open td:nth-child(2) { min-width: 15ch; }
   </style>
 </head>
 <body>
@@ -88,7 +97,16 @@
       <li><a href="standards.html">Standards</a></li>
       <li><a href="ecosystem.html">Ecosystem</a></li>
       <li><a href="articles.html">Articles</a></li>
-      <li><a href="benchmarks.html" class="active">Benchmarks</a></li>
+      <li class="has-menu"><a href="benchmarks.html" class="active" aria-haspopup="true">Benchmarks <span class="caret" aria-hidden="true"></span></a>
+        <ul class="nav-menu">
+          <li><a href="benchmarks.html">Summary</a></li>
+          <li><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Dashboard overview</a></li>
+          <li><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/index.html#runs">Runs</a></li>
+          <li><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/index.html#performance">Performance</a></li>
+          <li><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/trends/">Trends</a></li>
+          <li><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/docs/">Manual</a></li>
+        </ul>
+      </li>
       <li><a href="docs.html">Docs &amp; Publications</a></li>
       <li><a href="openswmm/">SWMM2D</a></li>
       <li><a class="cta" href="https://github.com/hydrocouple">GitHub</a></li>
@@ -98,16 +116,16 @@
 
 <header class="hero">
   <div class="container">
-    <span class="hero-kicker">Nightly · Public · Reproducible</span>
     <h1>Benchmarks</h1>
     <p class="lede">
-      Every night the current Open-Source SWMM 6.0 (SWMM2D) engine runs against exact solutions,
+      Open-Source SWMM 6.0 (SWMM2D) is in its alpha release stage. Every night the current engine runs against exact solutions,
       published flood-model tests and a large corpus of SWMM models, on Linux and Windows. This
-      page shows the result as it came out, passing and failing.
+      page shows the result as it came out, passing and failing. We are working to address every open
+      item listed here.
     </p>
     <div class="hero-actions">
       <a class="btn btn-solid" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Open the Full Dashboard</a>
-      <a class="btn btn-ghost" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/docs/">How the Tests Work</a>
+      <a class="btn btn-ghost" href="#open">Open Items</a>
     </div>
   </div>
   <svg class="hero-wave" viewBox="0 0 1440 70" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true">
@@ -118,17 +136,58 @@
 <!-- Latest nightly; filled by js/benchmarks.js -->
 <section id="status">
   <div class="container">
-    <div class="section-kicker">Latest nightly</div>
-    <h2>Where the engine stands today</h2>
+    <h2>Latest nightly run</h2>
     <div class="bm-state" id="bm-state" aria-live="polite"><div><strong>Loading the nightly results…</strong><span>Without JavaScript, see the <a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">dashboard</a>.</span></div></div>
     <p class="bm-fresh" id="bm-fresh"></p>
   </div>
 </section>
 
-<section class="alt" id="suites">
+<section class="alt" id="evidence">
   <div class="container">
-    <div class="section-kicker">By test suite</div>
-    <h2>What was checked</h2>
+    <h2>Verification, validation and regression</h2>
+    <p class="section-intro">
+      The checks are of three kinds. Each kind shows something different, so each is scored and reported on its own.
+    </p>
+
+    <div class="grid cols-3 bm-evidence">
+      <div class="card">
+        <h3>Verification</h3>
+        <p>Verification shows that the engine solves its equations correctly. Results are compared with
+           problems that have an exact mathematical answer: dam breaks, flow over a bump, hydraulic jumps,
+           an oscillating basin, and chemical reactions with known products. The new SWMM 6 solvers are
+           checked here.</p>
+        <p class="bm-result">288 of 298 passed on 19 December 2026. The other 10 are known differences.</p>
+        <p>104 further checks were skipped or unavailable in this run.</p>
+      </div>
+      <div class="card">
+        <h3>Validation</h3>
+        <p>Validation shows that the engine matches the real world. Results are compared with laboratory
+           and field measurements, with the measurement uncertainty stated. This is the least complete part
+           of the programme.</p>
+        <p class="bm-result">In progress.</p>
+        <p>A laboratory manhole experiment (Rubinato et al., 2017) is in the suite, but the
+           comparison did not run on 19 December 2026. One UK river test, a laboratory dam
+           break, is compared with measured water levels. The difference is reported, but it does not yet decide whether
+           the test passes. The UK 2D flood tests are not yet compared with measurements.</p>
+      </div>
+      <div class="card">
+        <h3>Regression</h3>
+        <p>Regression shows that nothing has changed that should not have. It has two parts.</p>
+        <p><strong>Against EPA SWMM 5.3.</strong> Each model is an existing SWMM 5 input file, and both
+           engines run the same file. A few very long models run for a shortened period. The new SWMM 6 options, such as the finite-volume pipe solver and the 2D
+           surface, are not switched on. The comparison shows that a SWMM 5 model gives the same answer in SWMM 6.</p>
+        <p class="bm-result">2,171 of 2,171 comparisons identical on 19 December 2026.</p>
+        <p><strong>Against earlier results.</strong> Where SWMM 5.3 cannot run a model, because the model uses
+           the new options, tonight's result is compared with a result recorded from an earlier run.
+           28 of the 29 failures on 19 December 2026 are of this kind.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="suites">
+  <div class="container">
+    <h2>Results by test suite</h2>
     <div class="bm-scroll">
       <table class="bm-table">
         <thead><tr><th scope="col">Suite</th><th scope="col">Share of checks run</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Known differences</th><th scope="col" class="num">Failing</th><th scope="col" class="num">Not run</th><th scope="col" class="num">Engine time</th></tr></thead>
@@ -143,10 +202,116 @@
   </div>
 </section>
 
+<section class="alt" id="open">
+  <div class="container">
+    <h2>Open items</h2>
+    <p class="section-intro">
+      From the nightly of 19 December 2026. This list is updated by hand; the figures above are live.
+    </p>
+
+    <div class="bm-scroll">
+      <table class="bm-table bm-open">
+        <thead>
+          <tr><th>Kind</th><th>Test</th><th>Description</th><th>Status</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="bm-tag gate">Blocking</span></td>
+            <td>UK 2D flood tests 1, 2, 3 and 5</td>
+            <td>Four standard flood tests from the UK Environment Agency. Water fills a pond over a low bank (1),
+                fills a field of hollows (2), runs over a hump in the ground (3), and rushes down a valley
+                after a dam fails (5). The test checks that water depth, water level and
+                speed are the same as on the last accepted run.</td>
+            <td>Failing since 7 December 2026, when an engine change moved the results. The largest change is in test 5:
+                0.82 m/s in speed and 0.26 m in depth. 8 checks on two platforms. We are confirming which engine change
+                is responsible and whether the new results are more or less accurate.</td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag gate">Blocking</span></td>
+            <td>UK river tests (10 scenarios)</td>
+            <td>Steady flow along short channels, a tide entering a long channel, a slow flood wave, and a
+                laboratory dam break through a narrow gap. The test checks that water depth, water level and speed are
+                the same as on the last accepted run.</td>
+            <td>Failing since 16 December 2026, after a separate engine change. The largest change is 0.40 m/s in speed and
+                0.07 m in depth, in one of the steady channels. 20 checks on two platforms. Under investigation.</td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag gate">Blocking</span></td>
+            <td>One model on Windows</td>
+            <td>A drainage model with many nodes that are not connected to anything. The test checks that
+                SWMM 6 finishes the run and gives the same answer as SWMM 5.3.</td>
+            <td>Did not finish within 10 minutes on Windows. Passes on Linux. Being reproduced.</td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag limit">Known limit</span></td>
+            <td>Manhole overflow to the street</td>
+            <td>A sewer that is too full pushes water up through a manhole onto the street. The test checks
+                that the amount of water reaching the street matches a laboratory experiment.</td>
+            <td>Too little water reaches the street when the model takes long time steps. The run now prints a
+                warning. Fix in progress.
+                <a href="https://github.com/HydroCouple/openswmm.engine/issues/357">Engine issue 357</a></td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag limit">Known limit</span></td>
+            <td>Light rain on a street surface</td>
+            <td>Rain falls on a sloping surface and runs to a drain. The test checks that water reaches
+                the drain at the rate the rain supplies it.</td>
+            <td>With default settings a thin layer of rain is held back and released late, which changes the peak.
+                No water is lost. A warning and guidance are being added.
+                <a href="https://github.com/HydroCouple/openswmm.engine/issues/351">Engine issue 351</a></td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag limit">Known limit</span></td>
+            <td>Pipes running full (5 checks)</td>
+            <td>Two tests of pipes under pressure. In one, a pipe dips under an obstacle and stays full; the test
+                checks the water level upstream. In the other, a pipe fills, comes under pressure and drains;
+                the test checks that no water is gained or lost.</td>
+            <td>The upstream level is 0.098 m off, against an allowance of 0.05 m. The volume error is 4.5 to 6.1 %,
+                against an allowance of 2 %. Recorded as known differences with their reasons.</td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag gap">Not yet measured</span></td>
+            <td>UK 2D flood tests 4, 6A, 6B, 7, 8A and 8B</td>
+            <td>The rest of the UK Environment Agency set: a flood wave spreading over a plain (4), a dam break
+                at laboratory and field scale (6A, 6B), a river spilling onto its floodplain (7), and street
+                flooding from rain and from an overflowing sewer (8A, 8B).</td>
+            <td>Tests 4, 6A and 6B take longer than the nightly time limit. Test 7 is being built. The original
+                inputs for 8A and 8B are missing. 4 of 10 tests run each night.</td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag gap">Not yet measured</span></td>
+            <td>Comparison with measurements</td>
+            <td>Comparing the UK flood and river results with what was measured in the laboratory or the field,
+                not only with earlier runs.</td>
+            <td>Done for one laboratory dam break, where the difference is reported but not scored as pass or fail.
+                Not yet done for the others.</td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag gap">Not yet measured</span></td>
+            <td>Sewer and street exchange on Linux</td>
+            <td>Water moving between the sewer and the street surface, in both directions.</td>
+            <td>Runs on Windows (27 of 29 checks pass). Does not yet run on Linux, where the test tool cannot find
+                the engine. Tool fix in progress.</td>
+          </tr>
+          <tr>
+            <td><span class="bm-tag metric">Reporting</span></td>
+            <td>Stability and water balance headlines</td>
+            <td>Two figures on the dashboard. Stability is the share of runs in which the engine settles on an
+                answer at nearly every time step. Water balance is whether the water that went in equals the
+                water that came out plus what is stored.</td>
+            <td>The dashboard shows 51.2 % stable and a very large worst-case balance error. Both come from difficult
+                models: SWMM 5.3 scores the same on them. The difference from SWMM 5.3 will be shown beside each.
+                <a href="https://github.com/HydroCouple/openswmm.engine.benchmarks/issues/16">Benchmarks issue 16</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
 <section id="trends">
   <div class="container">
-    <div class="section-kicker">Over time</div>
-    <h2>Status and speed, night by night</h2>
+    <h2>Trends</h2>
     <div class="bm-charts">
       <div class="bm-card">
         <h3>Passing and failing</h3>
@@ -187,10 +352,44 @@
   </div>
 </section>
 
-<section class="alt">
+<section class="alt" id="pipeline">
   <div class="container">
-    <div class="section-kicker">Go deeper</div>
-    <h2>Check any number yourself</h2>
+    <h2>Resolution pipeline</h2>
+    <p class="section-intro">
+      The process for each failing check.
+    </p>
+
+    <div class="phases">
+      <div class="phase">
+        <h4>1. Detect</h4>
+        <p>The nightly run compares the current engine with every reference on Linux and Windows.
+           A blocking failure fails the whole run.</p>
+      </div>
+      <div class="phase">
+        <h4>2. Record</h4>
+        <p>The failure gets a public issue stating the model, the measured value, the reference value and the engine version.
+           It is classed as an engine defect, a known limit of a method, or a problem in the model file or the test itself.</p>
+      </div>
+      <div class="phase">
+        <h4>3. Reproduce</h4>
+        <p>The failure is reduced to the smallest model that shows it, and that model becomes a permanent test.</p>
+      </div>
+      <div class="phase">
+        <h4>4. Fix or document</h4>
+        <p>An engine defect is fixed. A known limit is written into the manual and reported by the engine at run time where possible. A change to a tolerance
+           or to an accepted result is recorded with its reason.</p>
+      </div>
+      <div class="phase">
+        <h4>5. Confirm</h4>
+        <p>The next nightly run must show the check passing. The <a href="#trends">trends</a> above keep the history.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="container">
+    <h2>Further detail</h2>
     <div class="grid cols-3">
       <div class="card">
         <h3>Results dashboard</h3>
