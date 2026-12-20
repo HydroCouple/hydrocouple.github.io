@@ -3,24 +3,78 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="How Open-Source SWMM 6.0 is checked every night: what it is compared with, what it passes, what is still open, and how each open item is resolved.">
+  <meta name="description" content="Nightly benchmark status for Open-Source SWMM 6.0: which checks pass, which fail, and how its speed compares with EPA SWMM 5.3.0, from the public benchmark runs.">
   <meta name="author" content="Caleb Buahin">
   <title>Benchmarks | HydroCouple</title>
   <link href="img/hydrocouple.png" rel="icon">
   <link href="css/fonts.css" rel="stylesheet">
   <link href="css/site.css" rel="stylesheet">
   <style>
-    #latest .stat .num { font-size: 1.45rem; white-space: nowrap; }
-    .bm-asof { font-size: 0.9rem; color: var(--ink-soft); margin: 14px 0 0; }
-    .bm-live { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-    .bm-live span { font-family: var(--font-mono); font-size: 0.8rem; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink-soft); }
-    .bm-live b { color: var(--ink); font-weight: 600; }
-    .bm-table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
-    .bm-table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
-    .bm-table th, .bm-table td { text-align: left; vertical-align: top; padding: 13px 16px; border-bottom: 1px solid var(--line); }
-    .bm-table th { font-family: var(--font-head); font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-soft); background: var(--mist); }
-    .bm-table tr:last-child td { border-bottom: 0; }
-    .bm-table td:first-child { min-width: 15ch; }
+    :root { --bm-pass: #2f9e68; --bm-known: #a9b8c8; --bm-fail: #b3261e; }
+    .bm-state {
+      padding: 24px 26px; background: var(--surface); border: 1px solid var(--line);
+      border-radius: var(--radius); box-shadow: var(--shadow);
+    }
+    .bm-state strong { font-family: var(--font-head); font-size: 1.5rem; line-height: 1.25; }
+    .bm-state .bm-sub { display: block; margin-top: 3px; color: var(--ink-soft); font-size: 0.94rem; }
+    .bm-bar { display: flex; gap: 2px; height: 12px; min-width: 150px; }
+    .bm-bar i { flex: 1 1 0; min-width: 4px; }
+    .bm-bar i:first-child { border-radius: 4px 0 0 4px; }
+    .bm-bar i:last-child { border-radius: 0 4px 4px 0; }
+    .bm-bar i:only-child { border-radius: 4px; }
+    .bm-state .bm-bar { height: 34px; margin: 20px 0 16px; }
+    .bm-state .bm-bar i:first-child { border-radius: 8px 0 0 8px; }
+    .bm-state .bm-bar i:last-child { border-radius: 0 8px 8px 0; }
+    .passed { background: var(--bm-pass); } .known { background: var(--bm-known); } .failing { background: var(--bm-fail); }
+    .bm-key { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 26px; }
+    .bm-key div { padding-left: 24px; position: relative; font-size: 0.9rem; color: var(--ink-soft); }
+    .bm-key i { position: absolute; left: 0; top: 5px; width: 14px; height: 14px; border-radius: 4px; }
+    .bm-key b { display: block; color: var(--ink); font-size: 1.02rem; }
+    @media (max-width: 700px) { .bm-key { grid-template-columns: minmax(0, 1fr); } }
+    .bm-fresh { margin-top: 14px; font-size: 0.88rem; color: var(--ink-soft); }
+    .bm-card {
+      background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 22px 24px; box-shadow: var(--shadow); min-width: 0;
+    }
+    .bm-card h3 { font-size: 1.08rem; margin-bottom: 4px; }
+    .bm-card > p { color: var(--ink-soft); font-size: 0.92rem; margin-bottom: 14px; }
+    .bm-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+    @media (max-width: 900px) { .bm-charts { grid-template-columns: minmax(0, 1fr); } }
+    .bm-plot { position: relative; min-height: 270px; border-radius: 6px; touch-action: pan-y; }
+    .bm-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .bm-plot svg { display: block; }
+    .bm-plot text { font-family: var(--font-body); font-size: 12px; fill: var(--ink-soft); }
+    .bm-plot text.value { font-size: 13px; font-weight: 700; fill: var(--ink); }
+    .bm-plot .grid { stroke: #e3ecf3; stroke-width: 1; }
+    .bm-plot .ref { stroke: var(--ink-soft); stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .bm-plot .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+    .bm-plot .dot { stroke: var(--surface); stroke-width: 2; }
+    .bm-plot .cross { stroke: var(--ink-soft); stroke-width: 1; opacity: 0.5; }
+    .bm-tip {
+      position: absolute; pointer-events: none; width: max-content; max-width: 270px; padding: 9px 12px;
+      background: var(--ink); color: #dbe8f3; border-radius: 8px; font-size: 0.82rem; line-height: 1.5;
+      box-shadow: var(--shadow-lift);
+    }
+    .bm-tip strong, .bm-tip span { display: block; }
+    .bm-tip strong { color: #fff; }
+    .bm-tip i, .bm-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 7px; vertical-align: middle; }
+    .bm-legend { display: flex; gap: 18px; font-size: 0.86rem; color: var(--ink-soft); margin-bottom: 4px; }
+    .bm-squares i, .bm-tip i.sq { width: 11px; height: 11px; border-radius: 3px; }
+    .bm-squares { flex-wrap: wrap; gap: 4px 18px; }
+    .bm-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+    .bm-table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+    .bm-table th, .bm-table td { padding: 11px 16px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+    .bm-table tbody tr:last-child th, .bm-table tbody tr:last-child td { border-bottom: 0; }
+    .bm-table thead th {
+      font-size: 0.76rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft);
+      background: var(--mist); white-space: nowrap;
+    }
+    .bm-table tbody th { font-weight: 600; }
+    .bm-table small { display: block; font-weight: 400; font-size: 0.85rem; color: var(--ink-soft); }
+    .bm-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .bm-table code { font-family: var(--font-mono); font-size: 0.86em; }
+    .bm-more { margin-top: 22px; }
+    .bm-more summary { cursor: pointer; font-weight: 600; color: var(--primary); margin-bottom: 14px; }
     .bm-tag { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
     .bm-tag.gate { background: #fbe3e0; color: #9c2b1f; }
     .bm-tag.gap { background: var(--flag-soft); color: #7a4a05; }
@@ -28,7 +82,8 @@
     .bm-tag.metric { background: var(--accent-soft); color: var(--primary-deep); }
     .bm-evidence .bm-result { font-family: var(--font-head); font-weight: 700; color: var(--ink); font-size: 1.02rem; margin: 12px 0; }
     .bm-evidence p + p { margin-top: 10px; }
-    .bm-code { font-family: var(--font-mono); font-size: 0.84rem; background: var(--ink); color: #e6f1fa; padding: 18px 20px; border-radius: var(--radius); overflow-x: auto; white-space: pre; }
+    .bm-open th, .bm-open td { vertical-align: top; }
+    .bm-open td:nth-child(2) { min-width: 15ch; }
   </style>
 </head>
 <body>
@@ -42,8 +97,6 @@
       <li><a href="standards.html">Standards</a></li>
       <li><a href="ecosystem.html">Ecosystem</a></li>
       <li><a href="articles.html">Articles</a></li>
-      <li><a href="publications.html">Publications</a></li>
-      <li><a href="docs.html">Docs</a></li>
       <li class="has-menu"><a href="benchmarks.html" class="active" aria-haspopup="true">Benchmarks <span class="caret" aria-hidden="true"></span></a>
         <ul class="nav-menu">
           <li><a href="benchmarks.html">Summary</a></li>
@@ -54,6 +107,7 @@
           <li><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/docs/">Manual</a></li>
         </ul>
       </li>
+      <li><a href="docs.html">Docs &amp; Publications</a></li>
       <li><a href="openswmm/">SWMM2D</a></li>
       <li><a class="cta" href="https://github.com/hydrocouple">GitHub</a></li>
     </ul>
@@ -64,13 +118,13 @@
   <div class="container">
     <h1>Benchmarks</h1>
     <p class="lede">
-      Open-Source SWMM 6.0 is in its alpha release stage. Every night it is run on 1,417 models and
-      checked against exact solutions, measurements and EPA SWMM 5.3. Not every check passes yet.
-      Each one that does not is listed on this page, and we are working to resolve all of them
-      before the full release.
+      Open-Source SWMM 6.0 (SWMM2D) is in its alpha release stage. Every night the current engine runs against exact solutions,
+      published flood-model tests and a large corpus of SWMM models, on Linux and Windows. This
+      page shows the result as it came out, passing and failing. We are working to address every open
+      item listed here.
     </p>
     <div class="hero-actions">
-      <a class="btn btn-solid" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Open the Live Dashboard</a>
+      <a class="btn btn-solid" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Open the Full Dashboard</a>
       <a class="btn btn-ghost" href="#open">Open Items</a>
     </div>
   </div>
@@ -79,35 +133,15 @@
   </svg>
 </header>
 
-<!-- Latest run -->
-<section id="latest">
+<!-- Latest nightly; filled by js/benchmarks.js -->
+<section id="status">
   <div class="container">
     <h2>Latest nightly run</h2>
-    <p class="section-intro">
-      These figures are from one nightly run of the alpha engine. They are published as measured.
-    </p>
-
-    <div class="stats">
-      <div class="stat"><span class="num">288 / 298</span><span class="lbl">checks against exact solutions passed; the other 10 are recorded limits</span></div>
-      <div class="stat"><span class="num">2,171 / 2,171</span><span class="lbl">model runs identical to EPA SWMM 5.3 at every element and time step</span></div>
-      <div class="stat"><span class="num">6,787 / 7,842</span><span class="lbl">regression checks passed</span></div>
-      <div class="stat"><span class="num">29</span><span class="lbl">checks failing and blocking, listed below</span></div>
-      <div class="stat"><span class="num">1,417</span><span class="lbl">models in the open corpus</span></div>
-      <div class="stat"><span class="num">2</span><span class="lbl">platforms: Linux and Windows</span></div>
-    </div>
-
-    <p class="bm-asof">
-      Nightly of 19 December 2026, engine
-      <a href="https://github.com/HydroCouple/openswmm.engine/commit/1144354e1ec133a2b39b3cc6f0b867bc2dbca5fa"><code>swmm6_rel@1144354e</code></a>
-      (6.0.0-alpha.4).
-      <a href="https://github.com/HydroCouple/openswmm.engine.benchmarks/actions/runs/50490328405">Workflow run and artifacts</a>.
-      Of the 7,842 regression checks, 1,026 are expected failures with a recorded reason and 318 were skipped or unavailable.
-    </p>
-    <div class="bm-live" id="bm-live" aria-live="polite"></div>
+    <div class="bm-state" id="bm-state" aria-live="polite"><div><strong>Loading the nightly results…</strong><span>Without JavaScript, see the <a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">dashboard</a>.</span></div></div>
+    <p class="bm-fresh" id="bm-fresh"></p>
   </div>
 </section>
 
-<!-- Three kinds of evidence -->
 <section class="alt" id="evidence">
   <div class="container">
     <h2>Verification, validation and regression</h2>
@@ -122,7 +156,7 @@
            problems that have an exact mathematical answer: dam breaks, flow over a bump, hydraulic jumps,
            an oscillating basin, and chemical reactions with known products. The new SWMM 6 solvers are
            checked here.</p>
-        <p class="bm-result">288 of 298 passed. No blocking failures.</p>
+        <p class="bm-result">288 of 298 passed on 19 December 2026. The other 10 are known differences.</p>
         <p>104 further checks were skipped or unavailable in this run.</p>
       </div>
       <div class="card">
@@ -131,35 +165,51 @@
            and field measurements, with the measurement uncertainty stated. This is the least complete part
            of the programme.</p>
         <p class="bm-result">In progress.</p>
-        <p>A laboratory manhole experiment (Rubinato et al., 2017) is in the suite. The UK Environment Agency 2D
+        <p>A laboratory manhole experiment (Rubinato et al., 2017) is in the suite, but the
+           comparison did not run on 19 December 2026. The UK Environment Agency 2D
            tests and the UK river tests run, but none is yet compared with observations.</p>
       </div>
       <div class="card">
         <h3>Regression</h3>
         <p>Regression shows that nothing has changed that should not have. It has two parts.</p>
-        <p><strong>Against EPA SWMM 5.3.</strong> Each model is an existing SWMM 5 input file, run unchanged
-           through both engines. The new SWMM 6 options, such as the finite-volume pipe solver and the 2D
+        <p><strong>Against EPA SWMM 5.3.</strong> Each model is an existing SWMM 5 input file, and both
+           engines run the same file. A few very long models run for a shortened period. The new SWMM 6 options, such as the finite-volume pipe solver and the 2D
            surface, are not switched on. The comparison shows that a SWMM 5 model gives the same answer in SWMM 6.</p>
-        <p class="bm-result">2,171 of 2,171 runs identical.</p>
+        <p class="bm-result">2,171 of 2,171 comparisons identical on 19 December 2026.</p>
         <p><strong>Against earlier results.</strong> Where SWMM 5.3 cannot run a model, because the model uses
            the new options, tonight's result is compared with a result recorded from an earlier run.
-           28 of the 29 blocking failures are of this kind.</p>
+           28 of the 29 failures on 19 December 2026 are of this kind.</p>
       </div>
     </div>
   </div>
 </section>
 
-<!-- Open items -->
-<section id="open">
+<section id="suites">
+  <div class="container">
+    <h2>Results by test suite</h2>
+    <div class="bm-scroll">
+      <table class="bm-table">
+        <thead><tr><th scope="col">Suite</th><th scope="col">Share of checks run</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Known differences</th><th scope="col" class="num">Failing</th><th scope="col" class="num">Not run</th><th scope="col" class="num">Engine time</th></tr></thead>
+        <tbody id="bm-suites"></tbody>
+      </table>
+    </div>
+    <p class="bm-fresh">
+      Linux and Windows together. A known difference is already explained: a documented mismatch, or
+      a model that both engines reject as invalid. It is not counted as a pass, and it does not fail
+      the nightly.
+    </p>
+  </div>
+</section>
+
+<section class="alt" id="open">
   <div class="container">
     <h2>Open items</h2>
     <p class="section-intro">
-      A failing check is never hidden, and a tolerance is never widened to make a check pass.
-      An item leaves this list when a nightly run shows it resolved.
+      From the nightly of 19 December 2026. This list is updated by hand; the figures above are live.
     </p>
 
-    <div class="bm-table-wrap">
-      <table class="bm-table">
+    <div class="bm-scroll">
+      <table class="bm-table bm-open">
         <thead>
           <tr><th>Kind</th><th>Test</th><th>Description</th><th>Status</th></tr>
         </thead>
@@ -213,7 +263,7 @@
                 checks the water level upstream. In the other, a pipe fills, comes under pressure and drains;
                 the test checks that no water is gained or lost.</td>
             <td>The upstream level is 0.098 m off, against an allowance of 0.05 m. The volume error is 4.5 to 6.1 %,
-                against an allowance of 2 %. Recorded as expected failures with their reasons.</td>
+                against an allowance of 2 %. Recorded as known differences with their reasons.</td>
           </tr>
           <tr>
             <td><span class="bm-tag gap">Not yet measured</span></td>
@@ -251,23 +301,57 @@
         </tbody>
       </table>
     </div>
-
-    <div class="card mt-2" style="border-left:4px solid var(--flag)">
-      <h3>The 1,026 expected failures</h3>
-      <p>An expected failure is a check that is known not to pass and carries a written reason.
-         The largest group is models that both engines reject with the same input error: the engines agree,
-         and the model file needs repair. If an expected failure starts passing, the nightly run flags it,
-         so a recorded reason cannot go stale unnoticed.</p>
-    </div>
   </div>
 </section>
 
-<!-- Pipeline -->
+<section id="trends">
+  <div class="container">
+    <h2>Trends</h2>
+    <div class="bm-charts">
+      <div class="bm-card">
+        <h3>Passing and failing</h3>
+        <p>Every check that ran in each nightly, stacked.</p>
+        <div class="bm-legend bm-squares"><span><i class="passed"></i>Passed</span><span><i class="known"></i>Known differences</span><span><i class="failing"></i>Failing</span></div>
+        <div class="bm-plot" id="bm-gate" tabindex="0"></div>
+        <p class="bm-fresh">Much of the fall in failing results on December 2 is results that moved onto the known-differences list that night.</p>
+      </div>
+      <div class="bm-card">
+        <h3>Run time against SWMM 5.3.0</h3>
+        <p>Total time of OpenSWMM 6.0 divided by SWMM 5.3.0 on the same models and machine. Lower is faster.</p>
+        <div class="bm-legend"><span><i style="background:#0071bf"></i>Linux</span><span><i style="background:#c77b16"></i>Windows</span></div>
+        <div class="bm-plot" id="bm-speed" tabindex="0"></div>
+      </div>
+    </div>
+
+    <h3 class="mt-3 mb-2">Latest run time, parity corpus</h3>
+    <div class="bm-scroll">
+      <table class="bm-table">
+        <thead><tr><th scope="col">Platform</th><th scope="col" class="num">Models run</th><th scope="col" class="num">SWMM 5.3.0</th><th scope="col" class="num">OpenSWMM 6.0</th><th scope="col" class="num">Ratio</th></tr></thead>
+        <tbody id="bm-times"></tbody>
+      </table>
+    </div>
+    <p class="bm-fresh">
+      Times come from shared GitHub runners, so the totals move from night to night. The ratio is
+      the steadier number because both engines run on the same machine.
+    </p>
+
+    <details class="bm-more">
+      <summary>Every nightly as a table</summary>
+      <div class="bm-scroll">
+        <table class="bm-table">
+          <thead><tr><th scope="col">Run</th><th scope="col">Engine</th><th scope="col" class="num">Checks</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Known differences</th><th scope="col" class="num">Failing</th><th scope="col" class="num">Not run</th><th scope="col" class="num">Linux ratio</th><th scope="col" class="num">Windows ratio</th></tr></thead>
+          <tbody id="bm-nights"></tbody>
+        </table>
+      </div>
+    </details>
+  </div>
+</section>
+
 <section class="alt" id="pipeline">
   <div class="container">
     <h2>Resolution pipeline</h2>
     <p class="section-intro">
-      Each failing check follows the same five steps, in public.
+      The process for each failing check.
     </p>
 
     <div class="phases">
@@ -287,36 +371,36 @@
       </div>
       <div class="phase">
         <h4>4. Fix or document</h4>
-        <p>An engine defect is fixed. A known limit is written into the manual and reported by the engine at run time where possible.
-           A tolerance is not widened, and an accepted result is not replaced, without a written reason.</p>
+        <p>An engine defect is fixed. A known limit is written into the manual and reported by the engine at run time where possible. A change to a tolerance
+           or to an accepted result is recorded with its reason.</p>
       </div>
       <div class="phase">
         <h4>5. Confirm</h4>
-        <p>The next nightly run must show the check passing. The <a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/trends/">trend page</a>
-           keeps the history: blocking failures in the comparison with SWMM 5.3 fell from 411 on 22 November 2026 to 0 on 4 December 2026.</p>
+        <p>The next nightly run must show the check passing. The <a href="#trends">trends</a> above keep the history.</p>
       </div>
     </div>
   </div>
 </section>
 
-<!-- Reproduce -->
-<section id="reproduce">
+<section>
   <div class="container">
-    <h2>Reproducing the results</h2>
-    <p class="section-intro">
-      The models, the references, the comparison code and each night's results are public.
-      Each model records where it came from and under what licence.
-    </p>
-    <div class="bm-code">git clone https://github.com/HydroCouple/openswmm.engine.benchmarks
-cd openswmm.engine.benchmarks
-pip install -r requirements.txt
-python run_regression.py --list                     # the suites
-python run_regression.py --suite parity --tier pr   # the comparison with EPA SWMM 5.3</div>
-
-    <div class="mt-3 center">
-      <a class="btn btn-primary" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Live Dashboard</a>
-      <a class="btn btn-quiet" href="https://www.hydrocouple.org/openswmm.engine.benchmarks/docs/">Benchmarks Manual</a>
-      <a class="btn btn-quiet" href="https://github.com/HydroCouple/openswmm.engine.benchmarks">Models and Source</a>
+    <h2>Further detail</h2>
+    <div class="grid cols-3">
+      <div class="card">
+        <h3>Results dashboard</h3>
+        <p>Every model, engine and platform, with mass balance, stability and parity for each run.</p>
+        <p class="mt-2"><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/">Open the dashboard →</a></p>
+      </div>
+      <div class="card">
+        <h3>Benchmarks manual</h3>
+        <p>What each suite tests, how a result is judged, and how to run the suites locally.</p>
+        <p class="mt-2"><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/docs/">Read the manual →</a></p>
+      </div>
+      <div class="card">
+        <h3>Source and raw records</h3>
+        <p>The models, the runner, and one JSON record per nightly run.</p>
+        <p class="mt-2"><a href="https://github.com/HydroCouple/openswmm.engine.benchmarks">openswmm.engine.benchmarks →</a></p>
+      </div>
     </div>
   </div>
 </section>
@@ -336,9 +420,9 @@ python run_regression.py --suite parity --tier pr   # the comparison with EPA SW
           <li><a href="standards.html">Standards</a></li>
           <li><a href="ecosystem.html">Ecosystem</a></li>
           <li><a href="articles.html">Articles</a></li>
-          <li><a href="publications.html">Publications</a></li>
-          <li><a href="docs.html">Documentation</a></li>
           <li><a href="benchmarks.html">Benchmarks</a></li>
+          <li><a href="docs.html">Documentation</a></li>
+          <li><a href="docs.html#publications">Publications</a></li>
         </ul>
       </div>
       <div>
@@ -355,30 +439,7 @@ python run_regression.py --suite parity --tier pr   # the comparison with EPA SW
   </div>
 </footer>
 
-<script>
-  // Tonight's status, read from the badges the nightly run publishes. The figures above are a dated
-  // snapshot; this strip shows the current state when the page is served from hydrocouple.org.
-  (function () {
-    var base = "https://www.hydrocouple.org/openswmm.engine.benchmarks/badges/";
-    // Mass balance and stability are left out until they are paired with SWMM 5.3 (benchmarks issue 16).
-    var names = ["verification", "regression", "models"];
-    var strip = document.getElementById("bm-live");
-    Promise.all(names.map(function (n) {
-      return fetch(base + n + ".json").then(function (r) { return r.json(); });
-    })).then(function (badges) {
-      var lead = document.createElement("span");
-      lead.textContent = "Current status";
-      strip.appendChild(lead);
-      badges.forEach(function (b) {
-        var s = document.createElement("span"), k = document.createElement("b");
-        k.textContent = b.label + ": ";
-        s.appendChild(k);
-        s.appendChild(document.createTextNode(b.message));
-        strip.appendChild(s);
-      });
-    }).catch(function () { /* the dated snapshot stands on its own */ });
-  })();
-</script>
+<script src="js/benchmarks.js"></script>
 <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "60a78abaad354098af5f3b97027e1cf4"}'></script><!-- End Cloudflare Web Analytics -->
 </body>
 </html>

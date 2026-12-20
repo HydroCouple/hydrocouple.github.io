@@ -68,6 +68,7 @@ img { max-width: 100%; height: auto; }
 .nav-brand img { height: 30px; width: auto; }
 .nav-links { display: flex; gap: 4px; margin-left: auto; list-style: none; align-items: center; }
 .nav-links a {
+  white-space: nowrap;
   padding: 8px 13px; border-radius: 8px; font-size: 0.95rem; font-weight: 500; color: var(--ink-soft);
 }
 .nav-links a:hover { background: var(--mist); color: var(--primary-deep); }
@@ -86,11 +87,11 @@ img { max-width: 100%; height: auto; }
   background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
   box-shadow: var(--shadow-lift); padding: 6px; z-index: 110;
 }
-.nav-menu a { display: block; white-space: nowrap; }
+.nav-menu a { display: block; }
 .nav-links .has-menu:hover > .nav-menu,
 .nav-links .has-menu:focus-within > .nav-menu { display: block; }
 
-@media (max-width: 860px) {
+@media (max-width: 1120px) {
   .nav-toggle { display: block; }
   .nav-links {
     display: none; position: absolute; top: 64px; left: 0; right: 0;
@@ -166,6 +167,10 @@ img { max-width: 100%; height: auto; }
   font-family: var(--font-head); font-size: 1.05rem; font-weight: 600;
   letter-spacing: 0.02em; color: #cfe9ff;
 }
+.hero-tagline small {
+  display: block; margin-top: 6px; font-family: var(--font-body); font-size: 0.82rem; font-weight: 400;
+  letter-spacing: 0; color: #cfe9ff;
+}
 .hero-copy-top .hero-kicker { margin-bottom: 12px; }
 .hero-copy-top h1 { margin-bottom: 0; }
 .hero-stack .hero-copy-top + .hero-media { margin-top: 0; }
@@ -219,6 +224,12 @@ section h2 { font-size: clamp(1.55rem, 3vw, 2.15rem); font-weight: 750; margin-b
 .figure-block { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 30px; box-shadow: var(--shadow); }
 .figure-block figcaption { margin-top: 16px; font-size: 0.9rem; color: var(--ink-soft); text-align: center; }
 .figure-block svg { display: block; width: 100%; height: auto; }
+.figure-scroll { overflow-x: auto; overscroll-behavior-inline: contain; }
+.figure-scroll svg { min-width: 900px; }
+
+.media-block { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; box-shadow: var(--shadow); }
+.media-block video, .media-block img { display: block; width: 100%; height: auto; border-radius: 8px; }
+.media-block figcaption { margin: 12px 6px 4px; font-size: 0.9rem; color: var(--ink-soft); }
 
 /* ---------- Code / interface listings ---------- */
 .code-tag {

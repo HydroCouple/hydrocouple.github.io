@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Documentation hub for the HydroCouple ecosystem: interface definitions, SDK, Open-Source SWMM 6.0 engine, Python bindings, Gymnasium environments, and MCP tooling.">
+  <meta name="description" content="Documentation and publications for the HydroCouple ecosystem: interface definitions, SDK, Open-Source SWMM 6.0 engine, Python bindings, Gymnasium environments, MCP tooling, and the peer-reviewed papers behind them.">
   <meta name="author" content="Caleb Buahin">
-  <title>Documentation | HydroCouple</title>
+  <title>Documentation &amp; Publications | HydroCouple</title>
   <link href="img/hydrocouple.png" rel="icon">
   <link href="css/fonts.css" rel="stylesheet">
   <link href="css/site.css" rel="stylesheet">
@@ -50,8 +50,6 @@
       <li><a href="standards.html">Standards</a></li>
       <li><a href="ecosystem.html">Ecosystem</a></li>
       <li><a href="articles.html">Articles</a></li>
-      <li><a href="publications.html">Publications</a></li>
-      <li><a href="docs.html" class="active">Docs</a></li>
       <li class="has-menu"><a href="benchmarks.html" aria-haspopup="true">Benchmarks <span class="caret" aria-hidden="true"></span></a>
         <ul class="nav-menu">
           <li><a href="benchmarks.html">Summary</a></li>
@@ -62,6 +60,7 @@
           <li><a href="https://www.hydrocouple.org/openswmm.engine.benchmarks/docs/">Manual</a></li>
         </ul>
       </li>
+      <li><a href="docs.html" class="active">Docs &amp; Publications</a></li>
       <li><a href="openswmm/">SWMM2D</a></li>
       <li><a class="cta" href="https://github.com/hydrocouple">GitHub</a></li>
     </ul>
@@ -70,12 +69,13 @@
 
 <header class="hero">
   <div class="container">
-    <span class="hero-kicker">Reference · Guides · APIs</span>
-    <h1>Documentation</h1>
+    <span class="hero-kicker">Reference · Guides · Papers</span>
+    <h1>Documentation &amp; Publications</h1>
     <p class="lede">
       Every layer of the ecosystem, documented: the interface definitions that make coupling
       possible, the SDK for building components, and the Open-Source SWMM 6.0 (SWMM2D) engine
-      with its Python, real-time control, and agent tooling.
+      with its Python, real-time control, and agent tooling. The peer-reviewed papers behind
+      the framework are here too.
     </p>
   </div>
   <svg class="hero-wave" viewBox="0 0 1440 70" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true">
@@ -88,6 +88,7 @@
     <button class="subtab" type="button" role="tab" id="subtab-framework" data-tab="framework" aria-controls="panel-framework" aria-selected="true">Framework</button>
     <button class="subtab" type="button" role="tab" id="subtab-openswmm" data-tab="openswmm" aria-controls="panel-openswmm" aria-selected="false">OpenSWMM</button>
     <button class="subtab" type="button" role="tab" id="subtab-libraries" data-tab="libraries" aria-controls="panel-libraries" aria-selected="false">Platform &amp; libraries</button>
+    <button class="subtab" type="button" role="tab" id="subtab-publications" data-tab="publications" aria-controls="panel-publications" aria-selected="false">Publications</button>
   </div>
 </nav>
 
@@ -412,6 +413,83 @@
 </section>
 </div>
 
+<div class="subtab-panel" role="tabpanel" id="panel-publications" data-tab="publications" aria-labelledby="subtab-publications">
+<section>
+  <div class="container narrow">
+    <div class="section-kicker">Framework</div>
+    <h2>Foundational papers</h2>
+    <ul class="pub-list">
+      <li>
+        <strong>Buahin, C.A., Horsburgh, J.S., 2018.</strong> Advancing the Open Modeling Interface
+        (OpenMI) for integrated water resources modeling. <em>Environmental Modelling &amp; Software</em> 108, 133–153.
+        <br><a class="doi" href="https://doi.org/10.1016/j.envsoft.2018.07.015">doi:10.1016/j.envsoft.2018.07.015</a>
+      </li>
+      <li>
+        <strong>Buahin, C.A., Horsburgh, J.S., Neilson, B.T., 2019.</strong> Parallel multi-objective
+        calibration of a component-based river temperature model. <em>Environmental Modelling &amp; Software</em> 116, 57–71.
+        <br><a class="doi" href="https://doi.org/10.1016/j.envsoft.2019.02.012">doi:10.1016/j.envsoft.2019.02.012</a>
+      </li>
+    </ul>
+
+    <div class="section-kicker mt-3">In preparation</div>
+    <h2>Forthcoming papers</h2>
+    <p class="section-intro" style="margin-bottom:18px">
+      Manuscripts in preparation documenting the science behind Open-Source SWMM 6.0 (SWMM2D).
+      Titles are working titles; author lists may grow.
+    </p>
+    <ul class="pub-list">
+      <li>
+        <span class="badge planned">In preparation</span><br>
+        <strong>Buahin, C.A., Wiesner-Friedman, C., Dickinson, R., Blake, D., Yang, J.</strong>
+        After 20 Years of SWMM5: Advancing Open-Source SWMM 6.0 (SWMM2D) for the Digital Water Transformation.
+        <br><em>Target: Environmental Modelling &amp; Software.</em>
+      </li>
+      <li>
+        <span class="badge planned">In preparation</span><br>
+        <strong>Wiesner-Friedman, C., Buahin, C.A., et al.</strong>
+        An Uncertainty Quantification Sidecar for SWMM 6.0.
+        <br><em>Target: Environmental Modelling &amp; Software.</em>
+      </li>
+      <li>
+        <span class="badge planned">In preparation</span><br>
+        <strong>Buahin, C.A., Wiesner-Friedman, C., Dickinson, R., et al.</strong>
+        Coupled 1D/2D Finite Volume Solvers for Open-Source SWMM 6.0 (SWMM2D).
+        <br><em>Target: Journal of Hydraulic Engineering.</em>
+      </li>
+    </ul>
+
+    <div class="section-kicker mt-3">Applications</div>
+    <h2>Applied studies</h2>
+    <ul class="pub-list">
+      <li>
+        <strong>Mihalevich, B.A., Neilson, B.T., Buahin, C.A., 2022.</strong> Evaluation of the ERA5-Land
+        Reanalysis Data Set for Process-Based River Temperature Modeling Over Data Sparse and
+        Topographically Complex Regions. <em>Water Resources Research</em> 58, e2021WR031294.
+        <br><a class="doi" href="https://doi.org/10.1029/2021WR031294">doi:10.1029/2021WR031294</a>
+      </li>
+      <li>
+        <strong>Leach, J.A., Moore, R.D., Laudon, H., Buahin, C.A., Neilson, B.T., 2022.</strong> Do headwater
+        lakes moderate downstream temperature response to forest harvesting? Illustrating opportunities
+        and obstacles associated with virtual experiments. <em>Hydrological Processes</em> 36, e14593.
+        <br><a class="doi" href="https://doi.org/10.1002/hyp.14593">doi:10.1002/hyp.14593</a>
+      </li>
+      <li>
+        <strong>Leach, J.A., Neilson, B.T., Buahin, C.A., Moore, R.D., Laudon, H., 2021.</strong> Lake Outflow
+        and Hillslope Lateral Inflows Dictate Thermal Regimes of Forested Streams Draining Small Lakes.
+        <em>Water Resources Research</em> 57, e2020WR028136.
+        <br><a class="doi" href="https://doi.org/10.1029/2020WR028136">doi:10.1029/2020WR028136</a>
+      </li>
+      <li>
+        <strong>Mihalevich, B.A., Neilson, B.T., Buahin, C.A., Yackulic, C.B., Schmidt, J.C., 2020.</strong>
+        Water Temperature Controls for Regulated Canyon-Bound Rivers. <em>Water Resources Research</em> 56, e2020WR027566.
+        <br><a class="doi" href="https://doi.org/10.1029/2020WR027566">doi:10.1029/2020WR027566</a>
+      </li>
+    </ul>
+
+  </div>
+</section>
+</div>
+
 <footer>
   <div class="container">
     <div class="footer-grid">
@@ -427,8 +505,9 @@
           <li><a href="standards.html">Standards</a></li>
           <li><a href="ecosystem.html">Ecosystem</a></li>
           <li><a href="articles.html">Articles</a></li>
-          <li><a href="publications.html">Publications</a></li>
+          <li><a href="benchmarks.html">Benchmarks</a></li>
           <li><a href="docs.html">Documentation</a></li>
+          <li><a href="docs.html#publications">Publications</a></li>
         </ul>
       </div>
       <div>
