@@ -211,6 +211,8 @@ section h2 { font-size: clamp(1.55rem, 3vw, 2.15rem); font-weight: 750; margin-b
 .figure-block { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 30px; box-shadow: var(--shadow); }
 .figure-block figcaption { margin-top: 16px; font-size: 0.9rem; color: var(--ink-soft); text-align: center; }
 .figure-block svg { display: block; width: 100%; height: auto; }
+.figure-scroll { overflow-x: auto; overscroll-behavior-inline: contain; }
+.figure-scroll svg { min-width: 900px; }
 
 .media-block { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; box-shadow: var(--shadow); }
 .media-block video, .media-block img { display: block; width: 100%; height: auto; border-radius: 8px; }
