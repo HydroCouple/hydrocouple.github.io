@@ -1,0 +1,64 @@
+/* Registry page */
+.reg-hero .container { padding-top: 52px; padding-bottom: 30px; }
+.reg-hero h1 { margin-bottom: 14px; }
+.reg-hero p.lede { margin-bottom: 22px; }
+.reg { padding-top: 44px; }
+.reg-controls { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-end; margin-bottom: 18px; }
+.reg-controls > * { display: grid; gap: 6px; }
+.reg-controls span { font-size: 0.78rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ink-soft); }
+.reg-search { flex: 1 1 240px; max-width: 340px; }
+.reg-search input {
+  width: 100%; padding: 9px 12px; font: inherit; font-size: 0.92rem; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+}
+.reg-search input:focus-visible, .reg-chip:focus-visible, .reg-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.reg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.reg-chip {
+  padding: 6px 12px; font: inherit; font-size: 0.84rem; font-weight: 500; color: var(--ink-soft);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 999px; cursor: pointer;
+}
+.reg-chip:hover { border-color: var(--primary); color: var(--primary-deep); }
+.reg-chip[aria-pressed="true"] { background: var(--primary-deep); border-color: var(--primary-deep); color: #fff; }
+.reg-chip:disabled { opacity: 0.5; cursor: default; border-color: var(--line); color: var(--ink-soft); }
+
+.reg-count { color: var(--ink-soft); font-size: 0.92rem; margin-bottom: 16px; }
+.reg-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 24px; align-items: start; }
+.reg-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 14px; }
+
+.reg-card {
+  display: grid; gap: 6px; align-content: start; text-align: left; font: inherit; color: var(--ink);
+  padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); cursor: pointer;
+}
+.reg-card:hover { border-color: var(--primary); }
+.reg-card[aria-pressed="true"] { border-color: var(--primary); box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow); }
+.reg-card .badge, .reg-detail .badge { margin-bottom: 0; justify-self: start; }
+.reg-card h3 { font-size: 1rem; }
+.reg-id { font-family: var(--font-mono); font-size: 0.74rem; color: var(--ink-soft); overflow-wrap: anywhere; }
+.reg-card p {
+  color: var(--ink-soft); font-size: 0.88rem;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
+}
+.reg-meta { font-size: 0.8rem; color: var(--ink-soft); }
+
+.reg-detail {
+  position: sticky; top: 74px; display: grid; gap: 12px;
+  padding: 22px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.reg-detail h2 { font-size: 1.25rem; margin: 0; max-width: none; }
+.reg-detail p { font-size: 0.92rem; color: var(--ink-soft); }
+.reg-tier { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.86rem; color: var(--ink-soft); }
+.reg-facts { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 7px 12px; font-size: 0.88rem; }
+.reg-facts dt { color: var(--ink-soft); }
+.reg-facts dd { overflow-wrap: anywhere; }
+.reg-get { padding: 12px 14px; background: var(--mist); border-radius: 10px; font-size: 0.88rem; display: grid; gap: 8px; }
+.reg-get strong { font-family: var(--font-head); font-size: 0.92rem; }
+.reg-get ul { list-style: none; display: grid; gap: 8px; }
+.reg-sha { font-family: var(--font-mono); font-size: 0.72rem; color: var(--ink-soft); overflow-wrap: anywhere; display: block; }
+.reg-empty { padding: 28px; text-align: center; color: var(--ink-soft); border: 1px dashed var(--line); border-radius: var(--radius); }
+.reg-note { margin-top: 28px; font-size: 0.86rem; color: var(--ink-soft); max-width: 90ch; }
+
+@media (max-width: 900px) {
+  .reg-layout { grid-template-columns: minmax(0, 1fr); }
+  .reg-detail { position: static; }
+}

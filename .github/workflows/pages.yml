@@ -1,10 +1,12 @@
 name: Publish the site
 # The site is static: Pages publishes the repository as committed. These jobs only write the public
-# Mapbox token (repository secret MAPBOX_TOKEN) into the SWMM2D workbench's config.json and deploy.
-# Nothing is built or tested here.
+# Mapbox token (repository secret MAPBOX_TOKEN) into the SWMM2D workbench's config.json, refresh the
+# copy of the registry index that registry.html reads, and deploy. Nothing is built or tested here.
 on:
   push:
     branches: [master]
+  schedule:
+    - cron: "7 4 * * *"   # nightly, after the registry publishes its index
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +26,8 @@ jobs:
         env:
           MAPBOX_TOKEN: ${{ secrets.MAPBOX_TOKEN }}
         run: node .github/scripts/mapbox-token.mjs
+      - name: Refresh the registry snapshot
+        run: node .github/scripts/registry-snapshot.mjs
       - uses: actions/upload-pages-artifact@v4
         with:
           path: .
