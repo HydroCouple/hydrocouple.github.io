@@ -229,8 +229,19 @@
     detail(selected);
   }
 
+  /** Most checked first, in the order of TIER_BADGE; the index's own order within a tier. */
+  function byTier(a, b) {
+    var order = Object.keys(TIER_BADGE);
+    function rank(component) {
+      var place = order.indexOf(component.tier);
+      return place < 0 ? order.length : place;
+    }
+    return rank(a) - rank(b);
+  }
+
   function start(data) {
     index = data;
+    index.components.sort(byTier);
     $("reg-controls").hidden = false;
     $("reg-q").addEventListener("input", function (event) { state.q = event.target.value; draw(); });
     var built = $("reg-built");
