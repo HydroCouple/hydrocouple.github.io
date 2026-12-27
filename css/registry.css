@@ -21,6 +21,9 @@
 .reg-chip[aria-pressed="true"] { background: var(--primary-deep); border-color: var(--primary-deep); color: #fff; }
 .reg-chip:disabled { opacity: 0.5; cursor: default; border-color: var(--line); color: var(--ink-soft); }
 
+.reg-tag { padding: 3px 9px; font-size: 0.78rem; }
+.reg-keyword { border-style: dashed; }
+.reg-clear { margin-left: 10px; }
 .reg-notice { margin-bottom: 22px; font-size: 0.92rem; color: var(--ink-soft); max-width: 90ch; }
 .reg-count { color: var(--ink-soft); font-size: 0.92rem; margin-bottom: 16px; }
 .reg-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 24px; align-items: start; }
@@ -55,6 +58,8 @@
 .reg-get { padding: 12px 14px; background: var(--mist); border-radius: 10px; font-size: 0.88rem; display: grid; gap: 8px; }
 .reg-get strong { font-family: var(--font-head); font-size: 0.92rem; }
 .reg-get ul { list-style: none; display: grid; gap: 8px; }
+.reg-command { display: block; padding: 6px 9px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; font-family: var(--font-mono); font-size: 0.78rem; overflow-wrap: anywhere; margin-bottom: 5px; }
+.reg-source { display: block; color: var(--ink-soft); font-size: 0.82rem; }
 .reg-open { justify-self: start; }
 .reg-sha { font-family: var(--font-mono); font-size: 0.72rem; color: var(--ink-soft); overflow-wrap: anywhere; display: block; }
 .reg-empty { padding: 28px; text-align: center; color: var(--ink-soft); border: 1px dashed var(--line); border-radius: var(--radius); }
