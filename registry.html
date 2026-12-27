@@ -70,6 +70,12 @@
 
 <section class="reg">
   <div class="container">
+    <p class="reg-notice">
+      Listings are third-party unless marked Built in or Bundled. Authors provide them without any
+      warranty from the registry, and a listing is not an endorsement. Check results before you
+      rely on them.
+    </p>
+
     <form class="reg-controls" id="reg-controls" onsubmit="return false" hidden>
       <label class="reg-search">
         <span>Find</span>
@@ -80,8 +86,16 @@
         <div class="reg-chips" id="reg-tiers" role="group" aria-labelledby="reg-tier-label"></div>
       </div>
       <div class="reg-filter">
+        <span id="reg-kind-label">Type</span>
+        <div class="reg-chips" id="reg-kinds" role="group" aria-labelledby="reg-kind-label"></div>
+      </div>
+      <div class="reg-filter">
         <span id="reg-fn-label">Function</span>
         <div class="reg-chips" id="reg-functions" role="group" aria-labelledby="reg-fn-label"></div>
+      </div>
+      <div class="reg-filter">
+        <span id="reg-domain-label">Domain</span>
+        <div class="reg-chips" id="reg-domains" role="group" aria-labelledby="reg-domain-label"></div>
       </div>
     </form>
 

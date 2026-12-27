@@ -12,7 +12,7 @@
   var REGISTRY_REPOSITORY = "https://github.com/HydroCouple/hydrocouple.registry";
 
   var index = null;
-  var state = { tier: "", fn: "", q: "", id: decodeURIComponent(location.hash.slice(1)) };
+  var state = { tier: "", kind: "", fn: "", domain: "", keyword: "", q: "", id: decodeURIComponent(location.hash.slice(1)) };
 
   function $(id) { return document.getElementById(id); }
 
@@ -45,9 +45,22 @@
     return seen;
   }
 
+  /**
+   * The tags of a listing. The registry sets the tier; the author sets the rest. `list` is the
+   * index's list of names, which keywords do not have.
+   */
+  var TAGS = {
+    tier: { list: "tiers", of: function (c) { return [c.tier]; } },
+    kind: { list: "kinds", of: function (c) { return c.manifest.parts.map(function (part) { return part.kind; }); } },
+    fn: { list: "functions", of: function (c) { return [c["function"]]; } },
+    domain: { list: "domains", of: function (c) { return c.domains; } },
+    keyword: { list: "", of: function (c) { return c.keywords; } }
+  };
+
   function matches(component) {
-    if (state.tier && component.tier !== state.tier) return false;
-    if (state.fn && component["function"] !== state.fn) return false;
+    for (var tag in TAGS) {
+      if (state[tag] && TAGS[tag].of(component).indexOf(state[tag]) < 0) return false;
+    }
     var q = state.q.trim().toLowerCase();
     if (!q) return true;
     var m = component.manifest;
@@ -55,11 +68,12 @@
     return text.join(" ").toLowerCase().indexOf(q) >= 0;
   }
 
-  function count(key, value) {
-    return index.components.filter(function (c) { return c[key] === value; }).length;
+  function count(tag, value) {
+    return index.components.filter(function (c) { return TAGS[tag].of(c).indexOf(value) >= 0; }).length;
   }
 
-  function chips(host, list, key, stateKey, onlyUsed) {
+  function chips(host, tag, onlyUsed) {
+    var list = TAGS[tag].list;
     host.textContent = "";
     var entries = [["", "All", index.components.length]];
     var names = Object.keys(index.categories[list]);
@@ -69,17 +83,35 @@
         .concat(names.filter(function (t) { return !(t in TIER_BADGE); }));
     }
     names.forEach(function (name) {
-      var n = count(key, name);
+      var n = count(tag, name);
       if (n || !onlyUsed) entries.push([name, label(list, name), n]);
     });
     entries.forEach(function (entry) {
       var chip = el("button", "reg-chip", entry[1] + " (" + entry[2] + ")");
       chip.type = "button";
       chip.disabled = entry[2] === 0;
-      chip.setAttribute("aria-pressed", String(state[stateKey] === entry[0]));
-      chip.addEventListener("click", function () { state[stateKey] = entry[0]; draw(); });
+      chip.setAttribute("aria-pressed", String(state[tag] === entry[0]));
+      chip.addEventListener("click", function () { state[tag] = entry[0]; draw(); });
       host.appendChild(chip);
     });
+  }
+
+  /** Buttons for a listing's own tags. Each shows the listings that share it. */
+  function tags(component) {
+    var box = el("div", "reg-chips");
+    ["kind", "fn", "domain", "keyword"].forEach(function (tag) {
+      TAGS[tag].of(component).filter(function (value, i, all) { return all.indexOf(value) === i; }).forEach(function (value) {
+        var name = TAGS[tag].list ? label(TAGS[tag].list, value) : value;
+        var on = state[tag] === value;
+        var chip = el("button", "reg-chip reg-tag" + (tag === "keyword" ? " reg-keyword" : ""), name);
+        chip.type = "button";
+        chip.setAttribute("aria-pressed", String(on));
+        chip.title = on ? "Stop filtering by " + name : "Show listings tagged " + name;
+        chip.addEventListener("click", function () { state[tag] = on ? "" : value; draw(); });
+        box.appendChild(chip);
+      });
+    });
+    return box;
   }
 
   function card(component, selected) {
@@ -113,6 +145,67 @@
     return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
   }
 
+  /** A part that runs in the browser, for each one the listing has. */
+  function browserTools(component) {
+    return component.manifest.parts.filter(function (part) {
+      return part.kind === "web-app" && typeof part.launch === "string" && part.launch.indexOf("https://") === 0;
+    });
+  }
+
+  function openInBrowser(component) {
+    var tools = browserTools(component);
+    if (!tools.length) return null;
+    var box = el("div", "reg-get");
+    box.appendChild(el("strong", "", "Use it in your browser"));
+    box.appendChild(el("span", "", "Nothing to install. The page belongs to the author and can change without a new release."));
+    tools.forEach(function (part) {
+      var open = link(part.launch, "Open the tool");
+      open.className = "btn btn-primary reg-open";
+      box.appendChild(open);
+      box.appendChild(el("span", "reg-sha", part.launch));
+    });
+    return box;
+  }
+
+  function testResults(component) {
+    var results = component.manifest.testResults;
+    if (!Array.isArray(results) || !results.length) return null;
+    var box = el("div", "reg-get");
+    box.appendChild(el("strong", "", "Test results"));
+    box.appendChild(el("span", "", "Reported by the author for version " + component.manifest.version + ". The registry has not checked them."));
+    var list = el("ul");
+    results.forEach(function (result) {
+      var item = el("li");
+      item.appendChild(link(result.url, "Tested with " + result.testedWith));
+      list.appendChild(item);
+    });
+    box.appendChild(list);
+    return box;
+  }
+
+  var PACKAGES = {
+    pip: { server: "PyPI", command: "pip install " },
+    npm: { server: "npm", command: "npm install " }
+  };
+
+  /** A package's install command, its page, and what the registry found out about its source. */
+  function packageItem(component, install) {
+    var kind = PACKAGES[install.method];
+    if (!kind) return null;
+    var item = el("li");
+    item.appendChild(el("code", "reg-command", kind.command + install.requirement));
+    var found = (component.packages || []).filter(function (p) { return p.requirement === install.requirement; })[0];
+    if (!found) {
+      item.appendChild(el("span", "", "The registry could not check this package."));
+      return item;
+    }
+    item.appendChild(link(found.page, "See it on " + kind.server));
+    item.appendChild(el("span", "reg-source", found.source === "confirmed"
+      ? "Source confirmed: " + kind.server + " recorded that the listed repository published it."
+      : "Source stated: the package says it comes from the listed repository."));
+    return item;
+  }
+
   function howToGet(component) {
     // A built-in part has nothing to download; its tier description already says so.
     if (component.tier === "built-in") return null;
@@ -127,13 +220,16 @@
         item.appendChild(el("span", "reg-sha", "SHA-256 " + artifact.sha256));
         files.appendChild(item);
       });
-      if (part.install && part.install.method === "pip") {
-        files.appendChild(el("li", "", "Python package: " + part.install.requirement));
-      }
+      var item = part.install && packageItem(component, part.install);
+      if (item) files.appendChild(item);
     });
     if (files.children.length) {
-      box.appendChild(el("span", "", "Files come from the author's own release. Check each download against its checksum."));
+      if (component.manifest.parts.some(function (part) { return (part.artifacts || []).length; })) {
+        box.appendChild(el("span", "", "Files come from the author's own release. Check each download against its checksum."));
+      }
       box.appendChild(files);
+    } else if (browserTools(component).length) {
+      return null; // It opens in the browser and has no files; openInBrowser() says so.
     } else {
       box.appendChild(link(component.repository + "/releases", "See the releases in its repository"));
     }
@@ -155,9 +251,7 @@
     host.appendChild(el("p", "", m.description));
 
     var facts = el("dl", "reg-facts");
-    fact(facts, "Kind", kinds(component).join(", "));
-    fact(facts, "Function", label("functions", component["function"]));
-    fact(facts, "Domains", component.domains.map(function (d) { return label("domains", d); }).join(", "));
+    fact(facts, "Tags", tags(component));
     fact(facts, "Licence", m.license);
     fact(facts, "Version", m.version);
     fact(facts, "Vendor", m.vendor);
@@ -166,13 +260,16 @@
     if (m.url) fact(facts, "Project page", link(m.url, m.url.replace("https://", "")));
     if (m.citation) fact(facts, "Citation", link(m.citation, "How to cite"));
     host.appendChild(facts);
-    var get = howToGet(component);
-    if (get) host.appendChild(get);
+    [openInBrowser(component), howToGet(component), testResults(component)].forEach(function (box) {
+      if (box) host.appendChild(box);
+    });
   }
 
   function draw() {
-    chips($("reg-tiers"), "tiers", "tier", "tier", false);
-    chips($("reg-functions"), "functions", "function", "fn", true);
+    chips($("reg-tiers"), "tier", false);
+    chips($("reg-kinds"), "kind", true);
+    chips($("reg-functions"), "fn", true);
+    chips($("reg-domains"), "domain", true);
 
     var shown = index.components.filter(matches);
     var selected = shown.filter(function (c) { return c.id === state.id; })[0] || shown[0] || null;
@@ -185,11 +282,29 @@
     $("reg-count").textContent = shown.length === total
       ? total + (total === 1 ? " listing" : " listings")
       : shown.length + " of " + total + " listings";
+    if (state.keyword) {
+      var clear = el("button", "reg-chip reg-clear", "Keyword: " + state.keyword + " \u00d7");
+      clear.type = "button";
+      clear.setAttribute("aria-label", "Stop filtering by keyword " + state.keyword);
+      clear.addEventListener("click", function () { state.keyword = ""; draw(); });
+      $("reg-count").appendChild(clear);
+    }
     detail(selected);
+  }
+
+  /** Most checked first, in the order of TIER_BADGE; the index's own order within a tier. */
+  function byTier(a, b) {
+    var order = Object.keys(TIER_BADGE);
+    function rank(component) {
+      var place = order.indexOf(component.tier);
+      return place < 0 ? order.length : place;
+    }
+    return rank(a) - rank(b);
   }
 
   function start(data) {
     index = data;
+    index.components.sort(byTier);
     $("reg-controls").hidden = false;
     $("reg-q").addEventListener("input", function (event) { state.q = event.target.value; draw(); });
     var built = $("reg-built");
