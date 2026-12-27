@@ -1,6 +1,6 @@
 # Privacy Statement — hydrocouple.github.io (www.hydrocouple.org)
 
-**Version 1.2 — last updated December 25, 2026**
+**Version 1.3 — last updated December 27, 2026**
 
 This statement explains what personal information the project website handles, and what personal information the project keeps about the people who contribute to it. In short:
 
@@ -51,7 +51,7 @@ This repository is the project website, published at <https://www.hydrocouple.or
 
 **Documentation pages** remember display preferences on your device: a cookie for the sidebar width (`doxygen_width`) and local-storage entries for the navigation position and dark mode. These are never sent to us. One documentation page shows a badge served by shields.io.
 
-**The Registry page** lists components, plugins and assistant skills. The catalogue is drawn from a file served by this site, so showing it sends no request to any other service; the page itself is counted like every other page, as described under visit statistics above. Links on the page lead to the authors' own repositories and release pages, which are covered by their hosts' privacy statements.
+**The Registry page** lists components, plugins and assistant skills. The catalogue is drawn from a file served by this site, so showing it sends no request to any other service; the page itself is counted like every other page, as described under visit statistics above. Links on the page lead to the authors' own repositories, release pages, browser tools and test results, which are covered by their hosts' privacy statements.
 
 **Contacting us.** The site has no forms. Its email links open your own email program, and anything you send is handled as described in Section 4.
 

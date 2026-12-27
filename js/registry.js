@@ -113,6 +113,44 @@
     return bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
   }
 
+  /** A part that runs in the browser, for each one the listing has. */
+  function browserTools(component) {
+    return component.manifest.parts.filter(function (part) {
+      return part.kind === "web-app" && typeof part.launch === "string" && part.launch.indexOf("https://") === 0;
+    });
+  }
+
+  function openInBrowser(component) {
+    var tools = browserTools(component);
+    if (!tools.length) return null;
+    var box = el("div", "reg-get");
+    box.appendChild(el("strong", "", "Use it in your browser"));
+    box.appendChild(el("span", "", "Nothing to install. The page belongs to the author and can change without a new release."));
+    tools.forEach(function (part) {
+      var open = link(part.launch, "Open the tool");
+      open.className = "btn btn-primary reg-open";
+      box.appendChild(open);
+      box.appendChild(el("span", "reg-sha", part.launch));
+    });
+    return box;
+  }
+
+  function testResults(component) {
+    var results = component.manifest.testResults;
+    if (!Array.isArray(results) || !results.length) return null;
+    var box = el("div", "reg-get");
+    box.appendChild(el("strong", "", "Test results"));
+    box.appendChild(el("span", "", "Reported by the author for version " + component.manifest.version + ". The registry has not checked them."));
+    var list = el("ul");
+    results.forEach(function (result) {
+      var item = el("li");
+      item.appendChild(link(result.url, "Tested with " + result.testedWith));
+      list.appendChild(item);
+    });
+    box.appendChild(list);
+    return box;
+  }
+
   function howToGet(component) {
     // A built-in part has nothing to download; its tier description already says so.
     if (component.tier === "built-in") return null;
@@ -134,6 +172,8 @@
     if (files.children.length) {
       box.appendChild(el("span", "", "Files come from the author's own release. Check each download against its checksum."));
       box.appendChild(files);
+    } else if (browserTools(component).length) {
+      return null; // It opens in the browser and has no files; openInBrowser() says so.
     } else {
       box.appendChild(link(component.repository + "/releases", "See the releases in its repository"));
     }
@@ -166,8 +206,9 @@
     if (m.url) fact(facts, "Project page", link(m.url, m.url.replace("https://", "")));
     if (m.citation) fact(facts, "Citation", link(m.citation, "How to cite"));
     host.appendChild(facts);
-    var get = howToGet(component);
-    if (get) host.appendChild(get);
+    [openInBrowser(component), howToGet(component), testResults(component)].forEach(function (box) {
+      if (box) host.appendChild(box);
+    });
   }
 
   function draw() {
