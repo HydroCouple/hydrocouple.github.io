@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The HydroCouple Registry: components, plugins and assistant skills for HydroCouple and Open-Source SWMM, with who maintains each one, how it is licensed and how far it has been checked.">
+  <meta name="author" content="Caleb Buahin">
+  <title>Registry | HydroCouple</title>
+  <link href="img/hydrocouple.png" rel="icon">
+  <link href="css/fonts.css" rel="stylesheet">
+  <link href="css/site.css" rel="stylesheet">
+  <script src="js/nav.js" defer></script>
+  <link href="css/registry.css" rel="stylesheet">
+  <script src="js/registry.js" defer></script>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <a class="nav-brand" href="index.html"><img src="img/hydrocouple.png" alt="HydroCouple logo">HydroCouple</a>
+    <button class="nav-toggle" aria-label="Menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
+    <ul class="nav-links" id="navlinks">
+      <li><a href="index.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#home"/></svg>Home</a></li>
+      <li><a href="standards.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#standards"/></svg>Standards</a></li>
+      <li>
+        <details class="nav-menu" name="nav-menu">
+          <summary><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#ecosystem"/></svg>Ecosystem<svg class="nav-ico nav-caret" aria-hidden="true"><use href="img/icons.svg#caret"/></svg></summary>
+          <ul>
+            <li><a href="ecosystem.html">Overview</a></li>
+            <li><a href="ecosystem-components.html">Components</a></li>
+            <li><a href="ecosystem-platform.html">Platform</a></li>
+          </ul>
+        </details>
+      </li>
+      <li><a href="registry.html" class="active"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#registry"/></svg>Registry</a></li>
+      <li>
+        <details class="nav-menu" name="nav-menu">
+          <summary><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#learn"/></svg>Learn<svg class="nav-ico nav-caret" aria-hidden="true"><use href="img/icons.svg#caret"/></svg></summary>
+          <ul>
+            <li><a href="articles.html">Articles</a></li>
+            <li><a href="benchmarks.html">Benchmarks</a></li>
+            <li><a href="docs.html">Docs &amp; Publications</a></li>
+          </ul>
+        </details>
+      </li>
+      <li><a href="openswmm/"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#swmm"/></svg>SWMM2D</a></li>
+      <li><a class="cta" href="https://github.com/hydrocouple"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#github"/></svg>GitHub</a></li>
+    </ul>
+  </div>
+</nav>
+
+<header class="hero reg-hero">
+  <div class="container">
+    <span class="hero-kicker">Components · Plugins · Skills</span>
+    <h1>Registry</h1>
+    <p class="lede">
+      One catalogue of the components, plugins and assistant skills for HydroCouple and
+      Open-Source SWMM. Each listing says who maintains it, how it is licensed and how far it
+      has been checked.
+    </p>
+    <div class="hero-actions">
+      <a class="btn btn-solid" href="https://github.com/HydroCouple/hydrocouple.registry/blob/main/CONTRIBUTING.md">List a Component</a>
+      <a class="btn btn-ghost" href="https://github.com/HydroCouple/hydrocouple.registry#registered-is-not-endorsed">What the Tiers Mean</a>
+    </div>
+  </div>
+  <svg class="hero-wave" viewBox="0 0 1440 70" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0,40 C240,70 480,8 720,30 C960,52 1200,20 1440,44 L1440,70 L0,70 Z" fill="#fafcfd"/>
+  </svg>
+</header>
+
+<section class="reg">
+  <div class="container">
+    <form class="reg-controls" id="reg-controls" onsubmit="return false" hidden>
+      <label class="reg-search">
+        <span>Find</span>
+        <input type="search" id="reg-q" placeholder="Name, id or keyword" autocomplete="off">
+      </label>
+      <div class="reg-filter">
+        <span id="reg-tier-label">Tier</span>
+        <div class="reg-chips" id="reg-tiers" role="group" aria-labelledby="reg-tier-label"></div>
+      </div>
+      <div class="reg-filter">
+        <span id="reg-fn-label">Function</span>
+        <div class="reg-chips" id="reg-functions" role="group" aria-labelledby="reg-fn-label"></div>
+      </div>
+    </form>
+
+    <p class="reg-count" id="reg-count" role="status">Loading the catalogue.</p>
+
+    <div class="reg-layout">
+      <div class="reg-list" id="reg-list"></div>
+      <aside class="reg-detail" id="reg-detail" aria-label="Selected listing" hidden></aside>
+    </div>
+
+    <noscript>
+      <p class="reg-count">
+        This page needs JavaScript to draw the catalogue. The same catalogue is in
+        <a href="data/registry.json">one file</a> and in the
+        <a href="https://github.com/HydroCouple/hydrocouple.registry">registry repository</a>.
+      </p>
+    </noscript>
+
+    <p class="reg-note">
+      The registry holds listings only. A component's files come from its author's own releases,
+      and its source, licence and citation stay with its author.
+      <span id="reg-built"></span>
+    </p>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <div class="footer-grid">
+      <div>
+        <h4>HydroCouple</h4>
+        <p style="font-size:0.92rem; max-width:44ch">
+          The enabling architectures for innovation in water modeling: open interface definitions, data standards, and computational engines. The integration layer for digital public water infrastructure and home of the Open-Source SWMM initiative.
+        </p>
+      </div>
+      <div>
+        <h4>Project</h4>
+        <ul>
+          <li><a href="standards.html">Standards</a></li>
+          <li><a href="ecosystem.html">Ecosystem</a></li>
+          <li><a href="registry.html">Registry</a></li>
+          <li><a href="articles.html">Articles</a></li>
+          <li><a href="benchmarks.html">Benchmarks</a></li>
+          <li><a href="docs.html">Documentation</a></li>
+          <li><a href="docs.html#publications">Publications</a></li>
+        </ul>
+      </div>
+      <div>
+        <h4>Connect</h4>
+        <ul>
+          <li><a href="https://github.com/hydrocouple">GitHub</a></li>
+          <li><a href="mailto:caleb.buahin@gmail.com">Email</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-note">
+      © 2014–2026 HydroCouple.
+    </div>
+  </div>
+</footer>
+
+<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "60a78abaad354098af5f3b97027e1cf4"}'></script><!-- End Cloudflare Web Analytics -->
+</body>
+</html>

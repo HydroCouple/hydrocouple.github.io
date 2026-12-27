@@ -1,6 +1,6 @@
 # Privacy Statement — hydrocouple.github.io (www.hydrocouple.org)
 
-**Version 1.1 — last updated December 1, 2026**
+**Version 1.2 — last updated December 25, 2026**
 
 This statement explains what personal information the project website handles, and what personal information the project keeps about the people who contribute to it. In short:
 
@@ -51,6 +51,8 @@ This repository is the project website, published at <https://www.hydrocouple.or
 
 **Documentation pages** remember display preferences on your device: a cookie for the sidebar width (`doxygen_width`) and local-storage entries for the navigation position and dark mode. These are never sent to us. One documentation page shows a badge served by shields.io.
 
+**The Registry page** lists components, plugins and assistant skills. The catalogue is drawn from a file served by this site, so showing it sends no request to any other service; the page itself is counted like every other page, as described under visit statistics above. Links on the page lead to the authors' own repositories and release pages, which are covered by their hosts' privacy statements.
+
 **Contacting us.** The site has no forms. Its email links open your own email program, and anything you send is handled as described in Section 4.
 
 ---
@@ -66,6 +68,8 @@ When you contribute to any HydroCouple repository, the project handles the follo
 - *Signing on GitHub.* Repositories that run the CLA Assistant GitHub Action ([contributor-assistant/github-action](https://github.com/contributor-assistant/github-action)) record your GitHub username, GitHub user ID, the pull request number, and the date and time you signed. The record goes in a file inside that repository (`.github/cla-signatures.json`), so it is **public**. The action runs on GitHub; no other service receives the record. The comment you post to sign is also public on the pull request.
 - *Signing by email.* We keep your email, which includes your name, email address, GitHub username, the repository, and the CLA version. We also keep the date we received it and the name of the maintainer who recorded it. The email itself is not published. The public log, [CLA-SIGNATORIES.md](./CLA-SIGNATORIES.md), lists your GitHub username, the CLA version, the date, and the signing method. **It shows your name only if you agree.**
 - *Corporate CLA.* We keep the signed agreement, which includes the organization's name and address, the signatory's name and title, and the names, GitHub usernames, and contact email addresses of the employees it designates. The agreement is not published. Whether an organization has a CCLA on file, and which GitHub accounts it covers, may be disclosed where needed to explain why a contribution was accepted.
+
+**Registry listings.** If you list a component in the HydroCouple Registry, the entry you submit is public: its identifier, its repository address, the maintainer names or GitHub usernames you give, and the citation you provide. It is published on this site's Registry page and in the registry's index.
 
 **Attribution.** If you want to be credited, your name, GitHub username, and any affiliation or ORCID iD you provide may appear in `AUTHORS.md`, `CITATION.cff`, release notes, or documentation.
 
