@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  var TIER_BADGE = { "built-in": "flagship-badge", "bundled": "available", "verified": "standard", "community": "planned" };
+  var TIER_BADGE = { "built-in": "flagship-badge", "bundled": "available", "official": "available", "verified": "standard", "community": "planned" };
   var REGISTRY_REPOSITORY = "https://github.com/HydroCouple/hydrocouple.registry";
 
   var index = null;
