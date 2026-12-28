@@ -6,7 +6,7 @@ on:
   push:
     branches: [master]
   schedule:
-    - cron: "7 4 * * *"   # nightly, after the registry publishes its index
+    - cron: "7 * * * *"   # hourly, so a registry release shows up without waiting for the night
   workflow_dispatch:
 permissions:
   contents: read
