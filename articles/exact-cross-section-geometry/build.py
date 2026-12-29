@@ -23,7 +23,7 @@ AUTHORS = ['Corinne Wiesner-Friedman']   # byline credits the article's author o
 DATE    = '08-30-2026'  # MM-DD-YYYY, matches the site's date-badge index (added 2026-08-31
                          # after articles.html was independently rebuilt and lost this block —
                          # see the note in the article's own README)
-SRCLINK = ('https://github.com/HydroCouple/openswmm.engine/tree/feature/xsect-geometry',
+SRCLINK = ('https://github.com/HydroCouple/openswmm.engine/tree/swmm6_rel',
            'Code and branch on GitHub →')
 
 MATH = [('$\\partial A/\\partial t +\n> \\partial Q/\\partial x = q$', '∂A/∂t + ∂Q/∂x = q'),
