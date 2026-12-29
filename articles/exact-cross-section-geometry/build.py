@@ -17,7 +17,7 @@ import io, os, re, html, sys
 HERE  = os.path.dirname(os.path.abspath(__file__))
 SLUG  = os.path.basename(HERE)
 ROOT  = os.path.abspath(os.path.join(HERE, '..', '..'))
-SHA   = '7ff727be74f0f85661b0b8fc09a32401964c0f36'
+SHA   = 'db85a2cdc21251632af9bea9144f92d328cb56ae'
 BASE  = 'https://github.com/HydroCouple/openswmm.engine/blob/%s/' % SHA
 AUTHORS = ['Corinne Wiesner-Friedman']   # byline credits the article's author only
 DATE    = '08-30-2026'  # MM-DD-YYYY, matches the site's date-badge index (added 2026-08-31
