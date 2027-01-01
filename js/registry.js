@@ -258,6 +258,7 @@
     fact(facts, "Maintainers", component.maintainers.join(", "));
     fact(facts, "Source", link(component.repository, component.repository.replace("https://github.com/", "")));
     if (m.url) fact(facts, "Project page", link(m.url, m.url.replace("https://", "")));
+    if (m.documentation) fact(facts, "Documentation", link(m.documentation, m.documentation.replace("https://", "")));
     if (m.citation) fact(facts, "Citation", link(m.citation, "How to cite"));
     host.appendChild(facts);
     [openInBrowser(component), howToGet(component), testResults(component)].forEach(function (box) {

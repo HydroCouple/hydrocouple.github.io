@@ -52,7 +52,7 @@
 .reg-detail h2 { font-size: 1.25rem; margin: 0; max-width: none; }
 .reg-detail p { font-size: 0.92rem; color: var(--ink-soft); }
 .reg-tier { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.86rem; color: var(--ink-soft); }
-.reg-facts { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 7px 12px; font-size: 0.88rem; }
+.reg-facts { display: grid; grid-template-columns: 102px minmax(0, 1fr); gap: 7px 6px; font-size: 0.88rem; }
 .reg-facts dt { color: var(--ink-soft); }
 .reg-facts dd { overflow-wrap: anywhere; }
 .reg-get { padding: 12px 14px; background: var(--mist); border-radius: 10px; font-size: 0.88rem; display: grid; gap: 8px; }
