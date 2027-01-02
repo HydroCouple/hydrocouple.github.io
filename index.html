@@ -10,6 +10,7 @@
   <link href="css/fonts.css" rel="stylesheet">
   <link href="css/site.css" rel="stylesheet">
   <script src="js/nav.js" defer></script>
+  <script src="js/clips.js" defer></script>
 </head>
 <body>
 
@@ -47,56 +48,133 @@
   </div>
 </nav>
 
-<header class="hero">
-  <div class="container hero-stack">
-    <div class="hero-copy hero-copy-top">
-      <span class="hero-kicker">Open standards · Open engines · AI-ready</span>
-      <h1>Digital Public Water Infrastructure, Built in the Open and Ready for AI</h1>
+<!-- Showcase: three scenes, each one screen with its whole clip, pinned while the next slides over it -->
+<div class="showcase">
+<span class="scene-anchor" id="flood"></span>
+<header class="scene scene-first" style="--shape:1.6" aria-labelledby="front-title">
+  <div class="scene-strip"><div class="container">
+    <div class="scene-head">
+      <div>
+        <div class="section-kicker">Open standards · Open engines · AI-ready</div>
+        <h1 id="front-title">Digital Public Water Infrastructure, Built in the Open and Ready for AI</h1>
+      </div>
     </div>
-    <div class="hero-row">
-    <figure class="hero-media">
-      <video class="hero-video" autoplay loop muted playsinline preload="metadata"
-             poster="img/screenshots/bellinge_3d_poster.jpg"
+    <ul class="hero-points">
+      <li><strong>Open Standards</strong>Interface definitions and data standards that let water models connect.</li>
+      <li><strong>One Water Cycle</strong>Watersheds, aquifers, sewers, streams and receiving waters in a single composable model.</li>
+      <li><strong>Flagship Engine</strong>Open&#8209;Source SWMM&nbsp;6.0 (SWMM2D), a HydroCouple initiative.</li>
+      <li><strong>Ready for AI</strong>Standard interfaces let anyone add components, science, tools and artificial intelligence.</li>
+    </ul>
+  </div></div>
+  <div class="container">
+    <div class="scene-stage"><figure class="scene-media" data-clip>
+      <div class="clip-row"><div class="clip-frame"><video controls loop muted playsinline preload="none"
+             width="1600" height="1000" poster="img/screenshots/bellinge_3d_poster.jpg"
              aria-label="Open-Source SWMM 6.0 GUI flying through a 3D view of the Bellinge model as flood water spreads: the sewer network at its true depths under the terrain, flow streaks on the water, and the sewer and ground profiles filling in step">
         <source src="img/screenshots/bellinge_3d.mp4" type="video/mp4">
         <img src="img/screenshots/bellinge_3d_poster.jpg" alt="Open-Source SWMM 6.0 GUI flying through a 3D view of the Bellinge model as flood water spreads: the sewer network at its true depths under the terrain, flow streaks on the water, and the sewer and ground profiles filling in step">
-      </video>
-      <script>
-        // Respect a reduced-motion preference: show the still poster instead of playing.
-        (function () {
-          var v = document.currentScript.previousElementSibling;
-          if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            v.removeAttribute("autoplay"); v.pause(); v.controls = true;
-          }
-        })();
-      </script>
-      <figcaption class="hero-tagline">Enabling architectures that spur innovation in water modeling
-        <small>Bellinge, Denmark, in the SWMM2D desktop app: 29 June 2012 storm scaled to ten times the rain, heights drawn four times</small></figcaption>
-    </figure>
-    <ul class="hero-points">
-      <li><strong>Open standards</strong>Interface definitions and data standards that let water models connect.</li>
-      <li><strong>One water cycle</strong>Watersheds, aquifers, sewers, streams and receiving waters in a single composable model.</li>
-      <li><strong>Flagship engine</strong>Open&#8209;Source SWMM&nbsp;6.0 (SWMM2D), a HydroCouple initiative.</li>
-      <li><strong>Ready for AI</strong>Standard interfaces let anyone add components, science, tools and artificial intelligence.</li>
-    </ul>
-    </div>
-    <div class="hero-copy">
-      <div class="hero-actions">
-        <a class="btn btn-solid" href="ecosystem.html">Explore the Ecosystem</a>
-        <a class="btn btn-ghost" href="standards.html">Read the Standards</a>
-        <a class="btn btn-ghost" href="ecosystem.html#ai">AI + Water Modeling</a>
+      </video></div>
+      <ul class="clip-points">
+        <li><strong>Open Standards</strong>Interface definitions and data standards that let water models connect.</li>
+        <li><strong>One Water Cycle</strong>Watersheds, aquifers, sewers, streams and receiving waters in a single composable model.</li>
+        <li><strong>Flagship Engine</strong>Open&#8209;Source SWMM&nbsp;6.0 (SWMM2D), a HydroCouple initiative.</li>
+        <li><strong>Ready for AI</strong>Standard interfaces let anyone add components, science, tools and artificial intelligence.</li>
+      </ul>
       </div>
-      <div class="pill-row" style="margin-top:6px; justify-content:center">
-        <span class="pill hero-pill">Agent-driven modeling via MCP</span>
-        <span class="pill hero-pill">Real-time control</span>
-        <span class="pill hero-pill">Hybrid physics-AI modeling</span>
-      </div>
-    </div>
+      <figcaption><strong>Watch a flood move through a city.</strong> Bellinge, Denmark, in the SWMM2D desktop app: 29 June 2012 storm scaled to ten times the rain, heights drawn four times.</figcaption>
+    </figure></div>
+    <nav class="scene-rail" aria-label="The three animations">
+      <ol>
+        <li><a href="#flood" aria-current="true">Flood in the streets</a></li>
+        <li><a href="#outfall">Pollutant out of the sewer</a></li>
+        <li><a href="#lake-powell">Cold water through the dam</a></li>
+      </ol>
+    </nav>
   </div>
-  <svg class="hero-wave" viewBox="0 0 1440 70" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true">
-    <path d="M0,40 C240,70 480,8 720,30 C960,52 1200,20 1440,44 L1440,70 L0,70 Z" fill="#fafcfd"/>
-  </svg>
 </header>
+<span class="scene-anchor" id="outfall"></span>
+<section class="scene" style="--shape:2.0997" aria-labelledby="outfall-title">
+  <div class="scene-strip"><div class="container">
+    <div class="scene-head">
+      <div>
+        <div class="section-kicker">From the pipe to the river</div>
+        <h2 id="outfall-title">Follow a Pollutant Out of the Sewer</h2>
+      </div>
+      <p>The sewer and the river run in one model, so a spill upstream can be followed through the pipe, out of the outfall, and along the river bank as it spreads.</p>
+    </div>
+    <ul class="hero-points">
+      <li><strong>One Model</strong>The pipe network and the river share one engine, one input and one clock.</li>
+      <li><strong>Water Both Ways</strong>A high river pushes back into the outfall, just as the sewer pushes out.</li>
+      <li><strong>Every Pollutant</strong>What the sewer carries arrives in the river with its own concentration.</li>
+    </ul>
+  </div></div>
+  <div class="container">
+    <div class="scene-stage"><figure class="scene-media" data-clip>
+      <div class="clip-row"><div class="clip-frame"><video controls loop muted playsinline preload="none"
+             width="1600" height="762" poster="img/screenshots/outfall_plume_poster.jpg"
+             aria-label="3D view of a storm sewer discharging into a river: a red tracer plume leaves the outfall, hugs the near bank and stretches downstream, then drains away once the release stops">
+        <source src="img/screenshots/outfall_plume.mp4" type="video/mp4">
+        <img src="img/screenshots/outfall_plume_poster.jpg" alt="3D view of a storm sewer discharging into a river: a red tracer plume leaves the outfall, hugs the near bank and stretches downstream, then drains away once the release stops">
+      </video></div>
+      <ul class="clip-points">
+        <li><strong>One Model</strong>The pipe network and the river share one engine, one input and one clock.</li>
+        <li><strong>Water Both Ways</strong>A high river pushes back into the outfall, just as the sewer pushes out.</li>
+        <li><strong>Every Pollutant</strong>What the sewer carries arrives in the river with its own concentration.</li>
+      </ul>
+      </div>
+      <figcaption>Example on a made-up river reach: a tracer enters the sewer at 100&nbsp;mg/L for 20 minutes. Simulated with the full 2D shallow-water solver; heights drawn two and a half times.</figcaption>
+    </figure></div>
+    <nav class="scene-rail" aria-label="The three animations">
+      <ol>
+        <li><a href="#flood">Flood in the streets</a></li>
+        <li><a href="#outfall" aria-current="true">Pollutant out of the sewer</a></li>
+        <li><a href="#lake-powell">Cold water through the dam</a></li>
+      </ol>
+    </nav>
+  </div>
+</section>
+<span class="scene-anchor" id="lake-powell"></span>
+<section class="scene scene-long-note" style="--shape:2" aria-labelledby="lake-powell-title">
+  <div class="scene-strip"><div class="container">
+    <div class="scene-head">
+      <div>
+        <div class="section-kicker">From the reservoir to the canyon</div>
+        <h2 id="lake-powell-title">Follow Cold Water Through the Dam</h2>
+      </div>
+      <p>In late summer Lake Powell is warm at the top and cold at depth. Glen Canyon Dam draws from deep in the lake, so the Colorado River leaves it cold and warms on its way down the canyon.</p>
+    </div>
+    <ul class="hero-points">
+      <li><strong>The Lake in 3D</strong>FVQual solves Lake Powell in 14,695 columns of 40 layers, from the warm surface to the cold bed.</li>
+      <li><strong>The River in 2D</strong>SWMM2D solves 390&nbsp;km of the Colorado River in 141,116 cells, from the dam to Diamond Creek.</li>
+      <li><strong>One View</strong>HydroCouple Composer shows both on the same terrain, colors and clock.</li>
+    </ul>
+  </div></div>
+  <div class="container">
+    <div class="scene-stage"><figure class="scene-media" data-clip>
+      <div class="clip-row"><div class="clip-frame"><video controls loop muted playsinline preload="none"
+             width="1600" height="800" poster="img/screenshots/lake_powell_3d_poster.jpg"
+             aria-label="3D view in HydroCouple Composer: Lake Powell colored by water temperature, warm at the top and cold at depth, and the Colorado River leaving Glen Canyon Dam cold and winding down the canyon past Horseshoe Bend">
+        <source src="img/screenshots/lake_powell_3d.mp4" type="video/mp4">
+        <img src="img/screenshots/lake_powell_3d_poster.jpg" alt="3D view in HydroCouple Composer: Lake Powell colored by water temperature, warm at the top and cold at depth, and the Colorado River leaving Glen Canyon Dam cold and winding down the canyon past Horseshoe Bend">
+      </video></div>
+      <ul class="clip-points">
+        <li><strong>The Lake in 3D</strong>FVQual solves Lake Powell in 14,695 columns of 40 layers, from the warm surface to the cold bed.</li>
+        <li><strong>The River in 2D</strong>SWMM2D solves 390&nbsp;km of the Colorado River in 141,116 cells, from the dam to Diamond Creek.</li>
+        <li><strong>One View</strong>HydroCouple Composer shows both on the same terrain, colors and clock.</li>
+      </ul>
+      </div>
+      <figcaption>Lake Powell (FVQual) and the Colorado River below Glen Canyon Dam (SWMM2D) in HydroCouple Composer, 17 to 21 September 2001. The river model is driven by the measured release from the dam. Heights drawn two times; imagery: USGS. River side inflows and part of the weather data adapted from <a href="https://www.hydroshare.org/resource/5af02630e6d947b08177ce22f80d83fc/">Mihalevich (2020), Colorado River Temperature Model - Lee Ferry to Diamond Creek, HydroShare</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</figcaption>
+    </figure></div>
+    <nav class="scene-rail" aria-label="The three animations">
+      <ol>
+        <li><a href="#flood">Flood in the streets</a></li>
+        <li><a href="#outfall">Pollutant out of the sewer</a></li>
+        <li><a href="#lake-powell" aria-current="true">Cold water through the dam</a></li>
+      </ol>
+    </nav>
+  </div>
+</section>
+</div>
 
 <!-- Why -->
 <section>
@@ -136,7 +214,7 @@
     <p class="section-intro">
       Every component in the ecosystem implements the same HydroCouple interface definitions. That common contract is what turns
       a collection of independent codes into an integrated digital representation of public
-      water infrastructure. Open-Source SWMM sits at the center; the interfaces make the coupling possible.
+      water infrastructure. The <a href="ecosystem.html#sdk">SDK</a> helps you build a component, and <a href="ecosystem.html#composer">HydroCouple Composer</a> connects and runs them.
     </p>
 
     <figure class="figure-block">
@@ -152,7 +230,7 @@
 <!-- Flagship -->
 <section>
   <div class="container">
-    <div class="section-kicker">The centerpiece</div>
+    <div class="section-kicker">The flagship model</div>
     <h2>Open-Source SWMM 6.0 (SWMM2D): a public model, reimagined</h2>
     <p class="section-intro">
       For five decades, EPA's Storm Water Management Model has been the public backbone of urban
@@ -184,39 +262,6 @@
   </div>
 </section>
 
-<!-- Outfall plume -->
-<section class="alt" id="outfall">
-  <div class="container">
-    <div class="section-kicker">From the pipe to the river</div>
-    <h2>Follow a pollutant out of the sewer</h2>
-    <p class="section-intro">
-      The sewer and the river run in one model, so a spill upstream can be followed through the
-      pipe, out of the outfall, and along the river bank as it spreads.
-    </p>
-    <figure class="media-block">
-      <video autoplay loop muted playsinline preload="metadata"
-             poster="img/screenshots/outfall_plume_poster.jpg"
-             aria-label="3D view of a storm sewer discharging into a river: a red tracer plume leaves the outfall, hugs the near bank and stretches downstream, then drains away once the release stops">
-        <source src="img/screenshots/outfall_plume.mp4" type="video/mp4">
-        <img src="img/screenshots/outfall_plume_poster.jpg" alt="3D view of a storm sewer discharging into a river: a red tracer plume leaves the outfall and stretches downstream along the near bank">
-      </video>
-      <script>
-        // Respect a reduced-motion preference: show the still poster instead of playing.
-        (function () {
-          var v = document.currentScript.previousElementSibling;
-          if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            v.removeAttribute("autoplay"); v.pause(); v.controls = true;
-          }
-        })();
-      </script>
-      <figcaption>
-        Example on a made-up river reach: a tracer enters the sewer at 100&nbsp;mg/L for 20 minutes.
-        Simulated with the full 2D shallow-water solver; heights drawn two and a half times.
-      </figcaption>
-    </figure>
-  </div>
-</section>
-
 <!-- Get involved -->
 <section>
   <div class="container narrow center">
@@ -228,7 +273,7 @@
     </p>
     <div class="hero-actions" style="justify-content:center">
       <a class="btn btn-primary" href="https://github.com/hydrocouple">Contribute on GitHub</a>
-      <a class="btn btn-quiet" href="ecosystem.html">See What's Planned</a>
+      <a class="btn btn-quiet" href="ecosystem-components.html#planned">See What's Planned</a>
     </div>
   </div>
 </section>
