@@ -1653,6 +1653,20 @@ pre {
   font-size: 12px;
   color: var(--ink-soft);
 }
+/* D4: what reads the chosen gage, under Read by (as a label's own gap; #content p's margin would part it from its select). */
+#content .storm-form .readers {
+  margin: -6px 0 0;
+}
+/* D4: a refusal (as the welcome's demo note), apart from the hints. */
+.storm-form .error {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--danger-line);
+  border-radius: 8px;
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+  font-size: 12px;
+}
 .storm-form .actions {
   display: flex;
   justify-content: flex-end;

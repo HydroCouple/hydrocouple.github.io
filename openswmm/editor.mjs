@@ -727,6 +727,10 @@ export class Editor {
   observationTargets() {
     return this.call("observationTargets");
   }
+  /** What the Design storm form offers (D4): the gages and what reads each, the series names, the 2D rainfall mode. */
+  stormTargets() {
+    return this.call("stormTargets");
+  }
   /**
    * Use in model (A3): a prepared observation copy as a new time series, bound as asked; one edit,
    * undone from the deck as it was. The lists refresh (the series is new).

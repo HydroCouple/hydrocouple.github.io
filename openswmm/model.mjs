@@ -2807,6 +2807,25 @@ export class ModelSession {
     return { before: { token } };
   }
   /**
+   * What the Design storm form offers (D4): each rain gage with the subcatchments that read it, the time series names
+   * (a new storm takes one not in use) and how a 2D surface reads rain (its RAINFALL_MODE; null without a surface).
+   */
+  stormTargets() {
+    const s = this.solver,
+      readers = new Map(s.gages.ids.map((id) => [id, []]));
+    for (const id of s.subcatchments.ids) {
+      const g = s.subcatchments.get(id).gageIndex;
+      if (g >= 0) readers.get(s.gages.getId(g))?.push(id);
+    }
+    return {
+      gages: [...readers].map(([id, subcatchments]) => ({ id, subcatchments })),
+      series: range(s.tables.length)
+        .filter((i) => s.tables.getType(i) === TableType.TIMESERIES)
+        .map((i) => s.tables.getId(i)),
+      surface: this.cells?.mannings?.length ? s.options.ext.get("RAINFALL_MODE") : null,
+    };
+  }
+  /**
    * Design storm (Plan B6; the New surface study form's storm as a model edit): one of the 11 hyetograph shapes
    * (surface.mjs rainfall: `depth` over `minutes` in `interval`-minute blocks, in the model's rainfall unit: mm for SI
    * flow units, in for US) as a new INTENSITY time series from the simulation's start, read by the rain gage `gage`

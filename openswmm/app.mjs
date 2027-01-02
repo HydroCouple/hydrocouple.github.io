@@ -999,12 +999,49 @@ const stormShapes = [
   ["huff-3", "Huff quartile 3 · Midwest"],
   ["huff-4", "Huff quartile 4 · Midwest"],
 ];
-/** Forcing → Design storm…: shape, depth, duration and step; read by a rain gage (a new one at the map's center). */
-function designStorm() {
+/**
+ * What reads rain gage `id` (D4), in a sentence: `t` editor.stormTargets(), `id` "" for a new gage. Its subcatchments,
+ * and a 2D surface as its RAINFALL_MODE reads gages (natural neighbor mixes them by distance).
+ */
+function stormReaders(t, id) {
+  const g = t.gages.find((x) => x.id === id),
+    subs = g?.subcatchments || [],
+    others = t.gages.length - (g ? 1 : 0),
+    anySubs = t.gages.some((x) => x.subcatchments.length),
+    assign = "select a subcatchment and use Assign rain gages… in Edit object.";
+  const surface =
+    !t.surface || t.surface === "NONE"
+      ? ""
+      : !others
+        ? "the 2D surface"
+        : t.surface === "NEAREST_NEIGHBOUR"
+          ? "the 2D cells nearest it"
+          : t.surface === "SYSTEM"
+            ? "the 2D surface, averaged with the other gages"
+            : "the 2D surface, mixed with the other gages by distance";
+  const parts = [subs.length === 1 ? "subcatchment " + subs[0] : subs.length ? subs.length + " subcatchments (" + subs.slice(0, 3).join(", ") + (subs.length > 3 ? ", …" : "") + ")" : "", surface].filter(Boolean);
+  if (parts.length) return "Read by " + parts.join(" and ") + "." + (!subs.length && anySubs ? " No subcatchment reads it until assigned: " + assign : "");
+  if (anySubs) return "Nothing reads it until assigned: " + assign;
+  return "Nothing reads it yet: a 2D mesh generated later reads every gage, and a subcatchment drawn later its nearest one.";
+}
+/**
+ * Forcing → Design storm…: shape, depth, duration and step; read by a rain gage — the one most subcatchments read
+ * unless another or a new one at the map's center is chosen (D4) — under a series name not in use.
+ */
+async function designStorm() {
   $("forcepop").hidePopover?.();
   if (!project || !editor.summary) return status("Open a model first: a design storm is a rain gage and its time series in the model.");
+  let t;
+  try {
+    t = await editor.stormTargets();
+  } catch (e) {
+    return status(e.message || String(e));
+  }
   const si = ["CMS", "LPS", "MLD"].includes(plotFlowUnits),
-    gages = preview.gages || [];
+    main = t.gages.reduce((a, g) => (!a || g.subcatchments.length > a.subcatchments.length ? g : a), null),
+    taken = new Set(t.series.map((n) => n.toUpperCase()));
+  let name = "STORM";
+  for (let k = 2; taken.has(name); k++) name = "STORM_" + k;
   const form = document.createElement("form");
   form.className = "storm-form";
   const opt = (v, t) => '<option value="' + v + '">' + t + "</option>";
@@ -1013,11 +1050,19 @@ function designStorm() {
     '<label>Total rainfall (' + (si ? "mm" : "in") + ')<input name="depth" type="number" min="0.01" step="any" value="' + (si ? 25 : 1) + '" required /></label>' +
     '<label>Duration (minutes)<input name="minutes" type="number" min="5" step="5" value="60" required /></label>' +
     '<label>Time step (minutes)<input name="interval" type="number" min="1" step="1" value="5" required /></label>' +
-    '<label>Read by<select name="gage">' + opt("", "A new rain gage at the map's center") + gages.map((g) => opt(g, g)).join("") + "</select></label>" +
-    '<label>Time series name<input name="name" value="STORM" required /></label>' +
+    '<label>Read by<select name="gage" aria-describedby="stormreaders">' + opt("", "A new rain gage at the map's center") + t.gages.map((g) => opt(g.id, g.id)).join("") + "</select></label>" +
+    '<p class="hint readers" id="stormreaders" aria-live="polite"></p>' +
+    '<label>Time series name<input name="name" value="' + name + '" required /></label>' +
     '<p class="hint">Look the depth up at the <a href="https://hdsc.nws.noaa.gov/pfds/" target="_blank" rel="noopener">NOAA Atlas 14 PFDS</a> for the site. 24-hour shapes need 1,440 minutes. The run ends an hour after the storm when it would end sooner.</p>' +
+    '<p class="error" role="alert" hidden></p>' +
     '<div class="actions"><button type="submit" class="tb primary">Add the storm</button></div>';
-  const f = form.elements;
+  const f = form.elements,
+    readers = form.querySelector(".readers"),
+    error = form.querySelector(".error");
+  f.gage.value = main?.id ?? "";
+  const note = () => (readers.textContent = (f.gage.value ? "The storm replaces " + f.gage.value + "'s rain. " : "") + stormReaders(t, f.gage.value));
+  f.gage.onchange = note;
+  note();
   f.shape.onchange = () => {
     if (/^(scs|nrcs)/.test(f.shape.value)) f.minutes.value = 1440;
   };
@@ -1029,14 +1074,15 @@ function designStorm() {
     try {
       const r = await editor.designStorm({ shape: f.shape.value, depth: +f.depth.value, minutes: +f.minutes.value, interval: +f.interval.value, gage: f.gage.value || null, x, y, name: f.name.value.trim() });
       $("dialog").close();
-      status("Design storm " + r.series + " read by " + r.gage + "; the run ends " + r.end.slice(0, 16).replace("T", " ") + ". Apply to model, or Run (which applies it).");
+      status("Design storm " + r.series + " on " + r.gage + ". " + stormReaders(t, f.gage.value) + " The run ends " + r.end.slice(0, 16).replace("T", " ") + ". Apply to model, or Run (which applies it).");
     } catch (err) {
-      form.querySelector(".hint").textContent = err.message || String(err);
+      error.textContent = err.message || String(err);
+      error.hidden = false;
     }
   };
   dialog("Design storm", form);
 }
-$("designstorm").onclick = () => designStorm();
+$("designstorm").onclick = () => designStorm().catch(feedback);
 $("addraster").addEventListener("click", () => closeMenus());
 $("rasterinput").onchange = async () => {
   const file = $("rasterinput").files[0];

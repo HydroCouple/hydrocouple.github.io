@@ -55,6 +55,19 @@ test("a new project: a triangular storm read by a new gage at the map's center, 
   s.close();
 });
 
+test("D4: what the form offers: each gage with the subcatchments that read it, the series names, the 2D rainfall mode", async () => {
+  const load = async (file) => {
+    const text = await readFile(new URL("../examples/" + file, import.meta.url), "utf8");
+    return open({ name: file, entry: file, inputs: { [file]: new TextEncoder().encode(text) }, anchor: null, split: false });
+  };
+  let s = await load("network.inp");
+  assert.deepEqual(s.stormTargets(), { gages: [{ id: "G1", subcatchments: ["S1", "S2"] }], series: ["TS1"], surface: null });
+  s.close();
+  s = await load("surface.inp");
+  assert.deepEqual(s.stormTargets(), { gages: [{ id: "RG1", subcatchments: [] }], series: ["STORM"], surface: "NATURAL_NEIGHBOUR" });
+  s.close();
+});
+
 test("a 24-hour SCS storm moves an earlier end; an existing gage; refusals change nothing", async () => {
   const text = await readFile(new URL("../examples/network.inp", import.meta.url), "utf8");
   const s = await open({ name: "n.inp", entry: "n.inp", inputs: { "n.inp": new TextEncoder().encode(text) }, anchor: null, split: false });
