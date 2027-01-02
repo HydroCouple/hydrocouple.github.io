@@ -9,6 +9,7 @@
   <link href="img/hydrocouple.png" rel="icon">
   <link href="css/fonts.css" rel="stylesheet">
   <link href="css/site.css" rel="stylesheet">
+  <script src="js/nav.js" defer></script>
   <link href="css/ecosystem.css" rel="stylesheet">
 <script src="js/subtabs.js" defer></script>
 </head>
@@ -19,14 +20,31 @@
     <a class="nav-brand" href="index.html"><img src="img/hydrocouple.png" alt="HydroCouple logo">HydroCouple</a>
     <button class="nav-toggle" aria-label="Menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
     <ul class="nav-links" id="navlinks">
-      <li><a href="index.html">Home</a></li>
-      <li><a href="standards.html">Standards</a></li>
-      <li><a href="ecosystem.html" class="active">Ecosystem</a></li>
-      <li><a href="articles.html">Articles</a></li>
-      <li><a href="benchmarks.html">Benchmarks</a></li>
-      <li><a href="docs.html">Docs &amp; Publications</a></li>
-      <li><a href="openswmm/">SWMM2D</a></li>
-      <li><a class="cta" href="https://github.com/hydrocouple">GitHub</a></li>
+      <li><a href="index.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#home"/></svg>Home</a></li>
+      <li><a href="standards.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#standards"/></svg>Standards</a></li>
+      <li>
+        <details class="nav-menu" name="nav-menu">
+          <summary class="active"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#ecosystem"/></svg>Ecosystem<svg class="nav-ico nav-caret" aria-hidden="true"><use href="img/icons.svg#caret"/></svg></summary>
+          <ul>
+            <li><a href="ecosystem.html">Overview</a></li>
+            <li><a href="ecosystem-components.html" aria-current="page">Components</a></li>
+            <li><a href="ecosystem-platform.html">Platform</a></li>
+          </ul>
+        </details>
+      </li>
+      <li><a href="registry.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#registry"/></svg>Registry</a></li>
+      <li>
+        <details class="nav-menu" name="nav-menu">
+          <summary><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#learn"/></svg>Learn<svg class="nav-ico nav-caret" aria-hidden="true"><use href="img/icons.svg#caret"/></svg></summary>
+          <ul>
+            <li><a href="articles.html">Articles</a></li>
+            <li><a href="benchmarks.html">Benchmarks</a></li>
+            <li><a href="docs.html">Docs &amp; Publications</a></li>
+          </ul>
+        </details>
+      </li>
+      <li><a href="openswmm/"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#swmm"/></svg>SWMM2D</a></li>
+      <li><a class="cta" href="https://github.com/hydrocouple"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#github"/></svg>GitHub</a></li>
     </ul>
   </div>
 </nav>
@@ -173,6 +191,9 @@
     <p class="section-intro">
       Development centers on two models: the OpenSWMM engine and FVQual. The engine now computes the processes that separate components once supplied (2D overland flow, groundwater, heat and multi-species transport) and publishes itself as HydroCouple components, so those processes still take part in a composition. Each card says where the process runs and what crosses a component boundary today.
     </p>
+    <p class="section-intro">
+      The <a href="registry.html">Registry</a> lists every component, plugin and assistant skill with its maintainers, licence and tier.
+    </p>
     <div class="grid cols-3">
       <div class="card">
         <span class="badge available">Available</span>
@@ -316,6 +337,7 @@
         <ul>
           <li><a href="standards.html">Standards</a></li>
           <li><a href="ecosystem.html">Ecosystem</a></li>
+          <li><a href="registry.html">Registry</a></li>
           <li><a href="articles.html">Articles</a></li>
           <li><a href="benchmarks.html">Benchmarks</a></li>
           <li><a href="docs.html">Documentation</a></li>

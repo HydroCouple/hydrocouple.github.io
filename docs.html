@@ -9,6 +9,7 @@
   <link href="img/hydrocouple.png" rel="icon">
   <link href="css/fonts.css" rel="stylesheet">
   <link href="css/site.css" rel="stylesheet">
+  <script src="js/nav.js" defer></script>
   <style>
     /* Docs-hub cards: icon + title + blurb + link list. Add a new doc set by copying one .doc-card. */
     .doc-card { display: flex; flex-direction: column; }
@@ -46,14 +47,31 @@
     <a class="nav-brand" href="index.html"><img src="img/hydrocouple.png" alt="HydroCouple logo">HydroCouple</a>
     <button class="nav-toggle" aria-label="Menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
     <ul class="nav-links" id="navlinks">
-      <li><a href="index.html">Home</a></li>
-      <li><a href="standards.html">Standards</a></li>
-      <li><a href="ecosystem.html">Ecosystem</a></li>
-      <li><a href="articles.html">Articles</a></li>
-      <li><a href="benchmarks.html">Benchmarks</a></li>
-      <li><a href="docs.html" class="active">Docs &amp; Publications</a></li>
-      <li><a href="openswmm/">SWMM2D</a></li>
-      <li><a class="cta" href="https://github.com/hydrocouple">GitHub</a></li>
+      <li><a href="index.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#home"/></svg>Home</a></li>
+      <li><a href="standards.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#standards"/></svg>Standards</a></li>
+      <li>
+        <details class="nav-menu" name="nav-menu">
+          <summary><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#ecosystem"/></svg>Ecosystem<svg class="nav-ico nav-caret" aria-hidden="true"><use href="img/icons.svg#caret"/></svg></summary>
+          <ul>
+            <li><a href="ecosystem.html">Overview</a></li>
+            <li><a href="ecosystem-components.html">Components</a></li>
+            <li><a href="ecosystem-platform.html">Platform</a></li>
+          </ul>
+        </details>
+      </li>
+      <li><a href="registry.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#registry"/></svg>Registry</a></li>
+      <li>
+        <details class="nav-menu" name="nav-menu">
+          <summary class="active"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#learn"/></svg>Learn<svg class="nav-ico nav-caret" aria-hidden="true"><use href="img/icons.svg#caret"/></svg></summary>
+          <ul>
+            <li><a href="articles.html">Articles</a></li>
+            <li><a href="benchmarks.html">Benchmarks</a></li>
+            <li><a href="docs.html" aria-current="page">Docs &amp; Publications</a></li>
+          </ul>
+        </details>
+      </li>
+      <li><a href="openswmm/"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#swmm"/></svg>SWMM2D</a></li>
+      <li><a class="cta" href="https://github.com/hydrocouple"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#github"/></svg>GitHub</a></li>
     </ul>
   </div>
 </nav>
@@ -170,6 +188,43 @@
         <ul class="doc-links">
           <li><a href="https://www.hydrocouple.org/HydroCoupleComponents/">API Reference <span class="kind">Doxygen</span></a></li>
           <li><a href="https://github.com/HydroCouple/HydroCoupleComponents">Source Repository <span class="kind">GitHub</span></a></li>
+        </ul>
+      </div>
+
+      <!-- Terrain radiation component -->
+      <div class="card doc-card">
+        <div class="doc-icon" style="background:#fdf0dc">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#a46615" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="7" cy="6" r="2.5"/>
+            <path d="M2 11 h4 l4 9 h4 l4 -9 h4"/>
+            <path d="M10 8 l3 7"/>
+          </svg>
+        </div>
+        <h3>Terrain Radiation</h3>
+        <p>Shade, sky view, and shortwave and longwave radiation on rivers and lakes in canyons,
+           from a terrain model and the weather, for every element of a model's own mesh.</p>
+        <ul class="doc-links">
+          <li><a href="https://www.hydrocouple.org/TerrainRadiationComponent/">Documentation <span class="kind">Guide + API</span></a></li>
+          <li><a href="https://github.com/HydroCouple/TerrainRadiationComponent/releases">Downloads <span class="kind">Releases</span></a></li>
+          <li><a href="https://github.com/HydroCouple/TerrainRadiationComponent">Source Repository <span class="kind">GitHub</span></a></li>
+        </ul>
+      </div>
+
+      <!-- Time series provider component -->
+      <div class="card doc-card">
+        <div class="doc-icon" style="background:#d9edff">
+          <svg viewBox="0 0 24 24" fill="none" stroke="#0071bf" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 3 v18 h18"/>
+            <path d="M6 15 l4 -5 l4 3 l6 -8"/>
+          </svg>
+        </div>
+        <h3>Time Series Provider</h3>
+        <p>Hands time series from tables, CE-QUAL-W2, SWMM and NetCDF files to other components on a
+           clock: one value per station, river reach or mesh cell.</p>
+        <ul class="doc-links">
+          <li><a href="https://www.hydrocouple.org/TimeSeriesProviderComponent/">Documentation <span class="kind">Guide + API</span></a></li>
+          <li><a href="https://github.com/HydroCouple/TimeSeriesProviderComponent/releases">Downloads <span class="kind">Releases</span></a></li>
+          <li><a href="https://github.com/HydroCouple/TimeSeriesProviderComponent">Source Repository <span class="kind">GitHub</span></a></li>
         </ul>
       </div>
 
@@ -495,6 +550,7 @@
         <ul>
           <li><a href="standards.html">Standards</a></li>
           <li><a href="ecosystem.html">Ecosystem</a></li>
+          <li><a href="registry.html">Registry</a></li>
           <li><a href="articles.html">Articles</a></li>
           <li><a href="benchmarks.html">Benchmarks</a></li>
           <li><a href="docs.html">Documentation</a></li>

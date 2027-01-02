@@ -3,7 +3,8 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="A visual guide to the HydroCouple interface standard: model coupling, differentiation, uncertainty, data assimilation, digital twins, physics-informed machine learning and control.">
 <meta name="author" content="Caleb Buahin"><title>Standards | HydroCouple</title>
-<link href="img/hydrocouple.png" rel="icon"><link href="css/fonts.css" rel="stylesheet"><link href="css/site.css" rel="stylesheet"><link href="css/standards.css" rel="stylesheet">
+<link href="img/hydrocouple.png" rel="icon"><link href="css/fonts.css" rel="stylesheet"><link href="css/site.css" rel="stylesheet">
+  <script src="js/nav.js" defer></script><link href="css/standards.css" rel="stylesheet">
 <script src="js/standards.js" defer></script><script src="js/subtabs.js" defer></script>
 </head><body class="standards-page">
 <nav class="nav">
@@ -11,14 +12,31 @@
     <a class="nav-brand" href="index.html"><img src="img/hydrocouple.png" alt="HydroCouple logo">HydroCouple</a>
     <button class="nav-toggle" aria-label="Menu" onclick="document.getElementById('navlinks').classList.toggle('open')">☰</button>
     <ul class="nav-links" id="navlinks">
-      <li><a href="index.html">Home</a></li>
-      <li><a href="standards.html" class="active">Standards</a></li>
-      <li><a href="ecosystem.html">Ecosystem</a></li>
-      <li><a href="articles.html">Articles</a></li>
-      <li><a href="benchmarks.html">Benchmarks</a></li>
-      <li><a href="docs.html">Docs &amp; Publications</a></li>
-      <li><a href="openswmm/">SWMM2D</a></li>
-      <li><a class="cta" href="https://github.com/hydrocouple">GitHub</a></li>
+      <li><a href="index.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#home"/></svg>Home</a></li>
+      <li><a href="standards.html" class="active"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#standards"/></svg>Standards</a></li>
+      <li>
+        <details class="nav-menu" name="nav-menu">
+          <summary><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#ecosystem"/></svg>Ecosystem<svg class="nav-ico nav-caret" aria-hidden="true"><use href="img/icons.svg#caret"/></svg></summary>
+          <ul>
+            <li><a href="ecosystem.html">Overview</a></li>
+            <li><a href="ecosystem-components.html">Components</a></li>
+            <li><a href="ecosystem-platform.html">Platform</a></li>
+          </ul>
+        </details>
+      </li>
+      <li><a href="registry.html"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#registry"/></svg>Registry</a></li>
+      <li>
+        <details class="nav-menu" name="nav-menu">
+          <summary><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#learn"/></svg>Learn<svg class="nav-ico nav-caret" aria-hidden="true"><use href="img/icons.svg#caret"/></svg></summary>
+          <ul>
+            <li><a href="articles.html">Articles</a></li>
+            <li><a href="benchmarks.html">Benchmarks</a></li>
+            <li><a href="docs.html">Docs &amp; Publications</a></li>
+          </ul>
+        </details>
+      </li>
+      <li><a href="openswmm/"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#swmm"/></svg>SWMM2D</a></li>
+      <li><a class="cta" href="https://github.com/hydrocouple"><svg class="nav-ico" aria-hidden="true"><use href="img/icons.svg#github"/></svg>GitHub</a></li>
     </ul>
   </div>
 </nav>
@@ -115,6 +133,7 @@
         <ul>
           <li><a href="standards.html">Standards</a></li>
           <li><a href="ecosystem.html">Ecosystem</a></li>
+          <li><a href="registry.html">Registry</a></li>
           <li><a href="articles.html">Articles</a></li>
           <li><a href="benchmarks.html">Benchmarks</a></li>
           <li><a href="docs.html">Documentation</a></li>
