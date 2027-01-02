@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="The HydroCouple ecosystem: Open-Source SWMM 6.0 (SWMM2D) at the center, with available and planned couplable model components spanning the entire water cycle.">
+  <meta name="description" content="The HydroCouple ecosystem: open interface definitions for water models, the SDK to build components, and HydroCouple Composer to connect, run and explore them, with Open-Source SWMM 6.0 (SWMM2D) and FVQual.">
   <meta name="author" content="Caleb Buahin">
   <title>Ecosystem | HydroCouple</title>
   <link href="img/hydrocouple.png" rel="icon">
@@ -60,16 +60,16 @@
 
 <header class="hero">
   <div class="container">
-    <span class="hero-kicker">Models · Components · Tools</span>
-    <h1>An ecosystem with SWMM at the center</h1>
+    <span class="hero-kicker">Interface Definitions · SDK · Composer</span>
+    <h1>Connect Water Models Through One Open Standard</h1>
     <p class="lede">
-      The HydroCouple Open-Source SWMM initiative delivers a next-generation SWMM as the flagship, plus a growing set of couplable components around it, so the same standards-based composition
-      can grow from a single sewer model into a representation of the entire water cycle, from
-      watersheds and aquifers to streams, lakes, and estuaries.
+      The interface definitions set how models talk to each other. The SDK helps you build a
+      model that follows them. HydroCouple Composer connects the models, runs them and shows
+      the results in 3D.
     </p>
     <div class="hero-actions">
-      <a class="btn btn-solid" href="https://github.com/HydroCouple/openswmm.engine">Get the Engine</a>
-      <a class="btn btn-ghost" href="ecosystem-components.html#planned">See What's Planned</a>
+      <a class="btn btn-solid" href="#composer">See HydroCouple Composer</a>
+      <a class="btn btn-ghost" href="#interfaces">How the Interfaces Work</a>
     </div>
   </div>
   <svg class="hero-wave" viewBox="0 0 1440 70" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" aria-hidden="true">
@@ -80,9 +80,9 @@
 <nav class="page-switch" aria-label="Ecosystem pages">
   <div class="container">
     <div class="page-switch-links">
-      <a href="ecosystem.html" class="active" aria-current="page">OpenSWMM</a>
-      <a href="ecosystem-platform.html">AI &amp; platform</a>
+      <a href="ecosystem.html" class="active" aria-current="page">Framework</a>
       <a href="ecosystem-components.html">Components</a>
+      <a href="ecosystem-platform.html">AI &amp; Platform</a>
     </div>
   </div>
 </nav>
@@ -90,16 +90,232 @@
 <nav class="subtabs" data-subtabs aria-label="Sections of this page">
   <div class="subtabs-inner" role="tablist">
     <button class="subtab" type="button" role="tab" id="subtab-overview" data-tab="overview" aria-controls="panel-overview" aria-selected="true">Overview</button>
-    <button class="subtab" type="button" role="tab" id="subtab-in-action" data-tab="in-action" aria-controls="panel-in-action" aria-selected="false">In action</button>
+    <button class="subtab" type="button" role="tab" id="subtab-interfaces" data-tab="interfaces" aria-controls="panel-interfaces" aria-selected="false">Interface Definitions</button>
+    <button class="subtab" type="button" role="tab" id="subtab-sdk" data-tab="sdk" aria-controls="panel-sdk" aria-selected="false">SDK</button>
+    <button class="subtab" type="button" role="tab" id="subtab-composer" data-tab="composer" aria-controls="panel-composer" aria-selected="false">Composer</button>
+    <button class="subtab" type="button" role="tab" id="subtab-openswmm" data-tab="openswmm" aria-controls="panel-openswmm" aria-selected="false">Open-Source SWMM</button>
     <button class="subtab" type="button" role="tab" id="subtab-verification" data-tab="verification" aria-controls="panel-verification" aria-selected="false">Verification</button>
   </div>
 </nav>
 
 <div class="subtab-panel" role="tabpanel" id="panel-overview" data-tab="overview" aria-labelledby="subtab-overview">
+<section>
+  <div class="container">
+    <div class="section-kicker">How it fits together</div>
+    <h2>Three Parts, One Contract</h2>
+    <p class="section-intro">
+      A water model knows its own equations, not those of its neighbors. The interface definitions give every model the same way to say what it needs and what it can give. The SDK and HydroCouple Composer build on that contract, so models from different teams can run as one.
+    </p>
+
+    <figure class="figure-block">
+      <div class="figure-scroll" tabindex="0" aria-label="Scrollable illustration"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 672" role="img" aria-labelledby="framework-title framework-desc" font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif"><title id="framework-title">How the parts of HydroCouple fit together</title><desc id="framework-desc">HydroCouple Composer is a desktop app to connect, map, run and analyze models. It is built with the HydroCouple SDK. Both rest on the interface definitions, the contract that Open-Source SWMM 6.0, FVQual and any other model implement.</desc><style>.hc-dot{fill:none;stroke-linecap:round;stroke-dasharray:0 100;animation:hc-run 3.6s linear infinite}@keyframes hc-run{from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}@media (prefers-reduced-motion:reduce){.hc-dot{display:none}}@media print{.hc-dot{display:none}}</style><defs><linearGradient id="framework-blue" x1="0" x2="1"><stop offset="0" stop-color="#00518c"/><stop offset=".5" stop-color="#0071bf"/><stop offset="1" stop-color="#1c8fe6"/></linearGradient><pattern id="framework-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.25" fill="#cbd3df"/></pattern></defs><rect width="1120" height="672" rx="12" fill="#eef1f5"/><rect width="1120" height="672" rx="12" fill="url(#framework-dots)"/><path d="M230,560 V494" fill="none" stroke="#ff8f3f" stroke-width="2.75"/><path class="hc-dot" d="M230,560 V494" pathLength="100" stroke="#ff8f3f" stroke-width="9" style="animation-duration:2.4s;animation-delay:-0.0s"/><path d="M560,560 V494" fill="none" stroke="#ff8f3f" stroke-width="2.75"/><path class="hc-dot" d="M560,560 V494" pathLength="100" stroke="#ff8f3f" stroke-width="9" style="animation-duration:2.4s;animation-delay:-0.8s"/><path d="M890,560 V494" fill="none" stroke="#ff8f3f" stroke-width="2.75" stroke-dasharray="8 5"/><path class="hc-dot" d="M890,560 V494" pathLength="100" stroke="#ff8f3f" stroke-width="9" style="animation-duration:2.4s;animation-delay:-1.6s"/><path d="M560,214 V248" fill="none" stroke="#ff8f3f" stroke-width="2.75"/><path class="hc-dot" d="M560,214 V248" pathLength="100" stroke="#ff8f3f" stroke-width="9" style="animation-duration:2.4s;animation-delay:-0.3s"/><path d="M560,352 V392" fill="none" stroke="#ff8f3f" stroke-width="2.75"/><path class="hc-dot" d="M560,352 V392" pathLength="100" stroke="#ff8f3f" stroke-width="9" style="animation-duration:2.4s;animation-delay:-0.9s"/><rect x="61" y="38" width="1000" height="180" rx="12" fill="#0a1c2e" opacity="0.10"/><rect x="60" y="34" width="1000" height="180" rx="12" fill="#ffffff" stroke="#0071bf" stroke-width="2"/><path d="M61,84 V46 a11,11 0 0 1 11,-11 H1048 a11,11 0 0 1 11,11 V84 Z" fill="url(#framework-blue)"/><text x="84" y="67" font-size="21" fill="#fff" font-weight="700" text-anchor="start" font-family="Sora,Inter,sans-serif">HydroCouple Composer</text><text x="1036" y="66" font-size="15" fill="#eaf5ff" font-weight="500" text-anchor="end">The desktop app</text><path d="M159,112 C185,112 181,132 207,132" fill="none" stroke="#ff8f3f" stroke-width="2.5"/><rect x="133" y="100" width="30" height="24" rx="4" fill="#d9ecfd" stroke="#00518c"/><rect x="205" y="120" width="32" height="24" rx="4" fill="#d9ecfd" stroke="#00518c"/><text x="185" y="176" font-size="16" fill="#0a1c2e" font-weight="700" text-anchor="middle">Connect</text><text x="185" y="197" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">models as a graph</text><path d="M391,134 L435,118 L479,134 L435,150 Z" fill="#cfe3c4" stroke="#00518c" stroke-width="1.2"/><path d="M391,122 L435,106 L479,122 L435,138 Z" fill="#e9d9b8" stroke="#00518c" stroke-width="1.2"/><path d="M391,110 L435,94 L479,110 L435,126 Z" fill="#8fc7f2" stroke="#00518c" stroke-width="1.2"/><text x="435" y="176" font-size="16" fill="#0a1c2e" font-weight="700" text-anchor="middle">Map</text><text x="435" y="197" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">on real terrain</text><circle cx="685" cy="121" r="24" fill="#dff2e7" stroke="#2e8b57" stroke-width="1.5"/><path d="M678,109 L698,121 L678,133 Z" fill="#2e8b57"/><text x="685" y="176" font-size="16" fill="#0a1c2e" font-weight="700" text-anchor="middle">Run</text><text x="685" y="197" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">all models together</text><path d="M889,102 L927,90 H981 L943,102 Z" fill="#ff8a5c"/><path d="M889,102 L943,102 L981,90 V100 L943,112 H889 Z" fill="#f4683c"/><path d="M889,112 L943,112 L981,100 V110 L943,122 H889 Z" fill="#fbc26a"/><path d="M889,122 L943,122 L981,110 V120 L943,132 H889 Z" fill="#8fd0b5"/><path d="M889,132 L943,132 L981,120 V130 L943,142 H889 Z" fill="#3f7fc4"/><text x="935" y="176" font-size="16" fill="#0a1c2e" font-weight="700" text-anchor="middle">Analyze</text><text x="935" y="197" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">results in 3D</text><rect x="61" y="252" width="1000" height="104" rx="12" fill="#0a1c2e" opacity="0.10"/><rect x="60" y="248" width="1000" height="104" rx="12" fill="#ffffff" stroke="#a9bad4" stroke-width="1.25"/><text x="84" y="288" font-size="19" fill="#0a1c2e" font-weight="700" text-anchor="start" font-family="Sora,Inter,sans-serif">HydroCouple SDK</text><text x="84" y="314" font-size="14" fill="#35516b" font-weight="400" text-anchor="start">Building blocks for</text><text x="84" y="332" font-size="14" fill="#35516b" font-weight="400" text-anchor="start">components and tools</text><rect x="306" y="284" width="168" height="32" rx="16.0" fill="#eef5fb" stroke="#cfe0ef"/><text x="390.0" y="305.0" font-size="14" fill="#00518c" font-weight="600" text-anchor="middle">Base classes</text><rect x="490" y="284" width="168" height="32" rx="16.0" fill="#eef5fb" stroke="#cfe0ef"/><text x="574.0" y="305.0" font-size="14" fill="#00518c" font-weight="600" text-anchor="middle">Compositions</text><rect x="674" y="284" width="168" height="32" rx="16.0" fill="#eef5fb" stroke="#cfe0ef"/><text x="758.0" y="305.0" font-size="14" fill="#00518c" font-weight="600" text-anchor="middle">Workflows</text><rect x="858" y="284" width="168" height="32" rx="16.0" fill="#eef5fb" stroke="#cfe0ef"/><text x="942.0" y="305.0" font-size="14" fill="#00518c" font-weight="600" text-anchor="middle">Result files</text><rect x="61" y="396" width="1000" height="102" rx="12" fill="#0a1c2e" opacity="0.10"/><rect x="60" y="392" width="1000" height="102" rx="12" fill="#e9f4fe" stroke="#0071bf" stroke-width="2"/><text x="84" y="432" font-size="19" fill="#0a1c2e" font-weight="700" text-anchor="start" font-family="Sora,Inter,sans-serif">Interface Definitions</text><text x="84" y="458" font-size="14" fill="#35516b" font-weight="400" text-anchor="start">The contract every</text><text x="84" y="476" font-size="14" fill="#35516b" font-weight="400" text-anchor="start">part agrees to</text><rect x="306" y="427" width="168" height="32" rx="16.0" fill="#fff" stroke="#cfe0ef"/><text x="390.0" y="448.0" font-size="14" fill="#00518c" font-weight="600" text-anchor="middle">Components</text><rect x="490" y="427" width="168" height="32" rx="16.0" fill="#fff" stroke="#cfe0ef"/><text x="574.0" y="448.0" font-size="14" fill="#00518c" font-weight="600" text-anchor="middle">Inputs &amp; outputs</text><rect x="674" y="427" width="168" height="32" rx="16.0" fill="#fff" stroke="#cfe0ef"/><text x="758.0" y="448.0" font-size="14" fill="#00518c" font-weight="600" text-anchor="middle">Space &amp; time</text><rect x="858" y="427" width="168" height="32" rx="16.0" fill="#fff" stroke="#cfe0ef"/><text x="942.0" y="448.0" font-size="14" fill="#00518c" font-weight="600" text-anchor="middle">Run states</text><rect x="81" y="564" width="300" height="84" rx="10" fill="#0a1c2e" opacity="0.10"/><rect x="80" y="560" width="300" height="84" rx="10" fill="#ffffff" stroke="#ff8f3f" stroke-width="2"/><text x="230" y="596" font-size="17" fill="#0a1c2e" font-weight="700" text-anchor="middle" font-family="Sora,Inter,sans-serif">Open-Source SWMM 6.0</text><text x="230" y="622" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">Cities, sewers, rivers and aquifers</text><rect x="411" y="564" width="300" height="84" rx="10" fill="#0a1c2e" opacity="0.10"/><rect x="410" y="560" width="300" height="84" rx="10" fill="#ffffff" stroke="#a9bad4" stroke-width="1.25"/><text x="560" y="596" font-size="17" fill="#0a1c2e" font-weight="700" text-anchor="middle" font-family="Sora,Inter,sans-serif">FVQual</text><text x="560" y="622" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">Rivers, lakes and estuaries in 3D</text><rect x="740" y="560" width="300" height="84" rx="10" fill="#ffffff" stroke="#a9bad4" stroke-width="1.25" stroke-dasharray="6 5"/><text x="890" y="596" font-size="17" fill="#0a1c2e" font-weight="700" text-anchor="middle" font-family="Sora,Inter,sans-serif">Your Model</text><text x="890" y="622" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">Written in C++ or Python</text></svg></div>
+      <figcaption>HydroCouple Composer is built with the SDK, and both rest on the interface definitions. Any model that follows the interfaces can take part, whoever wrote it.</figcaption>
+    </figure>
+
+    <div class="grid cols-3 ecosystem-panels framework-parts mt-3">
+      <div class="card">
+        <span class="badge standard">The contract</span>
+        <h3>Interface Definitions</h3>
+        <p>C++ headers that define a model component: its inputs, outputs, arguments, geometry, time and run states. There is nothing to compile, and Python has the same definitions.</p>
+        <p class="part-status">2.0.0-beta.2 · MIT license</p>
+        <p class="ecosystem-panel-links"><a href="#interfaces">How They Work →</a> · <a href="https://github.com/HydroCouple/HydroCouple">Source →</a> · <a href="https://www.hydrocouple.org/HydroCouple/">Docs →</a></p>
+      </div>
+      <div class="card">
+        <span class="badge standard">The building blocks</span>
+        <h3>HydroCouple SDK</h3>
+        <p>Base classes to start a component from, compositions written as plain files, ready workflows to run them, and writers for common result formats.</p>
+        <p class="part-status">2.0.0-beta.2 · MIT license</p>
+        <p class="ecosystem-panel-links"><a href="#sdk">Build a Component →</a> · <a href="https://github.com/HydroCouple/HydroCoupleSDK">Source →</a> · <a href="https://www.hydrocouple.org/HydroCoupleSDK/">Docs →</a></p>
+      </div>
+      <div class="card part-app">
+        <span class="badge flagship-badge">The desktop app</span>
+        <h3>HydroCouple Composer</h3>
+        <p>Connect components as a graph, check the connections, run everything together, and explore the results on a map and in 3D.</p>
+        <p class="part-status">2.0 in development · LGPL 3.0 license</p>
+        <p class="ecosystem-panel-links"><a href="#composer">See Composer →</a> · <a href="https://github.com/HydroCouple/HydroCoupleComposer/tree/v2">Source →</a> · <a href="https://www.hydrocouple.org/HydroCoupleComposer/guide/">User Guide →</a></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="container">
+    <div class="composer-lead">
+      <div>
+        <div class="section-kicker">HydroCouple Composer</div>
+        <h2>Build a Coupled Model Without Writing Code</h2>
+        <p>Composer loads any library that follows the interfaces. It knows no model by name, so a component you wrote last week works the same way as SWMM.</p>
+        <p class="mt-2"><a class="btn btn-primary" href="#composer">See HydroCouple Composer</a></p>
+      </div>
+      <figure class="shot"><img src="img/screenshots/composer_lake_3d.jpg" width="1600" height="800" loading="lazy" alt="HydroCouple Composer showing Lake Powell in 3D: warm orange water at the surface, cold blue water below it at Glen Canyon Dam, and the cold Colorado River leaving the dam"></figure>
+    </div>
+  </div>
+</section>
+</div>
+
+<div class="subtab-panel" role="tabpanel" id="panel-interfaces" data-tab="interfaces" aria-labelledby="subtab-interfaces">
+<section>
+  <div class="container">
+    <div class="section-kicker">Interface definitions</div>
+    <h2>What Every Component Agrees To</h2>
+    <p class="section-intro">
+      A component keeps its own equations, grid and time step. It only has to show the same outside: what goes in, what comes out, which settings it takes, and which state it is in.
+    </p>
+
+    <figure class="figure-block">
+      <div class="figure-scroll" tabindex="0" aria-label="Scrollable illustration"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 436" role="img" aria-labelledby="contract-title contract-desc" font-family="Inter,system-ui,-apple-system,'Segoe UI',sans-serif"><title id="contract-title">What a component shows to the others</title><desc id="contract-desc">A model component has inputs, outputs and arguments. An adapter converts units, space or time on the way to the next model. Every component goes through the same states: created, initialized, valid, updated for each step, done and finished.</desc><style>.hc-dot{fill:none;stroke-linecap:round;stroke-dasharray:0 100;animation:hc-run 3.6s linear infinite}@keyframes hc-run{from{stroke-dashoffset:0}to{stroke-dashoffset:-100}}@media (prefers-reduced-motion:reduce){.hc-dot{display:none}}@media print{.hc-dot{display:none}}</style><defs><linearGradient id="contract-blue" x1="0" x2="1"><stop offset="0" stop-color="#00518c"/><stop offset=".5" stop-color="#0071bf"/><stop offset="1" stop-color="#1c8fe6"/></linearGradient><pattern id="contract-dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="11" cy="11" r="1.25" fill="#cbd3df"/></pattern></defs><rect width="1120" height="436" rx="12" fill="#eef1f5"/><rect width="1120" height="436" rx="12" fill="url(#contract-dots)"/><path d="M256,142 H404" fill="none" stroke="#1e6fd9" stroke-width="2.75"/><path class="hc-dot" d="M256,142 H404" pathLength="100" stroke="#1e6fd9" stroke-width="9" style="animation-duration:2.4s;animation-delay:-0.0s"/><path d="M256,212 H404" fill="none" stroke="#1e6fd9" stroke-width="2.75"/><path class="hc-dot" d="M256,212 H404" pathLength="100" stroke="#1e6fd9" stroke-width="9" style="animation-duration:2.4s;animation-delay:-1.0s"/><path d="M716,142 H784" fill="none" stroke="#ff8f3f" stroke-width="2.75"/><path class="hc-dot" d="M716,142 H784" pathLength="100" stroke="#ff8f3f" stroke-width="9" style="animation-duration:2.4s;animation-delay:-0.4s"/><path d="M716,212 H848" fill="none" stroke="#ff8f3f" stroke-width="2.75"/><path class="hc-dot" d="M716,212 H848" pathLength="100" stroke="#ff8f3f" stroke-width="9" style="animation-duration:2.4s;animation-delay:-1.3s"/><path d="M912,142 H934" fill="none" stroke="#ff8f3f" stroke-width="2.75"/><path class="hc-dot" d="M912,142 H934" pathLength="100" stroke="#ff8f3f" stroke-width="9" style="animation-duration:1.2s;animation-delay:-0.2s"/><path d="M560,58 V84" fill="none" stroke="#7a6ea8" stroke-width="2.75"/><path class="hc-dot" d="M560,58 V84" pathLength="100" stroke="#7a6ea8" stroke-width="9" style="animation-duration:2.4s;animation-delay:-0.5s"/><rect x="61" y="108" width="196" height="150" rx="10" fill="#0a1c2e" opacity="0.10"/><rect x="60" y="104" width="196" height="150" rx="10" fill="#ffffff" stroke="#a9bad4" stroke-width="1.25"/><text x="158" y="166" font-size="16" fill="#0a1c2e" font-weight="700" text-anchor="middle" font-family="Sora,Inter,sans-serif">Another Model</text><text x="158" y="192" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">or a recorded</text><text x="158" y="211" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">time series</text><rect x="440" y="28" width="240" height="32" rx="16" fill="#ece8f6" stroke="#b9b0da"/><text x="560" y="49" font-size="14" fill="#4d4282" font-weight="600" text-anchor="middle">Arguments: files, mesh, settings</text><rect x="405" y="88" width="312" height="190" rx="12" fill="#0a1c2e" opacity="0.10"/><rect x="404" y="84" width="312" height="190" rx="12" fill="#ffffff" stroke="#0071bf" stroke-width="2"/><path d="M405,128 V95 a10,10 0 0 1 10,-10 H705 a10,10 0 0 1 10,10 V128 Z" fill="#e9f4fe"/><text x="560" y="113" font-size="18" fill="#0a1c2e" font-weight="700" text-anchor="middle" font-family="Sora,Inter,sans-serif">Model Component</text><text x="424" y="148" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="start">Rainfall</text><text x="424" y="218" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="start">River level</text><text x="696" y="148" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="end">Discharge</text><text x="696" y="218" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="end">Temperature</text><text x="560" y="250" font-size="14" fill="#35516b" font-weight="400" text-anchor="middle">Its own equations, grid and time step</text><circle cx="404" cy="142" r="6" fill="#1e6fd9" stroke="#fff" stroke-width="2"/><circle cx="404" cy="212" r="6" fill="#1e6fd9" stroke="#fff" stroke-width="2"/><circle cx="716" cy="142" r="6" fill="#ff8f3f" stroke="#fff" stroke-width="2"/><circle cx="716" cy="212" r="6" fill="#ff8f3f" stroke="#fff" stroke-width="2"/><text x="334" y="124" font-size="14" fill="#1e6fd9" font-weight="600" text-anchor="middle">inputs</text><text x="752" y="124" font-size="14" fill="#b45309" font-weight="600" text-anchor="middle">outputs</text><rect x="784" y="120" width="128" height="44" rx="10" fill="#fff" stroke="#ff8f3f" stroke-width="1.5" stroke-dasharray="6 4"/><text x="848" y="139" font-size="14" fill="#0a1c2e" font-weight="700" text-anchor="middle">Adapter</text><text x="848" y="156" font-size="13" fill="#35516b" font-weight="400" text-anchor="middle">ft³/s to m³/s</text><rect x="935" y="108" width="126" height="76" rx="10" fill="#0a1c2e" opacity="0.10"/><rect x="934" y="104" width="126" height="76" rx="10" fill="#ffffff" stroke="#a9bad4" stroke-width="1.25"/><text x="997" y="138" font-size="16" fill="#0a1c2e" font-weight="700" text-anchor="middle" font-family="Sora,Inter,sans-serif">Next</text><text x="997" y="159" font-size="16" fill="#0a1c2e" font-weight="700" text-anchor="middle" font-family="Sora,Inter,sans-serif">Model</text><rect x="849" y="194" width="212" height="44" rx="10" fill="#0a1c2e" opacity="0.10"/><rect x="848" y="190" width="212" height="44" rx="10" fill="#ffffff" stroke="#a9bad4" stroke-width="1.25"/><text x="954" y="217" font-size="14" fill="#0a1c2e" font-weight="600" text-anchor="middle">Map, chart or result file</text><text x="60" y="322" font-size="16" fill="#0a1c2e" font-weight="700" text-anchor="start">Every component goes through the same states, so any tool can run it</text><rect x="60" y="344" width="130" height="36" rx="18" fill="#fff" stroke="#a9bad4" stroke-width="1.5"/><text x="125" y="367" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="middle">Created</text><path d="M190,362 H234" fill="none" stroke="#5b7fa6" stroke-width="2.75"/><path class="hc-dot" d="M190,362 H234" pathLength="100" stroke="#5b7fa6" stroke-width="9" style="animation-duration:2.0s;animation-delay:-0.35s"/><text x="212" y="410" font-size="13" fill="#00518c" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,Menlo,monospace">initialize()</text><rect x="234" y="344" width="130" height="36" rx="18" fill="#fff" stroke="#a9bad4" stroke-width="1.5"/><text x="299" y="367" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="middle">Initialized</text><path d="M364,362 H408" fill="none" stroke="#5b7fa6" stroke-width="2.75"/><path class="hc-dot" d="M364,362 H408" pathLength="100" stroke="#5b7fa6" stroke-width="9" style="animation-duration:2.0s;animation-delay:-0.7s"/><text x="386" y="410" font-size="13" fill="#00518c" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,Menlo,monospace">validate()</text><rect x="408" y="344" width="130" height="36" rx="18" fill="#fff" stroke="#a9bad4" stroke-width="1.5"/><text x="473" y="367" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="middle">Valid</text><path d="M538,362 H582" fill="none" stroke="#5b7fa6" stroke-width="2.75"/><path class="hc-dot" d="M538,362 H582" pathLength="100" stroke="#5b7fa6" stroke-width="9" style="animation-duration:2.0s;animation-delay:-1.0499999999999998s"/><text x="560" y="410" font-size="13" fill="#00518c" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,Menlo,monospace">prepare()</text><rect x="582" y="344" width="130" height="36" rx="18" fill="#dff2e7" stroke="#2e8b57" stroke-width="1.5"/><text x="647" y="367" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="middle">Updated</text><path d="M712,362 H756" fill="none" stroke="#5b7fa6" stroke-width="2.75"/><path class="hc-dot" d="M712,362 H756" pathLength="100" stroke="#5b7fa6" stroke-width="9" style="animation-duration:2.0s;animation-delay:-1.4s"/><text x="734" y="410" font-size="13" fill="#00518c" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,Menlo,monospace">update()</text><rect x="756" y="344" width="130" height="36" rx="18" fill="#fff" stroke="#a9bad4" stroke-width="1.5"/><text x="821" y="367" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="middle">Done</text><path d="M886,362 H930" fill="none" stroke="#5b7fa6" stroke-width="2.75"/><path class="hc-dot" d="M886,362 H930" pathLength="100" stroke="#5b7fa6" stroke-width="9" style="animation-duration:2.0s;animation-delay:-1.75s"/><text x="908" y="410" font-size="13" fill="#00518c" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono',ui-monospace,Menlo,monospace">finish()</text><rect x="930" y="344" width="130" height="36" rx="18" fill="#fff" stroke="#a9bad4" stroke-width="1.5"/><text x="995" y="367" font-size="15" fill="#0a1c2e" font-weight="600" text-anchor="middle">Finished</text><path d="M622,344 C622,312 682,312 682,338" fill="none" stroke="#2e8b57" stroke-width="2"/><path d="M677,333 L682,343 L687,333 Z" fill="#2e8b57"/><text x="694" y="326" font-size="14" fill="#226b43" font-weight="600" text-anchor="start">again for each step</text></svg></div>
+      <figcaption>The names are examples. An adapter changes units, place or time between two components, so neither has to know about the other.</figcaption>
+    </figure>
+
+    <h3 class="part-heading">Eight Headers, Four Topics</h3>
+    <div class="grid cols-4">
+      <div class="card"><h3>Core</h3><p>Components, inputs, outputs, adapters, arguments and workflows, and the way arrays of values move between them.</p><p class="headers"><code>hydrocouple.h</code></p></div>
+      <div class="card"><h3>Space</h3><p>Points, lines and polygons from the OGC standard, meshes that match UGRID, networks and rasters.</p><p class="headers"><code>hydrocouplespatial.h</code> <code>hydrocouplespatialwkb.h</code></p></div>
+      <div class="card"><h3>Time</h3><p>Dates, time spans, time series, and values that change in both space and time.</p><p class="headers"><code>hydrocoupletemporal.h</code> <code>hydrocouplespatiotemporal.h</code></p></div>
+      <div class="card"><h3>Loading and Scale</h3><p>How a program loads a component safely, and how components run on several computers.</p><p class="headers"><code>hydrocouplecomponentabi.h</code> <code>hydrocoupledistributed.h</code> <code>hydrocouplehelpers.h</code></p></div>
+    </div>
+
+    <div class="grid cols-3 mt-3">
+      <div class="card"><h3>Large Arrays Without Copies</h3><p>A component can hand over values straight from memory, on the processor or on a graphics card.</p></div>
+      <div class="card"><h3>Checked Before Loading</h3><p>Every component carries a version stamp. A program refuses one that does not match, instead of failing in the middle of a run.</p></div>
+      <div class="card"><h3>C++ and Python</h3><p>Use C++ components from Python, or write a component in Python and run it beside C++ ones.</p></div>
+    </div>
+
+    <div class="mt-3 center">
+      <a class="btn btn-primary" href="standards.html">Read the Standard</a>
+      <a class="btn btn-quiet" href="https://www.hydrocouple.org/HydroCouple/">Interface Reference</a>
+    </div>
+  </div>
+</section>
+</div>
+
+<div class="subtab-panel" role="tabpanel" id="panel-sdk" data-tab="sdk" aria-labelledby="subtab-sdk">
+<section>
+  <div class="container">
+    <div class="section-kicker">HydroCouple SDK</div>
+    <h2>From Your Model to a Coupled Run</h2>
+    <p class="section-intro">
+      The SDK does the parts that every component needs, so you write only the model. The listings below are shortened from the SDK's own <a href="https://github.com/HydroCouple/HydroCoupleSDK/tree/dev/examples/serial_coupling">serial coupling example</a>.
+    </p>
+
+    <ol class="steps steps-4">
+      <li><strong>Write the Component</strong>Start from a base class and fill in your equations.</li>
+      <li><strong>Describe the Composition</strong>List the components, settings and connections in a JSON or YAML file.</li>
+      <li><strong>Run It</strong>A workflow works out the order and moves every component forward in time.</li>
+      <li><strong>Open the Results</strong>Each run leaves a record that can be opened again without the models.</li>
+    </ol>
+
+    <div class="listings">
+      <figure class="listing"><figcaption>A component that turns rain into runoff</figcaption><pre tabindex="0"><code>class CatchmentComponent : public AbstractModelComponent
+{
+  void update(const std::vector&lt;IOutput *&gt; &amp; = {}) override
+  {
+    setStatus(ComponentStatus::Updating);
+
+    for (int reach = 0; reach &lt; kReachCount; ++reach)
+      (*runoff)[reach] = rainfall * (*coefficients)[reach];
+
+    ++m_step;
+    setStatus(m_step &gt;= kTimeSteps ? ComponentStatus::Done
+                                   : ComponentStatus::Updated);
+  }
+};</code></pre></figure>
+      <figure class="listing"><figcaption>A composition that feeds the runoff to a channel</figcaption><pre tabindex="0"><code>{
+  &quot;components&quot;: [
+    { &quot;id&quot;: &quot;catchment&quot;,
+      &quot;arguments&quot;: {
+        &quot;coefficients&quot;: { &quot;values&quot;: [0.35, 0.20, 0.55] } } },
+    { &quot;id&quot;: &quot;channel&quot;,
+      &quot;arguments&quot;: {
+        &quot;routing_weight&quot;: { &quot;values&quot;: [0.25, 0.25, 0.25] } } }
+  ],
+  &quot;connections&quot;: [
+    { &quot;from&quot;: { &quot;component&quot;: &quot;catchment&quot;, &quot;output&quot;: &quot;runoff&quot; },
+      &quot;to&quot;: { &quot;component&quot;: &quot;channel&quot;, &quot;input&quot;: &quot;lateral_inflow&quot; } }
+  ]
+}</code></pre></figure>
+    </div>
+
+    <div class="grid cols-3 mt-3">
+      <div class="card"><h3>Result Files Others Can Read</h3><p>CSV, GeoPackage, and NetCDF or HDF5 with the UGRID mesh convention, written beside the run so the models do not wait.</p></div>
+      <div class="card"><h3>Two Ways to Run</h3><p>Ask the last component for its result and let the request travel back, or move all components forward step by step.</p></div>
+      <div class="card"><h3>Laptop to Cluster</h3><p>Run components over MPI, keep values on a graphics card through Kokkos, and build meshes with the included tools.</p></div>
+    </div>
+
+    <p class="install"><span>Install the ready-built SDK</span> <code>pip install --pre hydrocouplesdk</code></p>
+    <div class="mt-3 center">
+      <a class="btn btn-primary" href="https://www.hydrocouple.org/HydroCoupleSDK/">Developer Guide</a>
+      <a class="btn btn-quiet" href="https://github.com/HydroCouple/HydroCoupleSDK">Source</a>
+    </div>
+  </div>
+</section>
+</div>
+
+<div class="subtab-panel" role="tabpanel" id="panel-composer" data-tab="composer" aria-labelledby="subtab-composer">
+<section>
+  <div class="container">
+    <div class="section-kicker">HydroCouple Composer</div>
+    <h2>Connect, Run and Explore in One Window</h2>
+    <p class="section-intro">
+      On the left, a coupled model as a graph: each box is a component, each line carries an output to an input. On the right, the recorded results on real terrain.
+    </p>
+
+    <figure class="shot shot-wide" id="in-action">
+      <img src="img/screenshots/composer_graph_map.jpg" width="1600" height="900" alt="HydroCouple Composer with a graph and a map side by side. In the graph, the outfall transfers of an OpenSWMM network named colorado_inflow feed the lake_powell component of FVQual, beside an OpenSWMM river. The map shows the temperature of Lake Powell and of the Colorado River below the dam.">
+      <figcaption>A study of Lake Powell and the Colorado River. A SWMM network brings the river's water into a 3D lake in FVQual. The river below the dam is a third component, driven by the measured release. Water temperature, 19 September 2001; heights drawn two times; imagery: USGS. River side inflows and part of the weather data adapted from <a href="https://www.hydroshare.org/resource/5af02630e6d947b08177ce22f80d83fc/">Mihalevich (2020), Colorado River Temperature Model - Lee Ferry to Diamond Creek, HydroShare</a>, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</figcaption>
+    </figure>
+
+    <h3 class="part-heading">A Guide From the First Component to the Results</h3>
+    <ol class="steps steps-6">
+      <li><strong>Add Components</strong>Pick them from the libraries on your computer.</li>
+      <li><strong>Set Up</strong>Fill in files and settings. Composer says what is missing.</li>
+      <li><strong>Connect</strong>Draw a line from an output to an input.</li>
+      <li><strong>Check</strong>Find wrong units and open ends before the run.</li>
+      <li><strong>Run</strong>Start, pause and stop all models together.</li>
+      <li><strong>Results</strong>Open the run on the map, in charts and in 3D.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="container">
+    <div class="composer-lead">
+      <div>
+        <div class="section-kicker">Results in 3D</div>
+        <h2>Look Inside the Water</h2>
+        <ul class="ticks">
+          <li><strong>Volumes, slices and surfaces</strong> show what happens below the top of a lake.</li>
+          <li><strong>Arrows and moving streaks</strong> follow the flow.</li>
+          <li><strong>Sections and time series</strong> open from any place you click.</li>
+          <li><strong>Several models share one view</strong>, with the same colors and clock.</li>
+        </ul>
+        <p class="mt-2"><a href="index.html#lake-powell">Watch the Lake Powell Flight →</a></p>
+      </div>
+      <figure class="shot"><img src="img/screenshots/composer_lake_3d.jpg" width="1600" height="800" loading="lazy" alt="HydroCouple Composer showing Lake Powell in 3D: warm orange water at the surface, cold blue water below it at Glen Canyon Dam, and the cold Colorado River leaving the dam"></figure>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="container">
+    <div class="grid cols-2">
+      <div class="card"><h3>Also Without a Window</h3><p>Run the same composition on a server or in a script. The results open in Composer later.</p><pre class="command" tabindex="0"><code>HydroCoupleComposer --run composition.json --components ./components</code></pre></div>
+      <div class="card"><h3>Where It Stands</h3><p>Composer 2.0 is in development and has no installer yet; you can build it from the source. The last installer is version 1.4.1 from 2019, which works with the older interfaces only.</p>
+        <p class="mt-2"><a href="https://github.com/HydroCouple/HydroCoupleComposer/tree/v2">Source of 2.0 →</a> · <a href="https://github.com/HydroCouple/HydroCoupleComposer/releases">Older Installers →</a></p></div>
+    </div>
+    <div class="mt-3 center">
+      <a class="btn btn-primary" href="https://www.hydrocouple.org/HydroCoupleComposer/guide/">User Guide</a>
+      <a class="btn btn-quiet" href="https://www.hydrocouple.org/HydroCoupleComposer/">Reference</a>
+    </div>
+  </div>
+</section>
+</div>
+
+<div class="subtab-panel" role="tabpanel" id="panel-openswmm" data-tab="openswmm" aria-labelledby="subtab-openswmm">
 <!-- Flagship -->
 <section>
   <div class="container">
-    <div class="section-kicker">Flagship</div>
+    <div class="section-kicker">The flagship model</div>
     <h2>Open-Source SWMM 6.0 (SWMM2D)</h2>
     <p class="section-intro">
       A community-driven continuation of EPA's Storm Water Management Model: the trusted process
@@ -171,50 +387,11 @@
         <p class="ecosystem-panel-links"><a href="#benchmarks">See the benchmarking effort →</a></p>
       </div>
     </div>
-  </div>
-</section>
-</div>
 
-<div class="subtab-panel" role="tabpanel" id="panel-in-action" data-tab="in-action" aria-labelledby="subtab-in-action">
-<!-- In action / screenshots -->
-<section class="alt">
-  <div class="container">
-    <div class="section-kicker">In action</div>
-    <h2>From composition canvas to street-scale flooding</h2>
-    <p class="section-intro">
-      The tools in practice: the new engine and GUI resolving coupled 1D/2D urban flooding,
-      and the Composer wiring components into coupled compositions.
-    </p>
-
-    <figure class="figure-block">
-      <img src="img/screenshots/openswmm_gui_2d.jpg"
-           alt="Open-Source SWMM 6.0 GUI showing coupled 1D/2D flood results with depth and velocity fields on a triangular mesh over an OpenStreetMap basemap of the Bellinge catchment"
-           style="border-radius:8px">
-      <figcaption>
-        Open-Source SWMM 6.0 (SWMM2D): coupled 1D network and 2D overland-flow results, with depth and velocity vector fields on an unstructured mesh rendered live over a basemap in the new GUI
-        (Bellinge, Denmark benchmark catchment).
-      </figcaption>
+    <figure class="shot mt-3">
+      <img src="img/screenshots/bellinge_3d_poster.jpg" width="1600" height="1000" loading="lazy" alt="SWMMVis showing a flooded part of Bellinge in 3D, with the sewer network under the terrain, flow streaks on the water, and the sewer and ground profiles below">
+      <figcaption>SWMMVis, the desktop app of Open-Source SWMM 6.0: a flood in Bellinge, Denmark, with the sewer and ground profiles in step. 29 June 2012 storm scaled to ten times the rain; heights drawn four times.</figcaption>
     </figure>
-
-    <div class="grid cols-2 mt-3">
-      <figure class="figure-block">
-        <img src="img/components/hydrocouplecomposer.png"
-             alt="HydroCouple Composer: graphical canvas for wiring model components into coupled compositions"
-             style="border-radius:8px">
-        <figcaption>
-          HydroCouple Composer: components dragged onto a canvas, exchange items wired,
-          compositions executed, coupling without glue code.
-        </figcaption>
-      </figure>
-      <div class="card" style="display:flex;flex-direction:column;justify-content:center">
-        <span class="badge planned">More coming</span>
-        <h3>Gallery in progress</h3>
-        <p>Additional captures of the v6 engine are on the way: GPU-accelerated 2D solver runs,
-           GeoPackage results exploration, terrain and mesh generation workflows, and
-           agent-driven modeling sessions through the MCP tooling.</p>
-        <p class="mt-2"><a href="https://github.com/HydroCouple/openswmm.gui">Follow the GUI repository →</a></p>
-      </div>
-    </div>
   </div>
 </section>
 </div>
