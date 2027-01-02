@@ -124,6 +124,21 @@
   </div>
 </article>
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+        <!-- ─────────── ARTICLE ─────────── -->
+
         <!-- ─────────── ARTICLE ─────────── -->
         <article id="lid-storage-node">
           <div class="article-head">
@@ -784,7 +799,7 @@ button.addEventListener('click',function(){if(source)source.remove();playing=!pl
         <h4>Connect</h4>
         <ul>
           <li><a href="https://github.com/hydrocouple">GitHub</a></li>
-          <li><a href="mailto:caleb.buahin@gmail.com">Email</a></li>
+          <li><a href="mailto:support@hydrocouple.org">Email support</a></li>
         </ul>
       </div>
     </div>
@@ -830,9 +845,8 @@ var GISCUS_CONFIG = {
     // giscus refuses to frame a page served from file:// (null origin), so give a
     // useful message during local preview instead of a "refused to connect" box.
     if (location.protocol === 'file:') {
-      mount.innerHTML = '<p class="comments-note"><em>Comments load only over http(s). '
-        + 'Run <code>python3 -m http.server 8000</code> and open '
-        + '<code>http://localhost:8000/articles.html</code>, or view the published site.'
+      mount.innerHTML = '<p class="comments-note"><em>Comments are available on '
+        + '<a href="https://www.hydrocouple.org/articles.html">the published website</a>.'
         + '</em></p>';
       return;
     }
